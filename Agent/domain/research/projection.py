@@ -11,6 +11,10 @@ from Agent.domain.research.freshness import record_freshness
 IMAGE_FIELDS = {"photos", "images", "image", "image_urls", "photo", "pictures", "icon", "image_ref"}
 # 完整上游原文只供审计，进模型视图会让投影预算失效。
 _PRIVATE_FIELDS = IMAGE_FIELDS | {"full_result"}
+#: 非遗项目查询/图谱来源名（历史记录仍可能携带 query_heritage）。
+_HERITAGE_SOURCE_NAMES = frozenset({
+    "query_heritage_graph", "search_heritage_knowledge", "query_heritage",
+})
 
 
 def encoded(value):
@@ -203,9 +207,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     raw_full = (raw_result.get("full_result")
                 if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
                 else None)
-    heritage_source = source_name in {
-        "query_heritage_graph", "search_heritage_knowledge", "query_heritage",
-    }
+    heritage_source = source_name in _HERITAGE_SOURCE_NAMES
     people = (_graph_people_view(raw_result, raw.get("query"))
               if source_name in {"query_heritage_graph", "query_heritage"} else None)
     if people is not None:
@@ -255,7 +257,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
         view["projection"] = {"view": "index", "detail_views": ["summary", "fields"],
                               "note": "目录只给定位信息；按 record_id 读取正文"}
         return view
-    if view["source"] in {"query_heritage_graph", "search_heritage_knowledge", "query_heritage"}:
+    if view["source"] in _HERITAGE_SOURCE_NAMES:
         identities = heritage_ids(result)
         if identities:
             view["heritage_ids"] = identities[:20]
@@ -308,7 +310,7 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
         return view
     if len(encoded(view.get("query"))) > 400:
         view["query"] = {"excerpt": encoded(view["query"])[:300], "truncated": True}
-    if not text_offset and output_view != "text" and view["source"] in {"query_heritage_graph", "search_heritage_knowledge", "query_heritage"}:
+    if not text_offset and output_view != "text" and view["source"] in _HERITAGE_SOURCE_NAMES:
         summary = _heritage_summary(view, result, character_limit, omitted,
                                     full_text_available=full_text is not None)
         if summary is not None:

@@ -47,11 +47,6 @@ _TRANSPORT_MODE_ALIASES = {
 }
 
 
-def _route_observation_usable(row) -> bool:
-    """路线记录可用判据（领域层单一实现；见 domain.research.usability）。"""
-    return route_observation_usable(row)
-
-
 def _cancel(check):
     if check():
         raise _error(ErrorCode.RUN_CANCELLED, "工作稿修改已取消")
@@ -432,7 +427,7 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
         # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
         # 的歧义查询）或能力不可用的记录跳过——查失败不得毒化后续编辑；
         # 无任何可用匹配时返回 None，交通合法保持未测量状态。
-        if not _route_observation_usable(row):
+        if not route_observation_usable(row):
             continue
         matches.append(row)
         query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
@@ -645,7 +640,7 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                         "不得绑定综合公交估算。"
                         "端点不一致时按 mismatched_endpoints 中对应端点的 next_step 修正。"),
                 })
-        if not _route_observation_usable(record):
+        if not route_observation_usable(record):
             record_result = record.get("result") if isinstance(record, Mapping) else {}
             payload = record_result.get("result", record_result) if isinstance(record_result, Mapping) else {}
             raise _error(ErrorCode.VALIDATION_ERROR, "路线观察没有有效结果",
@@ -715,7 +710,7 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
                         "与当前起终点或交通方式不再一致"),
                 })
                 continue
-            if not _route_observation_usable(record):
+            if not route_observation_usable(record):
                 payload = record.get("result") if isinstance(record, Mapping) else {}
                 payload = (payload.get("result", payload)
                            if isinstance(payload, Mapping) else {})
@@ -770,169 +765,176 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
     return issues
 
 
+#: 活动对比字段：整轮变化与单次变化共用同一口径。
+_ACTIVITY_COMPARE_FIELDS = (
+    "kind", "title", "description", "start_time", "time_note", "duration_minutes",
+    "origin", "destination", "mode", "place", "heritage_id",
+    "observation_ids", "route_record_id", "lodging_arrangement", "nights",
+)
+
+
+def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
+    """本 Run 最早的 read_working_draft 返回的 working_revision_id。
+
+    用户请求开始时的基线：同一 Run 内模型可能提交多次，只引用最后一次
+    的 change_summary 会让"整体变化"以不可见的中间版本为基准。基线
+    来自既有执行归档里第一次读稿回执，不新增持久化。
+    """
+    if reader is None:
+        return None
+    from Agent.runtime.run_context import iter_history_entries
+    try:
+        for _index, body in iter_history_entries(
+                reader, run_id=run_id, thread_id=thread_id,
+                actor_user_id=actor_user_id):
+            if not isinstance(body, dict):
+                continue
+            for call, result in zip(body.get("calls") or [],
+                                    body.get("results") or []):
+                if call.get("name") != "read_working_draft":
+                    continue
+                if not result.get("ok"):
+                    continue
+                content = result.get("content") or {}
+                revision = content.get("working_revision_id") if isinstance(content, dict) else None
+                if isinstance(revision, str) and revision:
+                    return revision
+    except Exception:  # noqa: BLE001 — 归档读取失败不阻断编辑
+        return None
+    return None
+
+
+def _title_affinity(old_title, new_title):
+    """标题是否有足够共同证据（同 kind 同顺序单独不足以证明同一活动）。
+
+    整日重建后活动 id 全部变化，若仅按"同 kind 第 N 个"配对，两个不同
+    活动可能被当成同一活动并给出错误的时长变化结论。这里要求标题
+    相同/包含，或存在 ≥3 字公共子串。
+    """
+    a = str(old_title or "")
+    b = str(new_title or "")
+    if not a or not b:
+        return False
+    if a == b or a in b or b in a:
+        return True
+    for size in range(min(8, len(a), len(b)), 2, -1):
+        for index in range(len(a) - size + 1):
+            if a[index:index + size] in b:
+                return True
+    return False
+
+
+def _plan_diff(baseline_payload, final_plan):
+    """用户请求开始时的稿 vs 最终稿的差异（day 级 + 活动级）。
+
+    版本链里活动 id 会随整日重建而变化（同一活动在 replace_days 后换了
+    activity_id），只按 id 对比会把"时间/时长调整"误判成"删除+新增"。
+    匹配顺序：先按 activity_id，再按同一天内同 kind 的先后配对；仍未
+    配对的是新增/删除。整天完全一致的天直接列入 unchanged_days，供
+    "其余天不变"的表述使用。
+    """
+    baseline_payload = unfreeze_json(baseline_payload) or {}
+    fields = _ACTIVITY_COMPARE_FIELDS
+    old_payload_days = {day.get("day_index"): day
+                        for day in baseline_payload.get("days") or []}
+    old_days = {index: list(day.get("items") or [])
+                for index, day in old_payload_days.items()}
+    new_days = {day.day_index: [item.model_dump(mode="json") for item in day.items]
+                for day in final_plan.days}
+    day_fields = ("plan_date", "theme")
+
+    def _content(items):
+        # 活动 id 会随整日重建而变化；ID 不同但内容相同不算用户可见变化。
+        return [{key: value for key, value in item.items() if key != "activity_id"}
+                for item in items]
+
+    def same_day(left, right):
+        return (json.dumps(_content(left), sort_keys=True, ensure_ascii=False)
+                == json.dumps(_content(right), sort_keys=True, ensure_ascii=False))
+
+    unchanged_days, changed_days, activities, day_changes = [], [], [], {}
+    unreliable = 0
+    for day_index in sorted(new_days):
+        old_items, new_items = old_days.get(day_index, []), new_days[day_index]
+        old_day = old_payload_days.get(day_index) or {}
+        new_day = next((day.model_dump(mode="json") for day in final_plan.days
+                        if day.day_index == day_index), {})
+        day_diff = {key: {"old": old_day.get(key), "new": new_day.get(key)}
+                    for key in day_fields
+                    if old_day.get(key) != new_day.get(key)}
+        if same_day(old_items, new_items):
+            if day_diff:
+                changed_days.append(day_index)
+                day_changes[day_index] = day_diff
+            else:
+                unchanged_days.append(day_index)
+            continue
+        changed_days.append(day_index)
+        if day_diff:
+            day_changes[day_index] = day_diff
+        old_by_id = {item.get("activity_id"): item for item in old_items
+                     if item.get("activity_id")}
+        used_old = set()
+        pairs = []
+        for item in new_items:
+            aid = item.get("activity_id")
+            if aid in old_by_id:
+                pairs.append((old_by_id[aid], item))
+                used_old.add(aid)
+            else:
+                pairs.append((None, item))
+        # 未按 id 配对的新活动，按同 kind 的先后顺序找老活动配对
+        remaining_new = [item for old, item in pairs if old is None]
+        remaining_old = [item for item in old_items
+                         if item.get("activity_id") not in used_old]
+        buckets = {}
+        for item in remaining_old:
+            buckets.setdefault(item.get("kind"), []).append(item)
+        replacements = {}
+        for item in remaining_new:
+            bucket = buckets.get(item.get("kind"))
+            if not bucket:
+                replacements[id(item)] = None
+                continue
+            if _title_affinity(bucket[0].get("title"), item.get("title")):
+                replacements[id(item)] = bucket.pop(0)
+            else:
+                # 同 kind 但标题无共同证据：不配对，按新增/删除如实列出
+                replacements[id(item)] = None
+                unreliable += 1
+        leftover = [item for bucket in buckets.values() for item in bucket]
+        for old_item, new_item in pairs:
+            if old_item is None:
+                old_item = replacements.get(id(new_item))
+            if old_item is None:
+                activities.append({"day_index": day_index,
+                                   "title": new_item.get("title"),
+                                   "change": "added"})
+                continue
+            diff = {key: {"old": old_item.get(key), "new": new_item.get(key)}
+                    for key in fields if old_item.get(key) != new_item.get(key)}
+            if diff:
+                activities.append({"day_index": day_index,
+                                   "title": new_item.get("title"),
+                                   "change": "modified",
+                                   "changed_fields": diff})
+        for old_item in leftover:
+            activities.append({"day_index": day_index,
+                               "title": old_item.get("title"),
+                               "change": "removed"})
+    result = {"changed_days": changed_days, "unchanged_days": unchanged_days,
+              "changed_activities": activities}
+    if day_changes:
+        result["changed_day_fields"] = day_changes
+    if unreliable:
+        result["pairing_note"] = (
+            f"{unreliable} 个同类别活动无法可靠配对（标题无共同证据），"
+            "已按新增/删除列出；不要据此断言这些活动的时长或时间变化。")
+    return result
+
+
 def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
                                    report_readiness_provider=None):
-    def _baseline_revision(reader, *, run_id, thread_id, actor_user_id):
-        """本 Run 最早的 read_working_draft 返回的 working_revision_id。
-
-        用户请求开始时的基线：同一 Run 内模型可能提交多次，只引用最后一次
-        的 change_summary 会让"整体变化"以不可见的中间版本为基准。基线
-        来自既有执行归档里第一次读稿回执，不新增持久化。
-        """
-        if reader is None:
-            return None
-        from Agent.runtime.run_context import iter_history_entries
-        try:
-            for _index, body in iter_history_entries(
-                    reader, run_id=run_id, thread_id=thread_id,
-                    actor_user_id=actor_user_id):
-                if not isinstance(body, dict):
-                    continue
-                for call, result in zip(body.get("calls") or [],
-                                        body.get("results") or []):
-                    if call.get("name") != "read_working_draft":
-                        continue
-                    if not result.get("ok"):
-                        continue
-                    content = result.get("content") or {}
-                    revision = content.get("working_revision_id") if isinstance(content, dict) else None
-                    if isinstance(revision, str) and revision:
-                        return revision
-        except Exception:  # noqa: BLE001 — 归档读取失败不阻断编辑
-            return None
-        return None
-
-    @staticmethod
-    def _title_affinity(old_title, new_title):
-        """标题是否有足够共同证据（同 kind 同顺序单独不足以证明同一活动）。
-
-        整日重建后活动 id 全部变化，若仅按"同 kind 第 N 个"配对，两个不同
-        活动可能被当成同一活动并给出错误的时长变化结论。这里要求标题
-        相同/包含，或存在 ≥3 字公共子串。
-        """
-        a = str(old_title or "")
-        b = str(new_title or "")
-        if not a or not b:
-            return False
-        if a == b or a in b or b in a:
-            return True
-        for size in range(min(8, len(a), len(b)), 2, -1):
-            for index in range(len(a) - size + 1):
-                if a[index:index + size] in b:
-                    return True
-        return False
-
-    def _plan_diff(baseline_payload, final_plan):
-        """用户请求开始时的稿 vs 最终稿的差异（day 级 + 活动级）。
-
-        版本链里活动 id 会随整日重建而变化（同一活动在 replace_days 后换了
-        activity_id），只按 id 对比会把"时间/时长调整"误判成"删除+新增"。
-        匹配顺序：先按 activity_id，再按同一天内同 kind 的先后配对；仍未
-        配对的是新增/删除。整天完全一致的天直接列入 unchanged_days，供
-        "其余天不变"的表述使用。
-        """
-        from Agent.core.contracts.immutable import unfreeze_json
-        baseline_payload = unfreeze_json(baseline_payload) or {}
-        fields = ("kind", "title", "description", "start_time", "time_note", "duration_minutes",
-                  "origin", "destination", "mode", "place", "heritage_id",
-                  "observation_ids", "route_record_id", "lodging_arrangement", "nights")
-        old_payload_days = {day.get("day_index"): day
-                            for day in baseline_payload.get("days") or []}
-        old_days = {index: list(day.get("items") or [])
-                    for index, day in old_payload_days.items()}
-        new_days = {day.day_index: [item.model_dump(mode="json") for item in day.items]
-                    for day in final_plan.days}
-        day_fields = ("plan_date", "theme")
-
-        def _content(items):
-            # 活动 id 会随整日重建而变化；ID 不同但内容相同不算用户可见变化。
-            return [{key: value for key, value in item.items() if key != "activity_id"}
-                    for item in items]
-
-        def same_day(left, right):
-            return (json.dumps(_content(left), sort_keys=True, ensure_ascii=False)
-                    == json.dumps(_content(right), sort_keys=True, ensure_ascii=False))
-
-        unchanged_days, changed_days, activities, day_changes = [], [], [], {}
-        unreliable = 0
-        for day_index in sorted(new_days):
-            old_items, new_items = old_days.get(day_index, []), new_days[day_index]
-            old_day = old_payload_days.get(day_index) or {}
-            new_day = next((day.model_dump(mode="json") for day in final_plan.days
-                            if day.day_index == day_index), {})
-            day_diff = {key: {"old": old_day.get(key), "new": new_day.get(key)}
-                        for key in day_fields
-                        if old_day.get(key) != new_day.get(key)}
-            if same_day(old_items, new_items):
-                if day_diff:
-                    changed_days.append(day_index)
-                    day_changes[day_index] = day_diff
-                else:
-                    unchanged_days.append(day_index)
-                continue
-            changed_days.append(day_index)
-            if day_diff:
-                day_changes[day_index] = day_diff
-            old_by_id = {item.get("activity_id"): item for item in old_items
-                         if item.get("activity_id")}
-            used_old = set()
-            pairs = []
-            for item in new_items:
-                aid = item.get("activity_id")
-                if aid in old_by_id:
-                    pairs.append((old_by_id[aid], item))
-                    used_old.add(aid)
-                else:
-                    pairs.append((None, item))
-            # 未按 id 配对的新活动，按同 kind 的先后顺序找老活动配对
-            remaining_new = [item for old, item in pairs if old is None]
-            remaining_old = [item for item in old_items
-                             if item.get("activity_id") not in used_old]
-            buckets = {}
-            for item in remaining_old:
-                buckets.setdefault(item.get("kind"), []).append(item)
-            replacements = {}
-            for item in remaining_new:
-                bucket = buckets.get(item.get("kind"))
-                if not bucket:
-                    replacements[id(item)] = None
-                    continue
-                if _title_affinity(bucket[0].get("title"), item.get("title")):
-                    replacements[id(item)] = bucket.pop(0)
-                else:
-                    # 同 kind 但标题无共同证据：不配对，按新增/删除如实列出
-                    replacements[id(item)] = None
-                    unreliable += 1
-            leftover = [item for bucket in buckets.values() for item in bucket]
-            for old_item, new_item in pairs:
-                if old_item is None:
-                    old_item = replacements.get(id(new_item))
-                if old_item is None:
-                    activities.append({"day_index": day_index,
-                                       "title": new_item.get("title"),
-                                       "change": "added"})
-                    continue
-                diff = {key: {"old": old_item.get(key), "new": new_item.get(key)}
-                        for key in fields if old_item.get(key) != new_item.get(key)}
-                if diff:
-                    activities.append({"day_index": day_index,
-                                       "title": new_item.get("title"),
-                                       "change": "modified",
-                                       "changed_fields": diff})
-            for old_item in leftover:
-                activities.append({"day_index": day_index,
-                                   "title": old_item.get("title"),
-                                   "change": "removed"})
-        result = {"changed_days": changed_days, "unchanged_days": unchanged_days,
-                  "changed_activities": activities}
-        if day_changes:
-            result["changed_day_fields"] = day_changes
-        if unreliable:
-            result["pairing_note"] = (
-                f"{unreliable} 个同类别活动无法可靠配对（标题无共同证据），"
-                "已按新增/删除列出；不要据此断言这些活动的时长或时间变化。")
-        return result
-
     async def edit(operation, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
                    position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
@@ -1095,8 +1097,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 suggestion = activity_id_suggestion(activity_id)
                 if suggestion:
                     raise_activity_id_incomplete(activity_id, suggestion)
-        # activity_id 全稿唯一：按 ID 更新/删除/移动时不必再让模型猜所属日序；
-        # 真实会话曾因缺 day_index 得到“目标日期不合法”并连续失败。
+        # activity_id 全稿唯一：按 ID 更新/删除/移动时由模型提供的 activity_id 定位所
+        # 属日序，无需额外传 day_index。
         if operation in {"update", "remove", "move"} and day_index is None and activity_id:
             day_index = next((day.day_index for day in current.days
                               for item in day.items if item.activity_id == activity_id), None)
@@ -1141,8 +1143,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 value["mode"] = _TRANSPORT_MODE_ALIASES.get(
                     value.get("mode"), value.get("mode"))
             if old is None and requested_id not in (None, ""):
-                # 新活动不能自造编号：旧实现会把未知 activity_id 当“已有活动引用”
-                # 抛无细节的“活动引用不存在”，导致首次框架提交被整批拒绝。
+                # 新活动不能自造编号：未知 activity_id 不得被当作已有活动引用。
                 raise _error(
                     ErrorCode.VALIDATION_ERROR,
                     "新活动不能指定 activity_id：新活动编号由服务端生成；"
@@ -1207,7 +1208,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 endpoints_changed or old_identity != new_identity)
             # 地点、活动类型、非遗项目或交通端点变化后，旧的 observation 证据
             # 不再属于当前活动事实；模型未显式提供新引用时确定性清空，
-            # 而不是等模型记得传 []（真实会话曾静默保留旧地点定位记录）。
+            # 而不是等模型记得传 []。
             # heritage 仅换地点时项目证据仍属于同一项目，保留。
             if identity_changed and not obs_explicit:
                 same_heritage_project = (
@@ -1216,7 +1217,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 if not same_heritage_project:
                     data["observation_ids"] = []
             if endpoints_changed and old_route and data.get("route_record_id") == old_route:
-                # 关键修复（E2）：模型经常在改端点后继续携带旧 route_record_id；
+                # 改端点后不能继续携带旧 route_record_id：
                 # 上面的清理会被 data.update(value) 重新写回，随后在路线校验处
                 # 报"起终点不一致"，模型再改端点就撞位置链，形成死循环。
                 # 旧路线必须真正丢弃；新路线（与旧 ID 不同）保留，交给后续校验。
@@ -1362,7 +1363,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 data["observation_ids"] = []
             route_id = data.get("route_record_id")
             if route_id:
-                # E2：route_record_id 本身就是"该交通引用了哪条真实路线记录"；
+                # route_record_id 就是该交通引用的真实路线记录；
                 # 要求模型再手工抄进 observation_ids 是重复劳动。自动并入，
                 # 后续 _validate_observations 仍会校验归属/记录类型/端点匹配。
                 observation_ids = list(data.get("observation_ids") or ())
@@ -1377,7 +1378,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
             except ValidationError as exc:
                 # 单条活动错误必须带日/序号/标题/字段，否则模型只能看到
-                # “活动提案不合法”而无法定位（真实准备会话因此放弃落稿）。
+                # “活动提案不合法”而无法定位具体活动或字段。
                 messages = "; ".join(error["msg"] for error in exc.errors()[:4])
                 location = {"day_index": day_index, "position": position,
                             "title": data.get("title"), "kind": data.get("kind")}
@@ -1685,10 +1686,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             new_item = next(
                 (item.model_dump(mode="json") for day in updated.days for item in day.items
                  if item.activity_id == activity_id), {})
-            compared_fields = ("kind", "title", "description", "start_time",
-                               "time_note", "duration_minutes", "origin", "destination", "mode",
-                               "place", "heritage_id", "observation_ids",
-                               "route_record_id", "lodging_arrangement", "nights")
+            compared_fields = _ACTIVITY_COMPARE_FIELDS
             changed_fields = {
                 key: {"old": old_item.get(key), "new": new_item.get(key)}
                 for key in compared_fields if old_item.get(key) != new_item.get(key)

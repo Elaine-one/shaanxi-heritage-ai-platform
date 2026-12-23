@@ -75,14 +75,14 @@ class CorpusKnowledgeRetriever:
 
     @property
     def _catalog_is_governed(self) -> bool:
-        """是否存在治理目录条目；空基础目录退化为旧的通用检索语义。"""
+        """是否存在治理目录条目；空基础目录使用通用检索语义。"""
         return bool(getattr(self._catalog, "_entries", None))
 
     # ── 实体目录与主体分析 ──────────────────────────────────────────────
 
     @staticmethod
     def _load_catalog() -> EntityCatalog | None:
-        """按环境变量加载私有实体目录；缺失/损坏时保持旧检索语义（不崩溃）。"""
+        """按环境变量加载私有实体目录；缺失/损坏时退化为空目录（不崩溃）。"""
         try:
             # 没有治理目录时保留空基础目录：查询主体仍是 raw，可按正文
             # 覆盖/缺失规则处理；目录损坏同样退化为空目录而不击穿检索。
@@ -353,8 +353,7 @@ class CorpusKnowledgeRetriever:
         if not name:
             return []
         dense, lexical = await self._collect_candidates(name, max(4, top_k * 2))
-        all_hits = dense + [hit for hit in lexical
-                            if hit.chunk.chunk_id not in {h.chunk.chunk_id for h in dense}]
+        all_hits = self._merge_dense_lexical(dense, lexical)
         entity_ids = {subject.entity_id} if subject.entity_id else set()
         selected: list[ChunkHit] = []
         for hit in all_hits:
@@ -370,7 +369,7 @@ class CorpusKnowledgeRetriever:
         return selected[:max(2, top_k)]
 
     async def _rank(self, query, vector, top_k):
-        """旧通用检索：保留主体门，供无明确主体查询使用。"""
+        """通用检索：保留主体门，供无明确主体查询使用。"""
         dense, lexical = await self._collect_candidates(query, top_k, vector=vector)
         # 查询含 3 字以上中文主体名时，只接受覆盖完整主体名的文档：
         # 语料没有任何文档覆盖主体名 → 语义近邻只是同类别/同地区的别的项目
@@ -434,7 +433,7 @@ class CorpusKnowledgeRetriever:
                     if entity_id not in candidate_ids:
                         candidate_ids.append(entity_id)
             dense, lexical = await self._collect_candidates(search_query, top_k)
-            candidates = dense + [hit for hit in lexical if hit.chunk.chunk_id not in {h.chunk.chunk_id for h in dense}]
+            candidates = self._merge_dense_lexical(dense, lexical)
             # 歧义组的每个候选都单独找一次，避免原查询只命中其中一个候选时
             # 另一个候选完全无法进入证据集。
             candidate_hit_ids = {hit.chunk.chunk_id for hit in candidates}
@@ -465,15 +464,7 @@ class CorpusKnowledgeRetriever:
                 if hit.chunk.doc_id in evidence_docs
             ]
             eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-            hits: list[ChunkHit] = []
-            seen_docs: set[str] = set()
-            for hit in eligible:
-                if hit.chunk.doc_id in seen_docs:
-                    continue
-                hits.append(hit)
-                seen_docs.add(hit.chunk.doc_id)
-                if len(hits) >= top_k:
-                    break
+            hits = self._one_chunk_per_doc(eligible, top_k)
             if not hits:
                 return RetrievalResult(
                     evidence=(), status=EvidenceStatus.FRESH,
@@ -500,7 +491,7 @@ class CorpusKnowledgeRetriever:
             return await self._generic_or_old(query, top_k, analysis)
 
         dense, lexical = await self._collect_candidates(search_query, top_k)
-        all_hits = dense + [hit for hit in lexical if hit.chunk.chunk_id not in {h.chunk.chunk_id for h in dense}]
+        all_hits = self._merge_dense_lexical(dense, lexical)
 
         subject_rows: list[tuple[SubjectMatch, dict[str, set[str] | bool]]] = []
         for subject in [*all_projects, *raw_subjects]:
@@ -666,6 +657,11 @@ class CorpusKnowledgeRetriever:
             if any(self._region_matches(term, entry.region or "") for term in analysis.region_terms):
                 ids.append(entry.entity_id)
         return tuple(dict.fromkeys(ids))
+
+    @staticmethod
+    def _merge_dense_lexical(dense: list[ChunkHit], lexical: list[ChunkHit]) -> list[ChunkHit]:
+        dense_ids = {hit.chunk.chunk_id for hit in dense}
+        return dense + [hit for hit in lexical if hit.chunk.chunk_id not in dense_ids]
 
     @staticmethod
     def _one_chunk_per_doc(hits: list[ChunkHit], top_k: int) -> list[ChunkHit]:
