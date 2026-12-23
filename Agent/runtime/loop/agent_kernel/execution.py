@@ -467,11 +467,11 @@ async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
     base_revision = first_args.get("expected_revision_id", _MISSING)
     base_version = first_args.get("expected_draft_version", _MISSING)
     results: dict = {}
-    previous = None
+    last_success = None
     for index, call in enumerate(call_objs):
         effective = call
-        if index > 0 and previous is not None and getattr(previous, "ok", False):
-            content = previous.content if isinstance(previous.content, Mapping) else {}
+        if index > 0 and last_success is not None:
+            content = last_success.content if isinstance(last_success.content, Mapping) else {}
             new_revision = content.get("working_revision_id")
             new_version = content.get("requirements_version")
             if new_revision is not None and new_version is not None:
@@ -505,7 +505,8 @@ async def execute_working_plan_chain(ctx, state, call_objs, *, round_index: int,
             result,
             bool(reuse_by_call.get(call.tool_call_id))
             if reuse_by_call is not None else False)
-        previous = result
+        if result.ok:
+            last_success = result
     return results
 
 

@@ -1877,6 +1877,46 @@ def test_two_working_plan_edits_in_one_batch_are_chained_serially():
     assert "两处都已改好。" in visible
 
 
+def test_working_plan_chain_aligns_after_failed_call():
+    """同批中间一条失败不阻断后续调用对齐到最近成功版本。"""
+    calls = []
+
+    async def edit_a(**kwargs):
+        calls.append(("a", dict(kwargs)))
+        return {"working_revision_id": "rev-2", "requirements_version": 1}
+
+    async def edit_b(**kwargs):
+        calls.append(("b", dict(kwargs)))
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="位置链冲突")
+
+    async def edit_c(**kwargs):
+        calls.append(("c", dict(kwargs)))
+        return {"working_revision_id": "rev-3", "requirements_version": 1}
+
+    model = FakeModel([
+        ModelResponse(tool_calls=[
+            tool_call("e1", "update_activity", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+            tool_call("e2", "add_activities", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+            tool_call("e3", "remove_activities", expected_revision_id="rev-1",
+                      expected_draft_version=1),
+        ], token_usage=1),
+        ModelResponse(content="已处理。", done=True, token_usage=1),
+    ])
+    graph, _, ctx, _ = _make_kernel(
+        model, tools=[_working_plan_tool("update_activity", edit_a),
+                      _working_plan_tool("add_activities", edit_b),
+                      _working_plan_tool("remove_activities", edit_c)])
+    asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
+    assert [name for name, _ in calls] == ["a", "b", "c"]
+    assert calls[0][1]["expected_revision_id"] == "rev-1"
+    assert calls[1][1]["expected_revision_id"] == "rev-2"
+    assert calls[2][1]["expected_revision_id"] == "rev-2"
+    assert calls[2][1]["expected_draft_version"] == 1
+
+
 def test_same_batch_chain_does_not_override_explicit_other_version():
     """显式传入不同版本时不被链式改写，交给 CAS 失败（不盲目覆盖）。"""
     calls = []
