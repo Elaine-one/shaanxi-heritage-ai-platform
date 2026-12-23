@@ -193,9 +193,13 @@ def test_delete_completed_thread_cleans_owners_and_retains_outcomes(state, tmp_p
             cursor.execute("SELECT status FROM report_operations WHERE operation_id=%s",
                            (operation["operation_id"],))
             assert cursor.fetchone()[0] == "saved"
-            cursor.execute("SELECT LENGTH(content) FROM artifacts WHERE artifact_id=%s",
+            cursor.execute("SELECT metadata FROM artifacts WHERE artifact_id=%s",
                            (operation["result_artifact_id"],))
-            assert cursor.fetchone()[0] > 0
+            metadata = json.loads(cursor.fetchone()[0])
+        storage = metadata["body_storage"]
+        assert storage["backend"] == "minio"
+        assert state.persistence.report_objects.get(storage["key"]) == (
+            b"<!doctype html><title>\xe6\x94\xbb\xe7\x95\xa5</title>")
         assert state.persistence.report_store.list_latest_reports(state.actor)[0] == []
         with pytest.raises(Exception):
             state.persistence.report_store.list_report_versions(

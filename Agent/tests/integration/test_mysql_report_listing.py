@@ -22,6 +22,7 @@ from Agent.domain.planning_draft.planning import (
     PlanningDraftStatus,
     PlanningRequirements,
 )
+from Agent.infrastructure.object_store import InMemoryReportObjectStore
 from Agent.infrastructure.persistence import build_persistence_components, load_persistence_config
 from Agent.runtime.run_lifecycle import PersistedRun
 from Agent.threads.models import MessageRole, ThreadMetadata, TranscriptMessage
@@ -38,10 +39,13 @@ class _NoModel:
 
 @pytest.fixture
 def listing():
-    persistence = build_persistence_components(load_persistence_config())
+    objects = InMemoryReportObjectStore()
+    persistence = build_persistence_components(
+        load_persistence_config(), report_objects=objects)
     actor = f"c71-list-{uuid4().hex}"
     created: list[str] = []
-    state = {"persistence": persistence, "actor": actor}
+    state = {"persistence": persistence, "actor": actor, "created": created,
+             "report_objects": objects}
 
     def create_report(*, day_title="秦腔专场", created_at=None, payload=None,
                       report_version_hint=None):
@@ -111,7 +115,8 @@ def _composition(state):
     from Agent.tests.integration._report_composition import build
     identity = SessionIdentityProviderStub()
     identity.add_user(state["actor"])
-    composition = build(_NoModel(), state["actor"])
+    composition = build(_NoModel(), state["actor"],
+                        report_objects=state["report_objects"])
     return composition
 
 
@@ -395,10 +400,16 @@ def test_report_rows_and_versions_expose_style_and_thread(listing):
     persistence = listing["persistence"]
     with persistence.pool.transaction() as cursor:
         cursor.execute(
+            "SELECT metadata FROM artifacts WHERE artifact_id="
+            "(SELECT latest_report_id FROM plans WHERE plan_id=%s)",
+            (data["plan_id"],))
+        metadata = json.loads(cursor.fetchone()[0])
+        metadata.update(style="travel-magazine", title="杂志风",
+                        assessment="partial")
+        cursor.execute(
             "UPDATE artifacts SET metadata=%s WHERE artifact_id="
             "(SELECT latest_report_id FROM plans WHERE plan_id=%s)",
-            (json.dumps({"title": "杂志风", "assessment": "partial",
-                         "style": "travel-magazine"}), data["plan_id"]))
+            (json.dumps(metadata), data["plan_id"]))
         cursor.execute("UPDATE threads SET display_metadata=%s WHERE thread_id=%s",
                        (json.dumps({"title": "丝路会话"}), data["thread_id"]))
     composition, client = listing["client"]()

@@ -27,8 +27,8 @@ pytestmark = [pytest.mark.integration, requires_mysql]
 class PausedPublish(MySqlReportStore):
     """Pause after the Thread shared lock, before Run/Plan/Draft locks."""
 
-    def __init__(self, pool):
-        super().__init__(pool)
+    def __init__(self, pool, *, objects):
+        super().__init__(pool, objects=objects)
         self.entered = threading.Event()
         self.release = threading.Event()
 
@@ -40,8 +40,8 @@ class PausedPublish(MySqlReportStore):
 class CachedGet(MySqlReportStore):
     """Pass the entry check before revocation; the write fence must still hold."""
 
-    def __init__(self, pool):
-        super().__init__(pool)
+    def __init__(self, pool, *, objects):
+        super().__init__(pool, objects=objects)
         self.cached = None
 
     def get(self, operation_id, actor):
@@ -66,7 +66,8 @@ def _operation_status(state, operation_id):
 
 def test_publish_commits_before_a_concurrent_revoke(state):
     operation = begin(state)
-    paused = PausedPublish(state.persistence.pool)
+    paused = PausedPublish(state.persistence.pool,
+                           objects=state.persistence.report_objects)
     outcome = {}
 
     def writer():
@@ -117,7 +118,8 @@ def test_publish_started_after_revoke_is_refused_without_a_version(state):
 
 def test_owner_write_fence_rejects_a_publish_that_passed_the_entry_check(state):
     operation = begin(state)
-    cached = CachedGet(state.persistence.pool)
+    cached = CachedGet(state.persistence.pool,
+                       objects=state.persistence.report_objects)
     assert cached.get(operation["operation_id"], state.actor)["status"] == "open"
     state.persistence.thread_deletion_store.revoke(state.thread_id, state.actor)
     with pytest.raises(HarnessRuntimeError) as error:
@@ -138,7 +140,8 @@ def test_lost_response_retry_publish_is_idempotent(state):
 
 def test_cancel_racing_a_paused_publish_never_leaves_a_half_version(state):
     operation = begin(state)
-    paused = PausedPublish(state.persistence.pool)
+    paused = PausedPublish(state.persistence.pool,
+                           objects=state.persistence.report_objects)
     outcome = {}
 
     def writer():
@@ -177,7 +180,8 @@ def test_saved_result_survives_cancellation_and_replays_idempotently(state):
 
 def test_two_concurrent_publishes_create_one_version(state):
     operation = begin(state)
-    paused = PausedPublish(state.persistence.pool)
+    paused = PausedPublish(state.persistence.pool,
+                           objects=state.persistence.report_objects)
     outcome = {}
 
     def paused_writer():

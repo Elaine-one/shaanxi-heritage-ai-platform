@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from Agent.infrastructure.object_store import InMemoryReportObjectStore
+from Agent.tests.support.report_object_store import DirectoryReportObjectStore
 from Agent.core.contracts import ErrorCode, RevisionStatus, RunStatus
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.plan import PlanRevision
@@ -28,8 +28,10 @@ pytestmark = [pytest.mark.integration, requires_mysql]
 
 
 @pytest.fixture
-def state():
-    persistence = build_persistence_components(load_persistence_config(), report_objects=InMemoryReportObjectStore())
+def state(tmp_path):
+    objects_dir = tmp_path / "report-objects"
+    objects = DirectoryReportObjectStore(objects_dir)
+    persistence = build_persistence_components(load_persistence_config(), report_objects=objects)
     actor, thread_id, run_id, token = (str(uuid4()) for _ in range(4))
     now = datetime.now(timezone.utc).isoformat()
     persistence.thread_store.create(ThreadMetadata(thread_id=thread_id, user_id=actor))
@@ -51,7 +53,8 @@ def state():
                 requirements_version=1, expected_latest_report_id=None,
                 goal=ReportGoal(purpose="draft", source_message_id=message_id), run_id=run_id, execution_token=token)
     result = SimpleNamespace(persistence=persistence, actor=actor, thread_id=thread_id, run_id=run_id,
-                             token=token, revision=revision, plan=plan, base=base, store=persistence.report_store)
+                             token=token, revision=revision, plan=plan, base=base, store=persistence.report_store,
+                             objects=objects, objects_dir=objects_dir)
     try:
         yield result
     finally:
@@ -266,10 +269,11 @@ class CrashPool:
                     return result
                 def fetchone(self): return cur.fetchone()
             yield Cursor()
-MySqlReportStore(CrashPool(), objects=__import__("Agent.infrastructure.object_store", fromlist=["InMemoryReportObjectStore"]).InMemoryReportObjectStore()).publish(operation_id=data['operation_id'], actor=data['actor'], run_id=data['run_id'], execution_token=data['token'], content='<!doctype html><p>crash boundary</p>', metadata={}, assessment='complete')
+from Agent.tests.support.report_object_store import DirectoryReportObjectStore
+MySqlReportStore(CrashPool(), objects=DirectoryReportObjectStore(data['objects_dir'])).publish(operation_id=data['operation_id'], actor=data['actor'], run_id=data['run_id'], execution_token=data['token'], content='<!doctype html><p>crash boundary</p>', metadata={}, assessment='complete')
 os._exit(71)
 '''
-    payload = dict(operation_id=operation["operation_id"], actor=state.actor, run_id=state.run_id, token=state.token, phase=phase)
+    payload = dict(operation_id=operation["operation_id"], actor=state.actor, run_id=state.run_id, token=state.token, phase=phase, objects_dir=str(state.objects_dir))
     process = subprocess.run([sys.executable, "-c", source], input=json.dumps(payload),
                              text=True, capture_output=True, timeout=15,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
