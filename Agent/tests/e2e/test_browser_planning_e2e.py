@@ -524,6 +524,7 @@ def test_browser_planning_full_journey(e2e_env):
             const response = await fetch(href, {credentials: 'include'});
             return await response.text();
         }""", download_href)
+        assert "非遗三日攻略" in downloaded, "下载内容必须包含当前报告标题"
         v2_artifact = next(row for row in versions["reports"] if row["report_version"] == 2)
         assert v2_artifact["artifact_id"] in download_href, "下载入口必须指向当前最新版本"
 
@@ -1468,7 +1469,7 @@ def test_compact_stream_loss_keeps_run_guard_and_cancel(e2e_env):
 
 
 def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
-    """ 多问题批量 ask：浏览器端到端（方案 §6 门禁点名场景）。
+    """多问题批量 ask：浏览器端到端。
 
  覆盖：
  1. 一次中断渲染 N 题（3 题：2 题可选+自由输入、1 题仅限选项）；
@@ -1718,6 +1719,139 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
         assert not failures, "批量卡 E2E 失败项：\n" + "\n".join(
             f"  {item} {name}: {detail}" for item, name, _ok, detail in failures)
         assert not console_errors, f"控制台错误：{console_errors[:3]}"
+        assert not page_errors, f"页面错误：{page_errors[:3]}"
+    finally:
+        page.close()
+
+
+def test_browser_forum_post_key_interactions(e2e_env):
+    """论坛列表筛选与帖子详情点赞/收藏/评论/举报的真实浏览器回归。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from django.contrib.auth.models import User
+    from django.db import connections
+    from heritage_api.forum_models import ForumPost, ForumReport
+
+    def db_run(action):
+        """Playwright 同步事件循环同线程下，ORM 调用放到独立线程执行。"""
+        def runner():
+            try:
+                return action()
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(runner).result()
+
+    viewer = db_run(lambda: User.objects.get(pk=e2e_env["handles"]["user_pk"]))
+
+    def seed_forum():
+        author = User.objects.create_user(username="e2e-forum-author", password="e2e-only-password-2")
+        post = ForumPost.objects.create(
+            author=author, title="论坛E2E秦腔体验", status="published",
+            content="<p>论坛端到端帖子正文：秦腔脸谱与唱腔。</p>")
+        ForumPost.objects.create(
+            author=author, title="论坛E2E其他帖子", status="published",
+            content="<p>用于验证列表搜索过滤的帖子。</p>")
+        return post
+
+    post = db_run(seed_forum)
+    detail_path = f"/pages/forum-post.html?id={post.pk}"
+
+    context = e2e_env["context"]
+    csrf_response = context.request.get(BASE_PATH + "/api/auth/csrf/")
+    assert csrf_response.ok, csrf_response.status
+    csrf_token = csrf_response.json()["csrfToken"]
+    context.add_cookies([{"name": "csrftoken", "value": csrf_token, "url": BASE_PATH}])
+
+    page = context.new_page()
+    console_errors, page_errors = [], []
+    _attach_observers(page, console_errors, page_errors)
+    try:
+        goto_and_settle(page, BASE_PATH + "/pages/forum.html", "#postList .post-item")
+        page.wait_for_function(
+            "() => document.querySelectorAll('#postList .post-item').length === 2", timeout=15000)
+        page.fill("#searchInput", "秦腔")
+        page.click(".search-btn")
+        page.wait_for_function(
+            "() => document.querySelectorAll('#postList .post-item').length === 1", timeout=15000)
+        assert page.locator("#postList .post-title").inner_text() == "论坛E2E秦腔体验"
+        assert page.locator("#postList .post-title").get_attribute("href") == detail_path
+
+        goto_and_settle(page, BASE_PATH + detail_path, "#postContentWrapper")
+        page.wait_for_function(
+            "() => document.querySelector('#postTitle')?.textContent === '论坛E2E秦腔体验'",
+            timeout=15000)
+        assert "秦腔脸谱" in page.locator("#postContent").inner_text()
+        assert page.locator("#likeCount").inner_text().strip() == "0"
+
+        with page.expect_response(
+                lambda r: r.request.method == "POST"
+                and urlparse(r.url).path.endswith(f"/api/forum/posts/{post.pk}/like/"),
+                timeout=15000) as info:
+            page.click("#likeBtn")
+        assert info.value.status == 200
+        page.wait_for_function(
+            "() => document.querySelector('#likeCount')?.textContent.trim() === '1'"
+            " && document.getElementById('likeBtn').classList.contains('liked')")
+        goto_and_settle(page, BASE_PATH + detail_path, "#postContentWrapper")
+        page.wait_for_function(
+            "() => document.querySelector('#postTitle')?.textContent === '论坛E2E秦腔体验'"
+            " && document.querySelector('#likeCount')?.textContent.trim() === '1'"
+            " && document.getElementById('likeBtn').classList.contains('liked')",
+            timeout=15000)
+
+        page.click("#moreBtn")
+        with page.expect_response(
+                lambda r: r.request.method == "POST"
+                and urlparse(r.url).path.endswith(f"/api/forum/posts/{post.pk}/favorite/"),
+                timeout=15000) as info:
+            page.click("#favoriteBtn")
+        assert info.value.status == 200
+        page.wait_for_function(
+            "() => document.getElementById('favoriteBtn').classList.contains('active')")
+
+        page.locator("#commentEditor .ql-editor").click()
+        page.keyboard.type("浏览器回归评论")
+        page.wait_for_function(
+            "() => !document.getElementById('submitCommentBtn').disabled", timeout=10000)
+        with page.expect_response(
+                lambda r: r.request.method == "POST"
+                and urlparse(r.url).path.endswith(f"/api/forum/posts/{post.pk}/comments/"),
+                timeout=15000) as info:
+            page.click("#submitCommentBtn")
+        assert info.value.status == 201, info.value.text()
+        comment_id = info.value.json()["id"]
+        page.wait_for_function(
+            "() => Array.from(document.querySelectorAll('#commentsList .comment-content'))"
+            ".some(el => el.textContent.includes('浏览器回归评论'))", timeout=15000)
+        assert page.locator("#commentCount").inner_text().strip() == "1"
+
+        with page.expect_response(
+                lambda r: r.request.method == "POST"
+                and urlparse(r.url).path.endswith(f"/api/forum/comments/{comment_id}/like/"),
+                timeout=15000) as info:
+            page.locator("#commentsList .comment-like").first.click()
+        assert info.value.status == 200
+        page.wait_for_function(
+            "() => document.querySelector('#commentsList .comment-like span')"
+            "?.textContent.trim() === '1'", timeout=10000)
+
+        page.click("#moreBtn")
+        page.click("#reportBtn")
+        page.wait_for_selector("#reportModal.show", timeout=10000)
+        page.locator('input[name="reason"][value="spam"]').check(force=True)
+        page.fill("#reportDescription", "浏览器内举报回归测试")
+        with page.expect_response(
+                lambda r: r.request.method == "POST"
+                and urlparse(r.url).path.endswith(f"/api/forum/posts/{post.pk}/report/"),
+                timeout=15000) as info:
+            page.click("#reportForm button[type='submit']")
+        assert info.value.status == 201, info.value.text()
+        page.wait_for_function(
+            "() => !document.getElementById('reportModal').classList.contains('show')",
+            timeout=10000)
+        report = db_run(lambda: ForumReport.objects.get(post_id=post.pk, reporter_id=viewer.pk))
+        assert report.reason == "spam"
+        assert report.description == "浏览器内举报回归测试"
         assert not page_errors, f"页面错误：{page_errors[:3]}"
     finally:
         page.close()
