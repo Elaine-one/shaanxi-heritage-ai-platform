@@ -1167,6 +1167,71 @@ async def test_remove_by_activity_id_infers_day(composition):
     assert list(saved(composition, removed).payload["days"][0]["items"]) == []
 
 
+def _shrunk_days_composition():
+    from Agent.domain.plan_artifacts.plan import PlanRevision
+
+    draft = copy_draft(
+        _draft(version=1),
+        requirements=(PlanningRequirements()
+                      .with_update("departure_location", "西安", "user_input")
+                      .with_update("travel_days", 4, "user_input")),
+    )
+    store = DraftStore(draft)
+    plan_store = InMemoryPlanRepository(requirements_reader=store.get_by_thread)
+    comp = Composition(SimpleNamespace(
+        plan_store=plan_store, planning_store=store, research_store=ResearchStore()))
+    plan = plan_store.create_plan(str(uuid4()), THREAD, ACTOR)
+    payload = {
+        "schema_version": 10, "requirements_version": 1, "requested_days": 4,
+        "departure": place("西安"),
+        "days": [
+            {"day_index": day, "items": [{
+                "activity_id": f"a{day}", "kind": "rest", "title": f"第{day}天休息",
+                "provenance": {"source": "model"},
+            }]} for day in range(1, 5)
+        ],
+    }
+    revision = PlanRevision(
+        revision_id=str(uuid4()), plan_id=plan.plan_id, thread_id=THREAD,
+        status=RevisionStatus.WORKING, payload=payload, created_by_user_id=ACTOR)
+    plan_store.append_working_revision(
+        revision, ACTOR, expected_revision_id=None, expected_requirements_version=1)
+    # 模拟用户随后把天数由 4 天改为 3 天：需求版本推进但工作稿仍是旧版本。
+    store.draft = copy_draft(
+        draft, version=2,
+        requirements=draft.requirements.with_update(
+            "travel_days", 3, "user_input"))
+    return comp, plan_store, revision
+
+
+@pytest.mark.asyncio
+async def test_reducing_travel_days_lets_replace_days_drop_stale_day():
+    comp, plan_store, revision = _shrunk_days_composition()
+    result = await submit(comp, "replace_days", revision=revision.revision_id, days=[
+        {"day_index": day, "items": [{"kind": "rest", "title": f"新第{day}天"}]}
+        for day in (1, 2, 3)])
+    assert result.ok, result.error_message
+    saved_revision = plan_store.get_revision(result.content["working_revision_id"], ACTOR)
+    assert saved_revision.payload["requirements_version"] == 2
+    assert saved_revision.payload["requested_days"] == 3
+    assert [day["day_index"] for day in saved_revision.payload["days"]] == [1, 2, 3]
+    assert result.content["change_summary"]["dropped_days"] == [4]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("as_batch", [False, True])
+async def test_reducing_travel_days_lets_remove_target_stale_day(as_batch):
+    comp, plan_store, revision = _shrunk_days_composition()
+    arguments = ({"activity_ids": ["a4"]} if as_batch else {"activity_id": "a4"})
+    result = await submit(comp, "remove", revision=revision.revision_id, **arguments)
+    assert result.ok, result.error_message
+    saved_revision = plan_store.get_revision(result.content["working_revision_id"], ACTOR)
+    assert saved_revision.payload["requirements_version"] == 2
+    assert saved_revision.payload["requested_days"] == 3
+    assert [day["day_index"] for day in saved_revision.payload["days"]] == [1, 2, 3]
+    assert result.content["change_summary"]["dropped_days"] == [4]
+
+
 @pytest.mark.asyncio
 async def test_converting_heritage_to_rest_drops_heritage_identity(composition):
     """把非遗活动改成休息时，旧 heritage_id/observation_ids 不能拖着模型反复失败。"""

@@ -1111,11 +1111,13 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
         added_ids = []
         removed_ids: list[str] = []
+        dropped_days: list[int] = []
 
         def day(number):
             if isinstance(number, bool) or not isinstance(number, int) or number < 1:
                 raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
-            if requested_days is not None and number > requested_days:
+            if (requested_days is not None and number > requested_days
+                    and not (operation == "remove" and number in by_day)):
                 raise _error(ErrorCode.VALIDATION_ERROR, "目标日期超出需求天数")
             if number not in by_day:
                 target_date = (date.fromisoformat(departure_date) + timedelta(days=number - 1)).isoformat() if departure_date else None
@@ -1483,6 +1485,14 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         destination.insert(at, items.pop(index))
                     else:
                         raise ValueError("未知工作稿编辑动作")
+            # 用户缩短天数后，旧版本仍可能带有超出新 requested_days 的日期；
+            # 不能要求模型先逐个删除再允许其他编辑（旧逻辑连删除也会被
+            # “目标日期超出需求天数”拦住）。下一版按最新需求截断超界日期，
+            # 并在回执中显式记录 dropped_days。
+            if requested_days is not None:
+                dropped_days = [key for key in sorted(by_day) if key > requested_days]
+                for key in dropped_days:
+                    by_day.pop(key, None)
             raw["days"] = [by_day[key] for key in sorted(by_day)]
             # 服务端补营业时间原文：装配了 POI provider 时按 place_id 拉
             # 详情并以提供方原文为准（覆盖模型自带文本）；失败/查无则保留
@@ -1681,6 +1691,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 "本次提交已保存，当前行程已更新；此前失败的尝试不改变"
                 "本结论，最终回复对保存状态的描述以本回执为准。"),
         }
+        if dropped_days:
+            change_summary["dropped_days"] = dropped_days
         if operation == "update":
             old_item = existing[activity_id].model_dump(mode="json")
             new_item = next(
