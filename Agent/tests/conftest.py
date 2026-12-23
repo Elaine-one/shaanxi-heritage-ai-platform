@@ -19,6 +19,29 @@ if str(project_root) not in _pythonpath.split(os.pathsep):
     )
 
 
+_TESTS_ROOT = Path(__file__).resolve().parent
+_LAYER_MARKERS = {
+    "unit": "unit",
+    "component": "component",
+    "api": "api",
+    "contract": "contract",
+    "e2e": "e2e_browser",
+    "evaluation": "evaluation",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    """按测试所在层目录自动添加层级 marker。"""
+    for item in items:
+        try:
+            layer = Path(item.path).resolve().relative_to(_TESTS_ROOT).parts[0]
+        except (ValueError, IndexError, OSError):
+            continue
+        marker_name = _LAYER_MARKERS.get(layer)
+        if marker_name:
+            item.add_marker(getattr(pytest.mark, marker_name))
+
+
 @pytest.fixture(autouse=True)
 def mock_env(monkeypatch):
     """Give tests deterministic non-secret defaults without placeholder keys."""
