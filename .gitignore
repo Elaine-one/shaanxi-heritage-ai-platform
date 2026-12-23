@@ -47,9 +47,6 @@ nginx_logs/
 !/scripts/test_inheritor_parser.py
 # 部署辅助脚本（公开资产）：生成本机自签 TLS 证书
 !/scripts/generate-local-cert.sh
-# 工程结构迁移工具和引用清单
-!/scripts/refactor_structure/
-!/scripts/refactor_structure/**
 /backend/scripts/
 
 # Python 缓存文件
