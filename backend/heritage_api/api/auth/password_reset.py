@@ -20,11 +20,22 @@ from .common import _rate_limit_response, _trusted_frontend_origin, validate_pas
 
 logger = logging.getLogger(__name__)
 
-#: 已消费令牌的"墓碑"哨兵。合法缓存值是含 ``user_id`` 的 dict，令牌本身
-#: 是 ``get_random_string`` 产出的纯字母数字串；哨兵为带下划线的字符串，
-#: 与两者形态均不同——消费时先写哨兵再删除，即使删除失败（Redis 抖动），
-#: TTL 内的重放也会被校验路径的严格类型比对拒绝，保证令牌一次性。
+#: 已消费令牌的哨兵值。合法缓存值是含 ``user_id`` 的 dict，令牌本身是
+#: ``get_random_string`` 产出的纯字母数字串；哨兵为带下划线的字符串，
+#: 与两者形态均不同。
 CONSUMED_TOKEN_SENTINEL = '__password_reset_consumed__'
+
+
+def _consume_reset_token(reset_key: str) -> bool:
+    """原子抢占令牌消费权：首次消费返回 True，重复/并发消费返回 False。
+
+    使用 ``cache.add``（仅当键不存在时写入；Django 各缓存后端保证原子：
+    LocMem 在进程锁内完成，RedisCache 经 SET NX 原生原子）对独立消费键
+    ``<reset_key>:consumed`` 竞争，闭环"读取有效负载到写回墓碑之间"的
+    并发双消费窗口。门 TTL 与令牌签发 TTL 同为 900 秒：门过期时令牌
+    负载亦已过期，两者同时失效。
+    """
+    return cache.add(f'{reset_key}:consumed', CONSUMED_TOKEN_SENTINEL, 900)
 
 
 @api_view(['POST'])
@@ -138,36 +149,46 @@ def reset_password(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    # 严格类型比对：合法缓存值是含 user_id 的 dict；None（不存在/过期）与
-    # 消费墓碑哨兵（字符串）都拒绝，不进入重置流程。
+    # 严格类型比对：合法缓存值是含 user_id 的 dict；None（不存在/过期）
+    # 与消费哨兵（字符串）都拒绝，不进入重置流程。
     if not isinstance(reset_data, dict) or 'user_id' not in reset_data:
         return Response({'message': '重置令牌无效或已过期'}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         user = User.objects.get(id=reset_data['user_id'])
 
-        # 验证密码强度
+        # 验证密码强度（失败不消费令牌，用户可修正后重试——与既有交互一致）
         try:
             validate_password_strength(new_password)
             validate_password(new_password)
         except ValidationError as e:
             return Response({'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        # 设置新密码
+        # 消费互斥门：并发到达的同一有效令牌恰有一个请求抢占成功，其余
+        # 按"令牌无效或已过期"拒绝（见 _consume_reset_token）。放在密码
+        # 变更前一步，保证"抢占成功者"必然是即将改密的那一个请求。
+        try:
+            first_use = _consume_reset_token(reset_key)
+        except Exception:
+            logger.error('密码重置消费状态写入失败')
+            return Response(
+                {'message': '服务暂时不可用，请稍后再试'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if not first_use:
+            return Response({'message': '重置令牌无效或已过期'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 设置新密码。此后令牌已消费：即使保存失败也须重新申请重置
+        # （"已消费但未改密"远安全于"已改密但未消费"）。
         user.set_password(new_password)
         user.save()
 
-        # 墓碑消费：先写哨兵再删除。删除失败不影响已完成的密码更新；
-        # 只要哨兵写入成功，即使删除失败，TTL 内的重放也会被上方严格
-        # 类型比对拦截，令牌保持一次性语义。
-        try:
-            cache.set(reset_key, CONSUMED_TOKEN_SENTINEL, 900)
-        except Exception:
-            logger.warning('密码重置令牌墓碑写入失败（退回直接删除）')
+        # 尽力删除原令牌条目（含 user_id 负载，减少敏感残留）；删除失败
+        # 不影响安全——消费门已拦截后续所有消费，负载按 TTL 自然过期。
         try:
             cache.delete(reset_key)
         except Exception:
-            logger.warning('密码重置令牌删除失败（重放将由墓碑拦截）')
+            logger.warning('密码重置令牌删除失败（重放已由消费门拦截）')
 
         # 记录密码重置日志
         logger.info(f'密码重置成功: {user.username}', extra={

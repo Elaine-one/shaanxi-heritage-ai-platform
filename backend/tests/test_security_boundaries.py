@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """公开内容权限、创作可见性、认证限流与共享重置缓存回退测试。"""
+import threading
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -428,8 +429,8 @@ class PasswordResetConsumeTests(TestCase):
         token = send.call_args[0][1].split("token=", 1)[1].split()[0]
         return token, f"password_reset:{token}"
 
-    def test_reset_replay_rejected_by_tombstone_when_delete_fails(self):
-        """删除失败时缓存残留墓碑哨兵，TTL 内重放被严格比对拒绝。"""
+    def test_reset_replay_rejected_by_consume_gate_when_delete_fails(self):
+        """删除失败时原令牌负载残留，TTL 内重放被消费门拒绝。"""
         sentinel = auth_password_reset.CONSUMED_TOKEN_SENTINEL
         token, key = self._request_reset_token()
         with mock.patch.object(cache, "delete", side_effect=RuntimeError("redis down")):
@@ -439,14 +440,78 @@ class PasswordResetConsumeTests(TestCase):
                 format="json")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertNotIn(sentinel, response.content.decode())
-        # 删除失败 → 缓存里是墓碑哨兵而不是原令牌负载。
-        self.assertEqual(cache.get(key), sentinel)
+        # 删除失败 → 原令牌负载仍在；消费门键已占，重放走门拒绝。
+        self.assertIsInstance(cache.get(key), dict)
+        self.assertEqual(cache.get(f"{key}:consumed"), sentinel)
         replay = self.client.post(
             "/api/auth/reset-password/",
             {"token": token, "new_password": "AnotherPass1!"},
             format="json")
         self.assertEqual(replay.status_code, 400, replay.content)
         self.assertNotIn(sentinel, replay.content.decode())
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewStrongPass1!"))
+
+    def test_concurrent_consumption_succeeds_exactly_once(self):
+        """并发抢占同一令牌消费权恰一次成功（cache.add 原子语义）。"""
+        results = []
+        barrier = threading.Barrier(4)
+
+        def consume():
+            barrier.wait()
+            results.append(auth_password_reset._consume_reset_token(
+                "password_reset:concurrent-token"))
+
+        threads = [threading.Thread(target=consume) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(results), 4)
+        self.assertEqual(sum(1 for ok in results if ok), 1,
+                         "并发竞争下必须恰有一个请求抢占成功")
+
+    def test_gate_already_taken_rejects_second_request_without_password_change(self):
+        """消费门已被并发请求占用：第二个请求 400 且密码未被改动。"""
+        token, key = self._request_reset_token()
+        cache.add(f"{key}:consumed", auth_password_reset.CONSUMED_TOKEN_SENTINEL, 900)
+        response = self.client.post(
+            "/api/auth/reset-password/",
+            {"token": token, "new_password": "NewStrongPass1!"},
+            format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("OldPass1!"))
+        # 原令牌负载未被第二个请求删除。
+        self.assertIsInstance(cache.get(key), dict)
+
+    def test_consume_cache_failure_is_fail_closed(self):
+        """消费门写入异常时 503，密码未被改动（不出现已改密未消费状态）。"""
+        token, key = self._request_reset_token()
+        with mock.patch.object(cache, "add", side_effect=RuntimeError("redis down")):
+            response = self.client.post(
+                "/api/auth/reset-password/",
+                {"token": token, "new_password": "NewStrongPass1!"},
+                format="json")
+        self.assertEqual(response.status_code, 503, response.content)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("OldPass1!"))
+
+    def test_weak_password_rejection_does_not_consume_token(self):
+        """密码强度校验失败不消费令牌：修正密码后同一令牌仍可用。"""
+        token, key = self._request_reset_token()
+        weak = self.client.post(
+            "/api/auth/reset-password/",
+            {"token": token, "new_password": "123"},
+            format="json")
+        self.assertEqual(weak.status_code, 400, weak.content)
+        self.assertIsInstance(cache.get(key), dict)
+        self.assertIsNone(cache.get(f"{key}:consumed"))
+        retry = self.client.post(
+            "/api/auth/reset-password/",
+            {"token": token, "new_password": "NewStrongPass1!"},
+            format="json")
+        self.assertEqual(retry.status_code, 200, retry.content)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("NewStrongPass1!"))
 
