@@ -90,16 +90,6 @@ class ForumPostDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = ForumPostDetailSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
-    def get_object(self):
-        obj = super().get_object()
-        # 增加浏览量（防止重复计数）
-        if self.request.method == 'GET':
-            session_key = f'viewed_post_{obj.id}'
-            if not self.request.session.get(session_key):
-                counters.increment_post_view(obj)
-                self.request.session[session_key] = True
-        return obj
-
     def perform_update(self, serializer):
         # 只有作者或管理员可以编辑
         if (serializer.instance.author != self.request.user and

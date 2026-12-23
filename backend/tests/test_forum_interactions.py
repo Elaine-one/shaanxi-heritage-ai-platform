@@ -226,29 +226,24 @@ class PostLifecycleTests(ForumInteractionTestCase):
 
 
 class PostViewCountTests(ForumInteractionTestCase):
-    def test_get_deduplicates_and_post_view_increments(self):
+    def test_get_is_side_effect_free_and_post_view_increments(self):
         self.client.force_authenticate(self.user)
         first = self.client.get(f"/api/forum/posts/{self.post.pk}/")
         self.assertEqual(first.status_code, 200, first.content)
-        self.assertEqual(first.json()["view_count"], 1)
+        self.assertEqual(first.json()["view_count"], 0)
         self.post.refresh_from_db()
-        self.assertEqual(self.post.view_count, 1)
-
-        second = self.client.get(f"/api/forum/posts/{self.post.pk}/")
-        self.assertEqual(second.status_code, 200, second.content)
-        self.post.refresh_from_db()
-        self.assertEqual(self.post.view_count, 1)
+        self.assertEqual(self.post.view_count, 0)
 
         response = self.client.post(f"/api/forum/posts/{self.post.pk}/view/")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(response.json()["success"])
-        self.assertEqual(response.json()["view_count"], 2)
+        self.assertEqual(response.json()["view_count"], 1)
         self.post.refresh_from_db()
-        self.assertEqual(self.post.view_count, 2)
+        self.assertEqual(self.post.view_count, 1)
 
         response = self.client.post(f"/api/forum/posts/{self.post.pk}/view/")
         self.post.refresh_from_db()
-        self.assertEqual(self.post.view_count, 3)
+        self.assertEqual(self.post.view_count, 2)
 
     def test_view_endpoint_allows_anonymous(self):
         response = self.client.post(f"/api/forum/posts/{self.post.pk}/view/")
