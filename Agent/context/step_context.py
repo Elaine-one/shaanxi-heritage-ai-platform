@@ -231,10 +231,26 @@ def _research_working_set(entries, *, preserve, character_limit):
     return chosen
 
 
+def _without_nulls(value):
+    """钉住副本去掉 null 字段（与缺省等价），减少每步重复注入的上下文。"""
+    if isinstance(value, Mapping):
+        return {key: _without_nulls(item) for key, item in value.items()
+                if item is not None}
+    if isinstance(value, list):
+        return [_without_nulls(item) for item in value]
+    if isinstance(value, tuple):
+        return [_without_nulls(item) for item in value]
+    return value
+
+
 def _latest_working_draft_pin(entries, *, preserve, character_limit):
     """保留最近一次完整 read_working_draft 结果（只一份），避免内容被折叠后
     模型以相同调用反复重读整份工作稿。该读取之后若已有成功的工作稿/需求/
     报告指针变更，旧读取不再是当前状态，不钉住（也不向前回退到更旧读取）。
+
+    只去掉 null 字段并把去空后的完整视图限制在本次投影预算内：真实三日/
+    四日工作稿的 null 字段占比不低，去空后可在既有 24k 预算内保留完整
+    活动与交付状态，不需要抬高全局裁剪上限。
     """
     stale = False
     for index in range(len(entries) - 1, -1, -1):
@@ -262,9 +278,10 @@ def _latest_working_draft_pin(entries, *, preserve, character_limit):
                 return None  # 之后已有成功变更：旧完整读取不能当当前工作稿。
             if index in preserve:
                 return None  # 原生最近轮已完整保留，不需要重复钉一份。
-            if len(encoded(content)) > character_limit:
+            compact = _without_nulls(content)
+            if len(encoded(compact)) > character_limit:
                 return None
-            return index, result.get("tool_call_id"), content
+            return index, result.get("tool_call_id"), compact
     return None
 
 
@@ -282,8 +299,12 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
     active_skills = _active_skill_calls(entries) if pin_skills else set()
     facts = _research_working_set(entries, preserve=preserve,
         character_limit=min(working_set_character_limit, character_limit // 2))
+    # 最新完整工作稿只用「本次投影总预算」钉住一份，不再叠加固定的
+    # 一半/双倍阈值：真实三日稿约 22k 字符（完整读取在默认 24k 预算内），
+    # 旧 min(12k, limit//2) 必然把它折叠掉；超过总预算的长稿仍按原机制
+    # 省略，不扩大整体上下文上限。
     draft_pin = _latest_working_draft_pin(
-        entries, preserve=preserve, character_limit=min(12000, character_limit // 2))
+        entries, preserve=preserve, character_limit=character_limit)
     projected, elided = [], []
     for index, entry in enumerate(entries):
         if index in preserve or not isinstance(entry, Mapping) or entry.get("kind") != "tool_exchange":
@@ -296,12 +317,20 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
             pinned.add(draft_pin[1])
         if pinned:
             retained = _subset_exchange(entry, pinned)
-            retained["results"] = [{**result, "content": (
-                {"records": facts[(index, result["tool_call_id"])],
-                 "projection": {"view": "working_set", "full_observations_preserved": True}}
-                if result["name"] == _RESEARCH_READER else facts[(index, result["tool_call_id"])][0])}
-                if (index, result["tool_call_id"]) in facts else result
-                for result in retained["results"]]
+
+            def _pinned_result(result):
+                if draft_pin is not None and result.get("tool_call_id") == draft_pin[1]:
+                    return {**result, "content": draft_pin[2]}
+                if (index, result["tool_call_id"]) in facts:
+                    return {**result, "content": (
+                        {"records": facts[(index, result["tool_call_id"])],
+                         "projection": {"view": "working_set",
+                                        "full_observations_preserved": True}}
+                        if result["name"] == _RESEARCH_READER
+                        else facts[(index, result["tool_call_id"])][0])}
+                return result
+
+            retained["results"] = [_pinned_result(result) for result in retained["results"]]
             projected.append(retained)
             remaining = {call["tool_call_id"] for call in entry["calls"]} - pinned
             if not remaining:

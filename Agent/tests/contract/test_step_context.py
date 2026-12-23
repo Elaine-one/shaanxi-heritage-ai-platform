@@ -1,6 +1,7 @@
 """ one per-step context projection; no destructive checkpoint compaction."""
 import json
 import asyncio
+import pytest
 from Agent.core.contracts.immutable import unfreeze_json
 
 from Agent.context.step_context import assemble_step, project_history
@@ -381,6 +382,78 @@ def test_latest_working_draft_read_is_pinned_once_after_age_out():
     assert content["working_revision_id"] == "rev-2"
     assert content["days"][0]["items"][0]["title"] == "最新工作稿"
     assert "旧版工作稿" not in json.dumps(projected, ensure_ascii=False)
+
+
+def test_pinned_working_draft_compacts_null_fields_within_existing_budget():
+    """四日稿完整 JSON 超 24k，但去掉 null 后完整内容可钉在既有预算内。"""
+    days = []
+    for day in range(1, 5):
+        items = [{
+            "activity_id": f"a-{day}-{i}", "kind": "poi",
+            "title": f"第{day}天活动{i}", "description": "安排说明" * 130,
+            "start_time": f"{8 + i:02d}:00", "duration_minutes": 60,
+            "place": None, "origin": None, "destination": None, "mode": None,
+            "heritage_id": None, "route_record_id": None, "lodging_arrangement": None,
+            "nights": None, "schedule": None, "time_note": None, "observation_ids": [],
+        } for i in range(8)]
+        days.append({"day_index": day, "items": items})
+    draft = {"working_revision_id": "rev-4d", "requirements_version": 2,
+             "days": days, "delivery": {"can_generate_report": True}, "findings": []}
+    full_size = len(encoded(draft))
+    compact = json.loads(json.dumps(draft))
+    def strip_nulls(value):
+        if isinstance(value, dict):
+            return {key: strip_nulls(item) for key, item in value.items() if item is not None}
+        if isinstance(value, list):
+            return [strip_nulls(item) for item in value]
+        return value
+    assert full_size > 24000
+    compact_size = len(encoded(strip_nulls(compact)))
+    assert compact_size <= 24000
+    entry = tool_exchange_entry(content="", calls=[ToolCallRequest(
+        "draft-4d", "read_working_draft", {})],
+        results=[ToolResult("draft-4d", "read_working_draft", True, draft)])
+    history = [entry] + [exchange(i, "后续资料" * 1200) for i in range(4)]
+    projected = project_history(history, character_limit=24000, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    reads = [message for message in messages if message.get("tool_name") == "read_working_draft"]
+    assert len(reads) == 1
+    pinned = json.loads(reads[0]["content"])
+    assert pinned["working_revision_id"] == "rev-4d" and len(pinned["days"]) == 4
+    assert "null" not in json.dumps(pinned)
+    assert len(encoded(pinned)) == compact_size
+
+
+@pytest.mark.parametrize("description_repeats", [120, 350, 500])
+def test_working_draft_pin_stays_within_projection_budget(description_repeats):
+    """钉住上限跟随投影预算：常见三日稿（<=24k）保留，超预算长稿不突破上限。"""
+    draft = {
+        "working_revision_id": f"rev-{description_repeats}", "requirements_version": 2,
+        "days": [
+            {"day_index": day, "items": [
+                {"activity_id": f"a-{day}-{i}", "kind": "poi",
+                 "title": f"第{day}天活动{i}", "description": "安排说明" * description_repeats,
+                 "start_time": f"{8 + i:02d}:00", "duration_minutes": 60}
+                for i in range(4)
+            ]} for day in range(1, 4)
+        ],
+    }
+    budget = 24000
+    size = len(encoded(draft))
+    expected_pinned = size <= budget
+    entry = tool_exchange_entry(content="", calls=[ToolCallRequest(
+        "draft", "read_working_draft", {})],
+        results=[ToolResult("draft", "read_working_draft", True, draft)])
+    history = [entry] + [exchange(i, "后续资料" * 1200) for i in range(4)]
+    projected = project_history(history, character_limit=budget, keep_recent_exchanges=2)
+    messages = decode_history_messages(projected)
+    reads = [message for message in messages if message.get("tool_name") == "read_working_draft"]
+    if expected_pinned:
+        assert len(reads) == 1 and reads[0]["tool_call_id"] == "draft"
+        assert json.loads(reads[0]["content"])["working_revision_id"] == draft["working_revision_id"]
+    else:
+        assert not reads
+        assert any("read_working_draft" in note for note in _notes(projected))
 
 
 def test_non_mapping_history_entry_never_crashes_projection():
