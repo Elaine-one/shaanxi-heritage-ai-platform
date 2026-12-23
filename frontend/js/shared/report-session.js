@@ -170,7 +170,7 @@
   }
 
   function canSwitch(entry) {
-    // 用户裁定：运行中允许切走（服务端 Run 继续处理）。
+    // 运行中允许切走（服务端 Run 继续处理）。
     // 只有提交中（POST 尚未返回）不能切——那意味着请求还在飞。
     // 切走后 SSE 订阅可能断开，切回时 recoverActiveRun 按服务端状态恢复。
     // submitting 覆盖发送到整轮收尾；已有 Run 时允许切换，服务端继续运行。

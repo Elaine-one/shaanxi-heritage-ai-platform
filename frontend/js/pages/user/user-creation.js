@@ -274,14 +274,6 @@ class UserCreation {
             }
         }
     }
-
-    async loadMoreCreations() {
-        if (this.isLoading || !this.hasMore) return;
-        
-        this.currentPage++;
-        await this.loadCreations();
-    }
-
     async loadTrendingTags() {
         // 限制热门标签的请求频率，避免频繁请求
         if (this.lastTagsRequest && Date.now() - this.lastTagsRequest < 60000) {
@@ -527,11 +519,6 @@ class UserCreation {
         // 跳转到创作者中心页面
         window.location.href = 'creation-center.html';
     }
-
-    async handleEmptyStateCreate() {
-        await this.openCreationModal();
-    }
-
     resetModalForm() {
         document.getElementById('creationTitle').value = '';
         document.getElementById('creationContent').value = '';
@@ -1143,179 +1130,6 @@ class UserCreation {
             });
         }
     }
-
-    async handleManage(creationId) {
-        // 检查用户是否已登录
-        const isLoggedIn = await window.checkLoginStatus();
-        if (!isLoggedIn) {
-            this.showLoginPrompt('管理创作');
-            return;
-        }
-        
-        // 获取当前用户信息
-        const currentUser = window.getCurrentUser ? await window.getCurrentUser() : null;
-        if (!currentUser) {
-            this.showError('请先登录');
-            return;
-        }
-
-        // 获取创作详情
-        try {
-            const response = await fetch(`/api/creations/${creationId}/`);
-            if (!response.ok) {
-                throw new Error('获取创作详情失败');
-            }
-            const creation = await response.json();
-            
-            // 检查权限
-            const canManage = currentUser.is_staff || (creation.user && creation.user.id === currentUser.id);
-            if (!canManage) {
-                this.showError('没有管理权限');
-                return;
-            }
-
-            // 显示管理菜单
-            this.showManageMenu(creation, currentUser);
-        } catch (error) {
-            console.error('获取创作详情失败:', error);
-            this.showError('获取创作详情失败');
-        }
-    }
-
-    showManageMenu(creation, currentUser) {
-        // 创建管理菜单模态框
-        const modal = document.createElement('div');
-        modal.className = 'manage-modal';
-        modal.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0,0,0,0.5);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-        `;
-
-        const isAdmin = currentUser.is_staff;
-        const isAuthor = creation.user && creation.user.id === currentUser.id;
-
-        modal.innerHTML = `
-            <div class="manage-modal-content" style="
-                background: white;
-                padding: 30px;
-                border-radius: 15px;
-                max-width: 400px;
-                width: 90%;
-                box-shadow: 0 10px 30px rgba(0,0,0,0.3);
-            ">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <h3 style="margin: 0; color: #333;">创作管理</h3>
-                    <button id="closeManage" style="
-                        background: none;
-                        border: none;
-                        font-size: 24px;
-                        cursor: pointer;
-                        color: #999;
-                    ">&times;</button>
-                </div>
-
-                <div style="margin-bottom: 20px;">
-                    <h4 style="margin: 0 0 10px 0; color: #666;">${creation.title}</h4>
-                    <p style="margin: 0; color: #999; font-size: 14px;">
-                        作者: ${creation.user.display_name || creation.user.username}
-                    </p>
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-                    ${isAuthor ? `
-                        <button class="manage-btn" onclick="userCreation.editCreation(${creation.id})" style="
-                            background: #4CAF50;
-                            color: white;
-                            border: none;
-                            padding: 12px;
-                            border-radius: 8px;
-                            cursor: pointer;
-                            font-size: 14px;
-                            display: flex;
-                            align-items: center;
-                            gap: 8px;
-                        ">
-                            <i class="fas fa-edit"></i>
-                            编辑创作
-                        </button>
-                    ` : ''}
-
-                    ${isAdmin ? `
-                        <button class="manage-btn" onclick="userCreation.toggleFeatured(${creation.id}, ${creation.is_featured})" style="
-                            background: ${creation.is_featured ? '#ff9800' : '#2196F3'};
-                            color: white;
-                            border: none;
-                            padding: 12px;
-                            border-radius: 8px;
-                            cursor: pointer;
-                            font-size: 14px;
-                            display: flex;
-                            align-items: center;
-                            gap: 8px;
-                        ">
-                            <i class="fas fa-star"></i>
-                            ${creation.is_featured ? '取消精选' : '设为精选'}
-                        </button>
-
-                        <button class="manage-btn" onclick="userCreation.toggleRecommended(${creation.id}, ${creation.is_recommended})" style="
-                            background: ${creation.is_recommended ? '#9C27B0' : '#673AB7'};
-                            color: white;
-                            border: none;
-                            padding: 12px;
-                            border-radius: 8px;
-                            cursor: pointer;
-                            font-size: 14px;
-                            display: flex;
-                            align-items: center;
-                            gap: 8px;
-                        ">
-                            <i class="fas fa-thumbs-up"></i>
-                            ${creation.is_recommended ? '取消推荐' : '设为推荐'}
-                        </button>
-                    ` : ''}
-
-                    <button class="manage-btn" onclick="userCreation.deleteCreation(${creation.id})" style="
-                        background: #f44336;
-                        color: white;
-                        border: none;
-                        padding: 12px;
-                        border-radius: 8px;
-                        cursor: pointer;
-                        font-size: 14px;
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                    ">
-                        <i class="fas fa-trash"></i>
-                        删除创作
-                    </button>
-                </div>
-            </div>
-        `;
-
-        // 绑定关闭事件
-        modal.querySelector('#closeManage').addEventListener('click', () => {
-            document.body.removeChild(modal);
-        });
-
-        // 点击外部关闭
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) {
-                document.body.removeChild(modal);
-            }
-        });
-
-        document.body.appendChild(modal);
-    }
-
     async editCreation(creationId) {
         // 编辑功能尚未开放:用中性提示,不用成功样式误导用户以为已完成
         this.showInfo('编辑功能暂未开放');
@@ -1924,66 +1738,6 @@ class UserCreation {
         container.setAttribute('aria-busy', 'true');
         container.innerHTML = '<div class="creation-loading" role="status"><div class="loading-frame"></div><div class="loading-copy"><span></span><span></span></div><p><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> 正在加载作品…</p></div>';
     }
-
-    hideLoadingSkeleton() {
-        // 骨架屏会在renderCreations中被替换
-    }
-
-    showLoginRequired() {
-        // 只显示登录提示模态框，不清空容器
-        if (typeof LoginModal !== 'undefined') {
-            LoginModal.show({
-                title: '请先登录',
-                message: '登录后即可发布创作和访问创作者中心',
-                action: '发布创作',
-                autoRedirect: true
-            });
-        } else {
-            // 降级方案：显示简单的提示
-            const container = document.getElementById('creationList');
-            if (container) {
-                // 创建一个浮动的登录提示
-                const loginPrompt = document.createElement('div');
-                loginPrompt.className = 'login-prompt';
-                loginPrompt.style.cssText = `
-                    position: fixed;
-                    top: 20px;
-                    right: 20px;
-                    background: var(--shaanxi-red);
-                    color: white;
-                    padding: 12px 20px;
-                    border-radius: 6px;
-                    z-index: 1000;
-                    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                `;
-                loginPrompt.innerHTML = `
-                    <i class="fas fa-user-lock"></i>
-                    <span>登录后即可发布创作</span>
-                    <button onclick="window.location.href='/pages/login.html'" style="
-                        background: white;
-                        color: var(--shaanxi-red);
-                        border: none;
-                        padding: 4px 12px;
-                        border-radius: 4px;
-                        cursor: pointer;
-                        font-weight: 500;
-                    ">去登录</button>
-                `;
-                document.body.appendChild(loginPrompt);
-                
-                // 3秒后自动消失
-                setTimeout(() => {
-                    if (loginPrompt.parentNode) {
-                        loginPrompt.parentNode.removeChild(loginPrompt);
-                    }
-                }, 3000);
-            }
-        }
-    }
-
     showLoginPrompt(action) {
         if (typeof LoginModal !== 'undefined') {
             LoginModal.show({
