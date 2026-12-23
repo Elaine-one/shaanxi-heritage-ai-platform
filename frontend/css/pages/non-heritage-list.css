@@ -566,7 +566,7 @@ nav {
 
 .login-prompt-content h3 {
     margin-top: 0;
-    color: #c53b3b;
+    color: #BC2E24;
     font-size: 18px;
 }
 
@@ -579,7 +579,7 @@ nav {
 
 .login-btn {
     padding: 8px 16px;
-    background-color: #c53b3b;
+    background-color: #BC2E24;
     color: white;
     border: none;
     border-radius: 4px;

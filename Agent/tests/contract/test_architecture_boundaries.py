@@ -80,16 +80,21 @@ def _rel_posix(path: Path) -> str:
 
 
 def _importfrom_targets(path: Path, prefix: str) -> set[str]:
+    """收集以 ``prefix`` 开头的绝对导入目标（ImportFrom 与 import X 两种形态）。"""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module and node.level == 0 \
                 and node.module.startswith(prefix):
             found.add(node.module)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith(prefix):
+                    found.add(alias.name)
     return found
 
 
-#: infrastructure→runtime 已登记例外（2 文件 4 条 ImportFrom，全部为
+#: infrastructure→runtime 已登记例外（3 文件 4 条 ImportFrom，全部为
 #: 持久化 DTO/值模型/常量/校验器——阶段三遗留，见审计 13 号 D1；
 #: completion/execution_archive 两模块已于第四阶段下沉 core/contracts，
 #: 对应 5 条边与 execution_archive_store 条目随之清零收缩）。
@@ -153,8 +158,9 @@ def test_context_runtime_bidirectional_edges_are_locked():
         f"context↔runtime 出现登记之外的新增边: {violations}")
 
 
-#: 共享规则层必须保持框架无关（纯 stdlib），供 Agent 与 Django 后端
-#: 双端安全复用。
+#: 共享规则层禁入框架/传输依赖（denylist 口径：以下顶层包名不得出现；
+#: 其余第三方依赖的引入仍需人工评审，本守卫不做白名单式强约束），
+#: 供 Agent 与 Django 后端双端安全复用。
 SHARED_FORBIDDEN_TOP_LEVEL = (
     "django", "rest_framework", "fastapi", "pydantic", "uvicorn",
     "langchain", "langgraph", "requests", "httpx",

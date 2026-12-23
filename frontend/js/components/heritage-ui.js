@@ -84,7 +84,7 @@ function showLoading(message = "加载中...") {
         height: 40px;
         margin: 0 auto 10px;
         border: 4px solid #f3f3f3;
-        border-top: 4px solid #c53b3b;
+        border-top: 4px solid #BC2E24;
         border-radius: 50%;
         animation: spin 1s linear infinite;
     `;
@@ -198,7 +198,7 @@ function showConfirm(message, onConfirm, onCancel) {
     confirmButton.style.cssText = `
         padding: 8px 15px;
         border: none;
-        background-color: #c53b3b;
+        background-color: #BC2E24;
         color: white;
         border-radius: 4px;
         cursor: pointer;

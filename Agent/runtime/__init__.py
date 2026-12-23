@@ -190,6 +190,7 @@ if TYPE_CHECKING:  # 静态解析用（IDE/类型检查器），运行期不执�
         RunHandle,
         RunSnapshot,
         StartRunCommand,
+        interaction_expired,
     )
 
 __all__ = [
