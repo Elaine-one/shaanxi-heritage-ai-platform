@@ -227,20 +227,99 @@ class EntityCatalog:
             return cls()
         return cls.from_json(path)
 
+    def split_context(self, query: str) -> tuple[str, str]:
+        """按换行切分拼接查询：最后一段为当前问题，其余为上下文。"""
+        segments = [seg.strip() for seg in str(query or "").split("\n") if seg.strip()]
+        if len(segments) <= 1:
+            return "", (segments[0] if segments else "")
+        return "\n".join(segments[:-1]), segments[-1]
+
+    def analyze(self, text: str, origin: str = "current") -> SubjectAnalysis:
+        raw = str(text or "").strip()
+        if not raw:
+            return SubjectAnalysis(rewritten_query="", generic=True)
+        norm = normalize_name(raw)
+        regions = _region_terms(norm)
+        mention_intent = any(word in norm for word in _MENTION_INTENT_WORDS)
+
+        from . import lexical as _lexical
+
+        subjects: list[SubjectMatch] = []
+        seen_keys: set[tuple] = set()
+
+        def add(match: SubjectMatch) -> None:
+            key = (match.kind, match.entity_id, match.name, match.surface, match.origin)
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            subjects.append(match)
+
+        fragment_norms: list[str] = []
+        for fragment, _words in _lexical.subject_fragments(raw):
+            cleaned, anaphoric = _strip_fragment(fragment)
+            cleaned_norm = normalize_name(cleaned)
+            if not cleaned_norm:
+                continue
+            fragment_norms.append(cleaned_norm)
+            if anaphoric:
+                continue  # 指代/追问片段：不算主体（aspect/anaphora）
+            if cleaned_norm in regions or _is_region_generic_phrase(cleaned_norm, regions):
+                continue
+            if cleaned_norm in _GENERIC_SUBJECT_WORDS:
+                continue
+            match = _resolve_fragment(self, cleaned)
+            if match is None and regions:
+                # 区域前缀兜底：合并片段（如「陕西社火」）剥掉区域前缀后再消解；
+                # 仅当前缀后的剩余部分能绑定到项目/概念时才拆分
+                # （「陕北说书」剩余「说书」绑不上 → 保持整体原始主体）。
+                for term in sorted(regions, key=lambda value: (-len(value), value)):
+                    if cleaned_norm.startswith(term) and len(cleaned_norm) > len(term):
+                        remainder = cleaned[len(term):]
+                        bound = _resolve_fragment(self, remainder)
+                        if bound is not None and bound.kind in ("project", "concept"):
+                            match = bound
+                            cleaned = remainder
+                            cleaned_norm = normalize_name(remainder)
+                        break
+            if match is not None:
+                # 概念/项目绑定直接采纳；带区域限定语的概念片段在消解层
+                # 不会整片命中（如「青海皮影」无对应 surface），自然退回原始主体。
+                add(SubjectMatch(
+                    surface=cleaned, name=match.name, kind=match.kind, origin=origin,
+                    entity_id=match.entity_id, members=match.members,
+                    candidates=match.candidates, from_alias=match.from_alias,
+                    alias_surface=match.alias_surface,
+                ))
+                continue
+            if _is_name_like(cleaned_norm) and not _predicate_preceded(norm, cleaned_norm):
+                add(SubjectMatch(surface=cleaned, name=cleaned, kind="raw", origin=origin))
+
+        # 短片段协调提升：「茯茶和泡馍」中的 2 字主体（本身不足 3 字门槛）。
+        if subjects:
+            for fragment_norm in fragment_norms:
+                if len(fragment_norm) != 2:
+                    continue
+                if any(fragment_norm in s.surface for s in subjects):
+                    continue
+                coordinated = any(
+                    f"{fragment_norm}{c}" in norm or f"{c}{fragment_norm}" in norm
+                    for c in _COORDINATORS
+                )
+                if (coordinated and _is_name_like(fragment_norm, min_len=2)
+                        and not _predicate_preceded(norm, fragment_norm)):
+                    add(SubjectMatch(surface=fragment_norm, name=fragment_norm, kind="raw", origin=origin))
+
+        rewritten = _rewrite_aliases(self, raw, subjects)
+        return SubjectAnalysis(
+            subjects=tuple(subjects),
+            rewritten_query=rewritten,
+            mention_intent=mention_intent,
+            generic=not subjects,
+            region_terms=regions,
+        )
+
 
 # ── 查询分析 ────────────────────────────────────────────────────────────
-
-def _catalog_entry(self: EntityCatalog, entity_id: str) -> EntityEntry | None:
-    return self._entries.get(entity_id)
-
-
-def _split_context(self, query: str) -> tuple[str, str]:
-    """按换行切分拼接查询：最后一段为当前问题，其余为上下文。"""
-    segments = [seg.strip() for seg in str(query or "").split("\n") if seg.strip()]
-    if len(segments) <= 1:
-        return "", (segments[0] if segments else "")
-    return "\n".join(segments[:-1]), segments[-1]
-
 
 def _strip_fragment(fragment: str) -> tuple[str, bool]:
     """剥离片段首尾功能词/代词；返回 (清理结果, 是否剥离过代词)。"""
@@ -430,91 +509,6 @@ def _resolve_fragment(self: EntityCatalog, fragment: str) -> SubjectMatch | None
     return None
 
 
-def _analyze(self: EntityCatalog, text: str, origin: str = "current") -> SubjectAnalysis:
-    raw = str(text or "").strip()
-    if not raw:
-        return SubjectAnalysis(rewritten_query="", generic=True)
-    norm = normalize_name(raw)
-    regions = _region_terms(norm)
-    mention_intent = any(word in norm for word in _MENTION_INTENT_WORDS)
-
-    from . import lexical as _lexical
-
-    subjects: list[SubjectMatch] = []
-    seen_keys: set[tuple] = set()
-
-    def add(match: SubjectMatch) -> None:
-        key = (match.kind, match.entity_id, match.name, match.surface, match.origin)
-        if key in seen_keys:
-            return
-        seen_keys.add(key)
-        subjects.append(match)
-
-    fragment_norms: list[str] = []
-    for fragment, _words in _lexical.subject_fragments(raw):
-        cleaned, anaphoric = _strip_fragment(fragment)
-        cleaned_norm = normalize_name(cleaned)
-        if not cleaned_norm:
-            continue
-        fragment_norms.append(cleaned_norm)
-        if anaphoric:
-            continue  # 指代/追问片段：不算主体（aspect/anaphora）
-        if cleaned_norm in regions or _is_region_generic_phrase(cleaned_norm, regions):
-            continue
-        if cleaned_norm in _GENERIC_SUBJECT_WORDS:
-            continue
-        match = _resolve_fragment(self, cleaned)
-        if match is None and regions:
-            # 区域前缀兜底：合并片段（如「陕西社火」）剥掉区域前缀后再消解；
-            # 仅当前缀后的剩余部分能绑定到项目/概念时才拆分
-            # （「陕北说书」剩余「说书」绑不上 → 保持整体原始主体）。
-            for term in sorted(regions, key=lambda value: (-len(value), value)):
-                if cleaned_norm.startswith(term) and len(cleaned_norm) > len(term):
-                    remainder = cleaned[len(term):]
-                    bound = _resolve_fragment(self, remainder)
-                    if bound is not None and bound.kind in ("project", "concept"):
-                        match = bound
-                        cleaned = remainder
-                        cleaned_norm = normalize_name(remainder)
-                    break
-        if match is not None:
-            # 概念/项目绑定直接采纳；带区域限定语的概念片段在消解层
-            # 不会整片命中（如「青海皮影」无对应 surface），自然退回原始主体。
-            add(SubjectMatch(
-                surface=cleaned, name=match.name, kind=match.kind, origin=origin,
-                entity_id=match.entity_id, members=match.members,
-                candidates=match.candidates, from_alias=match.from_alias,
-                alias_surface=match.alias_surface,
-            ))
-            continue
-        if _is_name_like(cleaned_norm) and not _predicate_preceded(norm, cleaned_norm):
-            add(SubjectMatch(surface=cleaned, name=cleaned, kind="raw", origin=origin))
-
-    # 短片段协调提升：「茯茶和泡馍」中的 2 字主体（本身不足 3 字门槛）。
-    if subjects:
-        for fragment_norm in fragment_norms:
-            if len(fragment_norm) != 2:
-                continue
-            if any(fragment_norm in s.surface for s in subjects):
-                continue
-            coordinated = any(
-                f"{fragment_norm}{c}" in norm or f"{c}{fragment_norm}" in norm
-                for c in _COORDINATORS
-            )
-            if (coordinated and _is_name_like(fragment_norm, min_len=2)
-                    and not _predicate_preceded(norm, fragment_norm)):
-                add(SubjectMatch(surface=fragment_norm, name=fragment_norm, kind="raw", origin=origin))
-
-    rewritten = _rewrite_aliases(self, raw, subjects)
-    return SubjectAnalysis(
-        subjects=tuple(subjects),
-        rewritten_query=rewritten,
-        mention_intent=mention_intent,
-        generic=not subjects,
-        region_terms=regions,
-    )
-
-
 def _rewrite_aliases(self: EntityCatalog, raw: str, subjects: Sequence[SubjectMatch]) -> str:
     """把查询中的别名词面替换为官方名（最长优先；大小写不敏感）。
 
@@ -538,9 +532,3 @@ def _rewrite_aliases(self: EntityCatalog, raw: str, subjects: Sequence[SubjectMa
         pattern = re.compile(re.escape(surface), re.IGNORECASE)
         result = pattern.sub(official, result)
     return result
-
-
-# 以普通方法挂载（保持类 API 简洁，实现函数集中在模块层便于测试）。
-EntityCatalog.split_context = _split_context  # type: ignore[attr-defined]
-EntityCatalog.analyze = _analyze  # type: ignore[attr-defined]
-EntityCatalog._entry = _catalog_entry  # type: ignore[attr-defined]

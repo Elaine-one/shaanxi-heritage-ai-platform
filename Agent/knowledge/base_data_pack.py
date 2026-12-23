@@ -599,21 +599,31 @@ def _parse_projects(raw: bytes) -> list[dict[str, Any]]:
     return rows
 
 
-def _validate_projects(rows: Sequence[Mapping[str, Any]], errors: list[str]) -> None:
-    """结构不变式：ID 唯一、heritage_id 与 id 一致、按 id 升序。"""
+def _validate_projects(
+    rows: Sequence[Mapping[str, Any]], errors: list[str]
+) -> tuple[bool, bool]:
+    """结构不变式：ID 唯一、heritage_id 与 id 一致、按 id 升序。
+
+    返回 ``(ids_unique, ordered)``，供 content_hash 校验判断前置结构错误。
+    """
     seen: dict[str, int] = {}
     previous_id: int | None = None
+    ids_unique = True
+    ordered = True
     for row in rows:
         pk = int(row["id"])
         hid = str(row["heritage_id"])
         if heritage_id_for(pk) != hid:
             errors.append(f"heritage_id 与 id 不一致: {hid}")
         if hid in seen:
+            ids_unique = False
             errors.append(f"稳定 ID 重复: {hid}")
         seen[hid] = pk
         if previous_id is not None and pk <= previous_id:
+            ordered = False
             errors.append(f"项目未按 id 升序排列: {pk}")
         previous_id = pk
+    return ids_unique, ordered
 
 
 def _file_sha256(path: Path) -> tuple[int, str]:
@@ -672,12 +682,14 @@ def validate_pack_dir(pack_dir: Path) -> PackValidationReport:
     if manifest.field_whitelist != PACK_FIELD_WHITELIST:
         errors.append("field_whitelist 与本实现白名单不一致（拒绝跨版本 pack）")
 
+    rows_parsed_ok = True
     try:
         rows = _parse_projects(_read_projects_bytes(pack_dir))
     except BaseDataPackError as exc:
         errors.append(str(exc))
         rows = []
-    _validate_projects(rows, errors)
+        rows_parsed_ok = False
+    ids_unique, project_order_ok = _validate_projects(rows, errors)
     if len(rows) > MAX_PROJECTS:
         errors.append(f"项目数超限: {len(rows)} > {MAX_PROJECTS}")
     if len(manifest.media) > MAX_MEDIA_FILES:
@@ -716,7 +728,7 @@ def validate_pack_dir(pack_dir: Path) -> PackValidationReport:
         media_ok.append(entry)
 
     # 引用闭合：项目解析出的引用 ⊆ manifest.media；media.referenced_by 与解析一致。
-    if rows and not any("字段校验失败" in e for e in errors):
+    if rows and rows_parsed_ok:
         try:
             expected_refs = collect_media_references(rows)
         except BaseDataPackError as exc:
@@ -742,7 +754,7 @@ def validate_pack_dir(pack_dir: Path) -> PackValidationReport:
                 errors.append(f"媒体引用清单与项目解析不一致: {path[:80]!r}")
 
     # content_hash 重算（media 取 hash 校验通过的条目；存在 hash 不匹配时必然报错）。
-    if not any(("字段校验失败" in e) or ("升序" in e) or ("重复" in e) for e in errors):
+    if rows_parsed_ok and ids_unique and project_order_ok:
         recomputed = pack_content_hash(rows, media_ok)
         if recomputed != manifest.content_hash:
             errors.append(

@@ -61,16 +61,14 @@ from Agent.knowledge.base_data_pack import (
 )
 from Agent.knowledge.heritage_source import open_read_only_heritage_connection
 from Agent.scripts.ops_log import record_ops_run
+from Agent.scripts.sync_heritage_corpus import (
+    DEFAULT_CORPUS_DESCRIPTION, DEFAULT_CORPUS_TITLE, DEFAULT_LICENSE,
+)
 
 COMMAND = "base-data-pack"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENT_ROOT = Path(__file__).resolve().parents[1]
-
-#: 语料重建默认许可声明（与首次授权导入逐字一致；变更即产生新 hash）。
-DEFAULT_LICENSE = "项目所有者授权：heritage_db 公开非遗资料用于本项目 canonical 知识检索。"
-DEFAULT_CORPUS_TITLE = "陕西非遗公开资料"
-DEFAULT_CORPUS_DESCRIPTION = "由 heritage_db 公开非遗项目资料受控导入的首版语料。"
 
 #: fail-closed：语料重建拒绝的 Chroma 目录（当前发布索引与旧系统存档）。
 _FORBIDDEN_CHROMA_DIRS = (
@@ -276,24 +274,21 @@ def _build_corpus_components(env: dict[str, str], kb_database: str, chroma_dir: 
             create=True,
         )
 
-    def index_remover(revision_id: str) -> None:
-        from Agent.scripts.sync_heritage_corpus import _chroma_client
-        from Agent.knowledge import corpus_collection_name as _ccn
-
-        client = _chroma_client(chroma_dir)
-        if client is None:
-            return
-        name = _ccn(revision_id)
-        if name in {c.name for c in client.list_collections()}:
-            client.delete_collection(name=name)
+    from Agent.scripts.sync_heritage_corpus import _remove_index
 
     service = CorpusIngestionService(
-        store=store, index_factory=index_factory, index_remover=index_remover
+        store=store, index_factory=index_factory, index_remover=_remove_index(chroma_dir)
     )
     return {"pool": pool, "store": store, "service": service}
 
 
 # ---- 子命令实现 --------------------------------------------------------------
+
+
+def _emit(payload: dict, args) -> None:
+    """记录运维日志并输出 JSON（统一日志目录与输出格式）。"""
+    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def _run_snapshot(args) -> int:
@@ -330,8 +325,7 @@ def _run_snapshot(args) -> int:
         "media_files": len(export.media_files),
         "projects_bytes": len(export.projects_bytes),
     }
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0
 
 
@@ -358,8 +352,7 @@ def _run_restore_media(args) -> int:
         payload["applied"] = True
     else:
         payload["message"] = "只读预览；添加 --apply 才会复制缺失媒体（不覆盖已有文件）"
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0 if not plan.conflicts else 1
 
 
@@ -373,8 +366,7 @@ def _run_validate(args) -> int:
         "media_count": report.media_count,
         "errors": list(report.errors),
     }
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0 if report.ok else 1
 
 
@@ -394,8 +386,7 @@ def _run_import(args) -> int:
         plan = plan_import(pack, existing, target_database=target)
         if not args.apply:
             payload = _import_payload(pack, plan, applied=False)
-            record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            _emit(payload, args)
             return 0 if plan.executable else 1
         if not plan.executable:
             raise BaseDataPackError("导入计划不可执行（存在冲突），拒绝写入")
@@ -405,8 +396,7 @@ def _run_import(args) -> int:
         payload = _import_payload(pack, plan, applied=True)
         payload["inserted"] = result["inserted"]
         payload["post_import_idempotent"] = post_conflicts.executable
-        record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        _emit(payload, args)
         return 0 if post_conflicts.executable else 1
     finally:
         connection.close()
@@ -454,8 +444,7 @@ def _run_rebuild_corpus(args) -> int:
             "revision_status": None,
             "message": "只读预览；添加 --apply 才会创建 revision/索引并发布",
         }
-        record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        _emit(payload, args)
         return 0
     components = _build_corpus_components(env, kb_database, chroma_dir,
                                           Path(args.model_path), args.db_user)
@@ -513,8 +502,7 @@ def _run_rebuild_corpus(args) -> int:
         "revision_id": revision.revision_id,
         "revision_status": revision.status,
     }
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0 if revision.status == "ready" else 1
 
 
@@ -568,14 +556,7 @@ def _run_verify(args) -> int:
     if graph_rows is not None:
         from Agent.infrastructure.knowledge_graph.near_relations import source_fingerprint
 
-        expected_fingerprint = source_fingerprint(
-            [{**{field: row.get(field) for field in (
-                "name", "pinyin_name", "level", "category", "region", "batch",
-                "description", "history", "features", "value", "status",
-                "protection_measures", "inheritors", "related_works", "latitude",
-                "longitude", "main_image_url", "gallery_image_urls",
-            )}, "id": row["id"]} for row in pack.projects]
-        )
+        expected_fingerprint = source_fingerprint(pack.projects)
     else:
         expected_fingerprint = None
 
@@ -601,8 +582,7 @@ def _run_verify(args) -> int:
         "neo4j_checked": args.neo4j_uri or None,
         **report.summary(),
     }
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0 if report.ok else 1
 
 
@@ -610,7 +590,8 @@ def _run_publish(args) -> int:
     env = _load_repo_env()
     kb_database = args.kb_database
     _reject_protected_database(kb_database, role="kb 元数据库")
-    components = _build_corpus_components(env, kb_database, Path(args.chroma_dir),
+    chroma_dir = _validate_chroma_dir(Path(args.chroma_dir))
+    components = _build_corpus_components(env, kb_database, chroma_dir,
                                           Path(args.model_path), args.db_user)
     try:
         store = components["store"]
@@ -632,8 +613,7 @@ def _run_publish(args) -> int:
         }
         if not args.apply:
             payload["message"] = "只读预览；添加 --apply 才会切换发布指针"
-            record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            _emit(payload, args)
             return 0 if revision.status == "ready" else 1
         after = service.publish_revision(args.corpus_id, revision.revision_id)
         payload.update({
@@ -641,8 +621,7 @@ def _run_publish(args) -> int:
             "active_revision_id": after.active_revision_id,
             "published_at": after.published_at,
         })
-        record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        _emit(payload, args)
         return 0
     finally:
         components["pool"].close()
@@ -652,7 +631,8 @@ def _run_list_revisions(args) -> int:
     env = _load_repo_env()
     kb_database = args.kb_database
     _reject_protected_database(kb_database, role="kb 元数据库")
-    components = _build_corpus_components(env, kb_database, Path(args.chroma_dir),
+    chroma_dir = _validate_chroma_dir(Path(args.chroma_dir))
+    components = _build_corpus_components(env, kb_database, chroma_dir,
                                           Path(args.model_path), args.db_user)
     try:
         store = components["store"]
@@ -702,8 +682,7 @@ def _run_ensure_schema(args) -> int:
     }
     if not args.apply:
         payload["message"] = "只读预览；添加 --apply 才会创建 schema/表/授权"
-        record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        _emit(payload, args)
         return 0
     connection = _root_connect(env)
     try:
@@ -732,8 +711,7 @@ def _run_ensure_schema(args) -> int:
         connection.commit()
     finally:
         connection.close()
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0
 
 
@@ -756,12 +734,16 @@ def _run_drop_schema(args) -> int:
             connection.close()
     else:
         payload["message"] = "只读预览；添加 --apply 才会删除 schema"
-    record_ops_run(COMMAND, payload, directory=Path(args.log_dir) if args.log_dir else None)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _emit(payload, args)
     return 0
 
 
 # ---- 参数解析 ----------------------------------------------------------------
+
+
+def _add_log_arg(parser) -> None:
+    parser.add_argument("--log-dir", default=argparse.SUPPRESS,
+                        help="运维日志目录（默认 Agent/logs/ops）")
 
 
 def _add_db_args(parser) -> None:
@@ -779,6 +761,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
     p = sub.add_parser("snapshot", help="只读导出 pack（默认 dry-run）")
+    _add_log_arg(p)
     _add_db_args(p)
     p.add_argument("--db-name", default="heritage_db")
     p.add_argument("--media-root", default=str(REPO_ROOT / "backend"),
@@ -788,21 +771,25 @@ def main(argv=None) -> int:
     p.add_argument("--apply", action="store_true", help="写盘；缺省为只读预览")
 
     p = sub.add_parser("validate", help="校验 pack 目录（只读）")
+    _add_log_arg(p)
     p.add_argument("--pack-dir", required=True)
 
     p = sub.add_parser("restore-media", help="恢复 pack 媒体到显式目标 media 目录（默认 dry-run）")
+    _add_log_arg(p)
     p.add_argument("--pack-dir", required=True)
     p.add_argument("--target-media-dir", required=True,
                    help="目标 media 目录（如 <部署目录>/backend/media）；不覆盖不同内容")
     p.add_argument("--apply", action="store_true", help="复制缺失文件；缺省为只读预览")
 
     p = sub.add_parser("import", help="受控导入 pack 到显式隔离目标库（默认 dry-run）")
+    _add_log_arg(p)
     p.add_argument("--pack-dir", required=True)
     _add_db_args(p)
     p.add_argument("--target-database", required=True)
     p.add_argument("--apply", action="store_true", help="写目标库；缺省为只读预览")
 
     p = sub.add_parser("rebuild-corpus", help="隔离 kb 库 + 隔离 Chroma 语料重建（默认 dry-run）")
+    _add_log_arg(p)
     p.add_argument("--pack-dir", required=True)
     _add_db_args(p)
     p.add_argument("--kb-database", required=True)
@@ -813,6 +800,7 @@ def main(argv=None) -> int:
     p.add_argument("--apply", action="store_true", help="嵌入索引并发布；缺省为预览")
 
     p = sub.add_parser("verify", help="四向一致性验证（只读）")
+    _add_log_arg(p)
     p.add_argument("--pack-dir", required=True)
     _add_db_args(p)
     p.add_argument("--target-database", required=True)
@@ -826,6 +814,7 @@ def main(argv=None) -> int:
     p.add_argument("--neo4j-user", default="neo4j")
 
     p = sub.add_parser("publish", help="切换发布指针到指定 ready revision（回滚语义）")
+    _add_log_arg(p)
     p.add_argument("--kb-database", required=True)
     p.add_argument("--chroma-dir", required=True,
                    help="隔离 Chroma 目录（组件装配需要；本命令不写索引）")
@@ -836,6 +825,7 @@ def main(argv=None) -> int:
     p.add_argument("--apply", action="store_true", help="切换指针；缺省为只读预览")
 
     p = sub.add_parser("list-revisions", help="列出 corpus revisions 与发布指针（只读）")
+    _add_log_arg(p)
     p.add_argument("--kb-database", required=True)
     p.add_argument("--chroma-dir", required=True)
     p.add_argument("--corpus-id", required=True)
@@ -843,6 +833,7 @@ def main(argv=None) -> int:
     p.add_argument("--model-path", default=str(AGENT_ROOT / "data" / "models" / "bge-small-zh"))
 
     p = sub.add_parser("ensure-schema", help="创建隔离测试 schema（root；复制表结构）")
+    _add_log_arg(p)
     p.add_argument("--schema-name", required=True)
     p.add_argument("--kind", choices=("source", "kb"), required=True)
     p.add_argument("--source-template-database", default="heritage_db")
@@ -852,11 +843,13 @@ def main(argv=None) -> int:
     p.add_argument("--apply", action="store_true", help="创建；缺省为只读预览")
 
     p = sub.add_parser("drop-schema", help="删除隔离测试 schema（root；须含 test 名）")
+    _add_log_arg(p)
     p.add_argument("--schema-name", required=True)
     p.add_argument("--apply", action="store_true", help="删除；缺省为只读预览")
 
     args = parser.parse_args(argv)
-    args.log_dir = None if getattr(args, "log_dir", None) is None else args.log_dir
+    if not hasattr(args, "log_dir"):
+        args.log_dir = None
     try:
         handler = {
             "snapshot": _run_snapshot,

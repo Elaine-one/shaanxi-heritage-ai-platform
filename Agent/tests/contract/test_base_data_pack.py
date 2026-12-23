@@ -764,3 +764,18 @@ class TestMediaRestore:
         pack_dir = _build_pack(tmp_path, synth_rows)
         with pytest.raises(BaseDataPackError):
             plan_media_restore(pack_dir, pack_dir / "nested")
+
+
+def test_media_duplicate_error_text_does_not_skip_content_hash_check(tmp_path):
+    """媒体路径重复的错误文案不得作为跳过 content_hash 重算的控制条件。"""
+    rows = [_synth_row(1), _synth_row(2)]
+    pack_dir = _build_pack(tmp_path, rows)
+    manifest_path = pack_dir / MANIFEST_FILE_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["media"].append(dict(manifest["media"][0]))
+    manifest["content_hash"] = "f" * 64
+    manifest_path.write_text(canonical_json_pretty(manifest), encoding="utf-8")
+    report = validate_pack_dir(pack_dir)
+    assert not report.ok
+    assert any("媒体路径重复" in error for error in report.errors)
+    assert any("content_hash" in error for error in report.errors)
