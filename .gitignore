@@ -12,16 +12,10 @@ Agent/tests/integration/.db_env_file
 # Compose 未设置 HERITAGE_PRIVATE_DIR 时使用的本地核验、评测和快照目录。
 /private-data/
 
-# 测试源码应纳入版本控制；仅忽略缓存和运行产物
-tests/**/__pycache__/
-Agent/tests/**/__pycache__/
-Agent/tests/**/.pytest_cache/
-
 # 日志文件
 *.log
 *.log.*
 logs/
-logs/*
 
 # Agent 数据目录：内容不入版本控制，仅目录说明 README 追踪
 # （用 data/* 而非 data/ ：后者会排除目录本身，导致无法反向放行目录内文件）
@@ -30,9 +24,6 @@ Agent/data/*
 
 # 项目数据目录（仓库根）
 /data/
-
-# Nginx 日志
-nginx_logs/
 
 # 脚本策略：
 #   - 根 /scripts/ 与 /backend/scripts/：不追踪（主机专用、一次性数据修脚本）；
@@ -55,11 +46,8 @@ __pycache__/
 *.pyo
 *.pyd
 
-# 文档
-docs/
-# 保留现有版本化资料，新增的内部研发记录默认不入库
-!Agent/docs/
-Agent/docs/*
+# 本地历史文档归档
+**/docs/v1.0/
 
 # 测试缓存
 .pytest_cache/
@@ -71,9 +59,8 @@ htmlcov/
 pdf_cache/
 font_cache/
 
-# 媒体文件（用户上传）
-media/
-media/*
+# 媒体资源
+/backend/media/
 
 # 本机自签 TLS 证书与私钥（仅本地部署，纳入版本库即等于公开私钥）
 docker/nginx/certs/
@@ -131,18 +118,14 @@ ENV/
 *.temp
 .temp/
 
-# Nginx 配置
-nginx.conf
-mime.types
-
 # Trae IDE
 .trae/
 
 # Claude Code
 .claude/
 
-# Nginx 运行时临时目录
-temp/
+# 根目录临时输出
+/temp/
 
 # 敏感配置
 *.pem
