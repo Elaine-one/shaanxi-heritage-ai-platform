@@ -51,7 +51,7 @@
 
 ## 系统架构
 
-下图对应仓库提供的 [Docker Compose 部署](compose.yaml)。浏览器通过同一个 HTTPS 站点访问两套前端。Django 负责平台业务与身份，FastAPI 负责问答和规划。箭头表示主要请求或数据访问方向。
+下图对应仓库提供的 [Docker Compose 部署](docker/compose.yaml)。浏览器通过同一个 HTTPS 站点访问两套前端。Django 负责平台业务与身份，FastAPI 负责问答和规划。箭头表示主要请求或数据访问方向。
 
 ```mermaid
 flowchart TB
@@ -115,10 +115,10 @@ cp -n Agent/.env.example Agent/.env
 ```bash
 (cd admin-frontend && npm ci && npm run build)
 bash scripts/generate-local-cert.sh
-docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml config --quiet
 # 首次准备或依赖变更时构建，复用本机缓存；日常启动跳过此步
-docker compose -f compose.yaml -f compose.dev.yaml build agent backend
-docker compose -f compose.yaml -f compose.dev.yaml up -d
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml build agent backend
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml up -d
 ```
 
 服务就绪后，打开 [访客网站](https://localhost/) 或 [管理后台](https://localhost/vue-admin/)。本地 HTTPS 使用自签名证书。管理后台需要具备相应权限的账号。

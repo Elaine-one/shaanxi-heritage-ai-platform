@@ -13,7 +13,7 @@
 
 ## 本地路径
 
-以下为从仓库根目录运行时的配置示例。Compose 会将本目录挂载到 Agent 容器，具体覆盖项见[服务配置](../../compose.yaml)。
+以下为从仓库根目录运行时的配置示例。Compose 会将本目录挂载到 Agent 容器，具体覆盖项见[服务配置](../../docker/compose.yaml)。
 
 ```dotenv
 AGENT_CHECKPOINT_DB=Agent/data/runtime/checkpoint.db

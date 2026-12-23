@@ -16,7 +16,7 @@
 | Agent | 网关 `/api/v1/`，宿主机调试端口 8011 | `127.0.0.1:8010` |
 | MySQL | 容器网络 `mysql:3306`，宿主机 `127.0.0.1:3307` | 使用各服务实际配置的主机与端口 |
 
-**整站部署**使用[根配置](../compose.yaml)和 [Nginx 路由](../docker/nginx/locations.conf)。Nginx 直接提供网站静态文件、管理端构建产物和媒体。对话路由关闭代理缓冲，避免多条 SSE 消息积压后才显示。Compose 的端口绑定面向本机，管理入口还有网络和应用权限限制，不能直接视为公网部署配置。
+**整站部署**使用 [Compose 基础配置](../docker/compose.yaml)和 [Nginx 路由](../docker/nginx/locations.conf)。Nginx 直接提供网站静态文件、管理端构建产物和媒体。对话路由关闭代理缓冲，避免多条 SSE 消息积压后才显示。Compose 的端口绑定面向本机，管理入口还有网络和应用权限限制，不能直接视为公网部署配置。
 
 **独立开发**时，访客网站可由 Django 提供。此时 `/api/v1/` 经 [Django 同源代理](../backend/heritage_api/api/canonical_proxy.py)到 Agent。管理端 Vite 默认把业务请求转给 8000 端口。用宿主机上的前端连接容器时，应使用宿主机映射端口。
 

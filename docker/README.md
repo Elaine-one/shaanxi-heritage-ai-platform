@@ -5,9 +5,9 @@
 ## 文件布局
 
 ```text
-compose.yaml                 共享基础：服务、依赖、健康检查、数据卷；只引用镜像，不挂源码、不开调试端口
-compose.dev.yaml             开发叠加：复用运行时镜像、源码 bind mount、调试端口、宿主前端挂载
-compose.deploy.yaml          部署叠加：镜像运行、restart: always、仅暴露 nginx 80/443
+docker/compose.yaml          共享基础：服务、依赖、健康检查、数据卷；只引用镜像，不挂源码、不开调试端口
+docker/compose.dev.yaml      开发叠加：复用运行时镜像、源码 bind mount、调试端口、宿主前端挂载
+docker/compose.deploy.yaml   部署叠加：镜像运行、restart: always、仅暴露 nginx 80/443
 docker/
   agent/Dockerfile           Agent 运行时镜像（依赖层可按锁文件缓存）
   backend/Dockerfile         Django 运行时镜像
@@ -26,14 +26,16 @@ docker/
 
 ## 开发环境
 
+以下 Compose 命令均从仓库根目录执行；`--project-directory .` 将配置文件中的相对路径和根目录 `.env` 保持为项目根目录。
+
 开发态是混合模式：所有服务复用本机构建的运行时镜像，Agent / Backend 源码通过 bind mount 挂入容器，nginx 挂载宿主前端与配置。源码改动复用运行时镜像。
 
 ```bash
 (cd admin-frontend && npm ci && npm run build)
 bash scripts/generate-local-cert.sh
 # 首次准备或依赖变更时构建，复用本机缓存；日常启动跳过此步
-docker compose -f compose.yaml -f compose.dev.yaml build agent backend
-docker compose -f compose.yaml -f compose.dev.yaml up
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml build agent backend
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml up
 ```
 
 - Agent 源码按子目录挂载到 `/app/Agent/...`，保留镜像内 `/app/Agent/.venv`，源码改动不需要重建镜像。
@@ -54,7 +56,7 @@ docker build -f docker/backend/Dockerfile -t shaanxi-heritage-backend:latest .
 docker build -f docker/nginx/Dockerfile -t shaanxi-heritage-nginx:latest .
 
 # 服务器上只拉镜像并启动
-docker compose -f compose.yaml -f compose.deploy.yaml up -d
+docker compose --project-directory . -f docker/compose.yaml -f docker/compose.deploy.yaml up -d
 ```
 
 - 镜像可通过 `AGENT_IMAGE`、`BACKEND_IMAGE`、`NGINX_IMAGE` 固定到具体版本 tag，避免服务器上漂移。

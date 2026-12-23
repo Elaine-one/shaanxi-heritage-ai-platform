@@ -5,8 +5,8 @@ import subprocess
 
 def config(mode):
     return json.loads(subprocess.check_output([
-        "docker", "compose", "-f", "compose.yaml", "-f",
-        f"compose.{mode}.yaml", "config", "--format", "json"
+        "docker", "compose", "--project-directory", ".", "-f", "docker/compose.yaml", "-f",
+        f"docker/compose.{mode}.yaml", "config", "--format", "json"
     ]))["services"]
 
 

@@ -1,4 +1,4 @@
-# 共享服务定义：与 compose.dev.yaml 或 compose.deploy.yaml 叠加使用。
+# 共享服务定义：从仓库根目录使用 --project-directory . 与环境叠加文件启动。
 # 凭据来自本机环境文件，首次初始化依赖 docker/mysql/init 目录。
 
 name: shaanxi-heritage
