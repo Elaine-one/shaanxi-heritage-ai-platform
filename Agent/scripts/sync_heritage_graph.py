@@ -40,7 +40,7 @@ from Agent.infrastructure.knowledge_graph.near_relations import (
 from Agent.infrastructure.knowledge_graph.schema_constraints import ensure_schema, preview_schema
 from Agent.infrastructure.knowledge_graph.sync_service import HeritageGraphSynchronizer
 from Agent.infrastructure.knowledge_graph.sync_state import GraphSyncState
-from Agent.knowledge.heritage_source import read_ro_db_config
+from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
 
 COMMAND = "sync-heritage-graph"
 

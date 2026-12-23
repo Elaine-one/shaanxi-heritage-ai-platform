@@ -9,7 +9,7 @@
   表（不复制业务库正文）；chunk 正文与 embedding 仍唯一存于独立索引；
 - 本模块输出的候选 document 是**预览与审核原料**，不是已发布语料：
   正式导入/发布必须经用户确认许可与审核后，由操作方显式调用
-  ``Agent.knowledge.ingestion``（本模块不调用它，组合根不自动装配本模块）。
+  ``Agent.knowledge.ingestion.ingestion``（本模块不调用它，组合根不自动装配本模块）。
 
 只读安全边界（fail-closed）：
 
@@ -74,7 +74,7 @@ from datetime import datetime, timezone
 from typing import Any, Collection, Mapping, Protocol, runtime_checkable
 
 from Agent.core.contracts.protocols import freeze_immutable_value
-from Agent.knowledge.ingest import (
+from Agent.knowledge.ingestion.ingest import (
     MAX_CONTENT_CHARS,
     MAX_LICENSE_CHARS,
     preview_manifest,

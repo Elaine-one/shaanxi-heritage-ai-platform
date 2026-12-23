@@ -50,8 +50,8 @@ from Agent.knowledge import (
     require_production_embedding_provider,
     require_production_knowledge_retrieval,
 )
-from Agent.knowledge.vector_index import _cosine
-from Agent.knowledge.entity_catalog import EntityCatalog, EntityEntry
+from Agent.knowledge.indexes.vector_index import _cosine
+from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
 
 pytestmark = pytest.mark.asyncio
 
@@ -816,7 +816,7 @@ async def test_multi_entity_query_returns_covered_entity_without_unknown_neighbo
 
 async def test_subject_terms_keep_proper_noun_inner_characters():
     """清理泛化词时不得删名称内部单字（如“太和山”不能变成“太山”）。"""
-    from Agent.knowledge.lexical import subject_terms
+    from Agent.knowledge.retrieval.lexical import subject_terms
     assert "和山" in subject_terms("太和山 历史文化")
     emb = _WeakQueryEmbedding()
     index = InMemoryVectorIndex()

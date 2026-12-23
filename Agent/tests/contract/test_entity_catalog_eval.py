@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from Agent.knowledge.entity_catalog import EntityCatalog, EntityEntry
-from Agent.knowledge.index_provenance import build_index_provenance, file_sha256
-from Agent.knowledge.evaluation_metrics import (
+from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
+from Agent.knowledge.indexes.index_provenance import build_index_provenance, file_sha256
+from Agent.knowledge.evaluation.evaluation_metrics import (
     domain_report_to_dict,
     load_domain_eval_cases,
     run_domain_evaluation,

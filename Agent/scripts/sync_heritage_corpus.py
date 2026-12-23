@@ -32,15 +32,15 @@ from Agent.observability.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.persistence.composition import build_persistence_from_env
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
-from Agent.knowledge.heritage_source import read_ro_db_config
+from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
 from Agent.knowledge import (
     ChromaVectorIndex,
     CorpusIngestionService,
     LocalBgeEmbeddingProvider,
     corpus_collection_name,
 )
-from Agent.knowledge.evaluation import CorpusQualityEvaluator
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.evaluation.evaluation import CorpusQualityEvaluator
+from Agent.knowledge.ingestion.heritage_source import (
     MySqlHeritageCorpusSource,
     build_heritage_corpus_preview,
     open_read_only_heritage_connection,

@@ -242,7 +242,7 @@ class EntityCatalog:
         regions = _region_terms(norm)
         mention_intent = any(word in norm for word in _MENTION_INTENT_WORDS)
 
-        from . import lexical as _lexical
+        import Agent.knowledge.retrieval.lexical as _lexical
 
         subjects: list[SubjectMatch] = []
         seen_keys: set[tuple] = set()

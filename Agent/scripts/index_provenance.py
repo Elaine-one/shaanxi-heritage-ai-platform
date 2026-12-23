@@ -6,8 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
-from Agent.knowledge.chroma_index import ChromaVectorIndex
-from Agent.knowledge.index_provenance import build_index_provenance
+from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
+from Agent.knowledge.indexes.index_provenance import build_index_provenance
 
 
 def main(argv: list[str] | None = None) -> int:

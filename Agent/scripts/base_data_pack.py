@@ -42,7 +42,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from Agent.core.contracts import utc_now
-from Agent.knowledge.base_data_pack import (
+from Agent.knowledge.ingestion.base_data_pack import (
     PACK_KIND_RAW_SNAPSHOT,
     PROTECTED_DATABASES,
     BaseDataPackError,
@@ -59,7 +59,7 @@ from Agent.knowledge.base_data_pack import (
     validate_pack_dir,
     verify_four_way,
 )
-from Agent.knowledge.heritage_source import open_read_only_heritage_connection
+from Agent.knowledge.ingestion.heritage_source import open_read_only_heritage_connection
 from Agent.observability.ops_log import record_ops_run
 from Agent.scripts.sync_heritage_corpus import (
     DEFAULT_CORPUS_DESCRIPTION, DEFAULT_CORPUS_TITLE, DEFAULT_LICENSE,
@@ -222,7 +222,7 @@ def _collect_kb_state(components, corpus_id: str, persist_dir: Path) -> CorpusIn
 
 def _collect_graph_rows(driver) -> tuple[dict, ...] | None:
     """只读读取 Neo4j Heritage 节点（id + GRAPH_FIELDS 属性）。"""
-    from Agent.knowledge.base_data_pack import GRAPH_FIELDS
+    from Agent.knowledge.ingestion.base_data_pack import GRAPH_FIELDS
 
     fields = ", ".join(f"h.{name} AS {name}" for name in GRAPH_FIELDS)
     query = (

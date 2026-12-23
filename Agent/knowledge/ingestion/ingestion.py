@@ -43,9 +43,9 @@ from typing import Callable, Protocol
 from Agent.core.contracts.protocols import unfreeze_json
 from Agent.core.contracts import utc_now
 from Agent.knowledge.capability import require_production_embedding_provider
-from Agent.knowledge.corpus_retrieval import CorpusKnowledgeRetriever
-from Agent.knowledge.embeddings import EmbeddingProvider
-from Agent.knowledge.ingest import (
+from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
+from Agent.knowledge.indexes.embeddings import EmbeddingProvider
+from Agent.knowledge.ingestion.ingest import (
     ManifestPreview,
     chunk_content,
     chunk_id_for,
@@ -58,7 +58,7 @@ from Agent.knowledge.protocols import (
     RetrievalRequest,
     RetrievalResult,
 )
-from Agent.knowledge.vector_index import VectorKnowledgeIndex
+from Agent.knowledge.indexes.vector_index import VectorKnowledgeIndex
 
 __all__ = [
     "CorpusIngestionError",

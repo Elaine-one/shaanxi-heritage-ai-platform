@@ -170,7 +170,7 @@ def _fragment_covered(fragment: str, document_text: str) -> bool:
 
 
 def lexical_hits(chunks, query, top_k, allowed_scopes):
-    from .vector_index import ChunkHit
+    from Agent.knowledge.indexes.vector_index import ChunkHit
 
     candidates = [(chunk, terms(chunk.content + " " + str(chunk.metadata.get("title", ""))))
                   for chunk in chunks if chunk.metadata.get("scope") in allowed_scopes]

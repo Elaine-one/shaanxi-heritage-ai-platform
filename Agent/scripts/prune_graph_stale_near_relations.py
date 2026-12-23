@@ -30,7 +30,7 @@ from Agent.infrastructure.knowledge_graph.near_reader import (
     read_imported_near_relations,
 )
 from Agent.infrastructure.knowledge_graph.near_relations import iter_near_pairs, plan_prune
-from Agent.knowledge.heritage_source import read_ro_db_config
+from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
 
 COMMAND = "prune-stale-near-relations"
 

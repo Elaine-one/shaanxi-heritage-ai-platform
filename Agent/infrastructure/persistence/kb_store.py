@@ -12,7 +12,7 @@
 边界：
 - ``transition_status``：乐观并发状态推进（``UPDATE ... WHERE revision_id
   = %s AND status = %s``），行数 0 即前置条件不满足（稳定拒绝，不重试）；
-  可选字段 None = 保留旧值（与 ``Agent.knowledge.ingestion`` 协议语义一致）；
+  可选字段 None = 保留旧值（与 ``Agent.knowledge.ingestion.ingestion`` 协议语义一致）；
 - ``create_revision``：重复主键拒绝覆盖（IntegrityError → 固定文案）；
 - 全部查询参数化；时间戳 ``utc_now().isoformat()``（ISO UTC，VARCHAR(64)）；
   跨库外键不存在（corpus/revision 归属由服务层校验）；
@@ -25,7 +25,7 @@ from __future__ import annotations
 import pymysql
 
 from Agent.core.contracts import utc_now
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionError,
     CorpusRecord,
     PublicationRecord,

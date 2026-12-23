@@ -16,9 +16,9 @@ import pytest
 @pytest.mark.skipif(not os.getenv("AGENT_TEST_KNOWLEDGE_COLLECTION"), reason="select an existing local collection explicitly")
 async def test_local_retrieval_quality():
     from Agent.infrastructure.local_environment import load_local_dev_environment
-    from Agent.knowledge.bge_embedding import LocalBgeEmbeddingProvider
-    from Agent.knowledge.chroma_index import ChromaVectorIndex
-    from Agent.knowledge.corpus_retrieval import CorpusKnowledgeRetriever
+    from Agent.knowledge.indexes.bge_embedding import LocalBgeEmbeddingProvider
+    from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
+    from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
     from Agent.knowledge.protocols import RetrievalRequest, RetrievalMode
 
     env = load_local_dev_environment()

@@ -31,15 +31,15 @@ import json
 
 import pytest
 
-from Agent.knowledge.embeddings import HashingEmbeddingProvider
-from Agent.knowledge.evaluation import CorpusQualityEvaluator
-from Agent.knowledge.ingest import corpus_collection_name
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.indexes.embeddings import HashingEmbeddingProvider
+from Agent.knowledge.evaluation.evaluation import CorpusQualityEvaluator
+from Agent.knowledge.ingestion.ingest import corpus_collection_name
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionError,
     CorpusIngestionService,
     InMemoryCorpusRevisionStore,
 )
-from Agent.knowledge.vector_index import InMemoryVectorIndex
+from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
 from Agent.tests.contract.test_corpus_ingestion import (
     ProdMarkerProvider,
     _doc,
@@ -531,7 +531,7 @@ class TestIndexCountContract:
     async def test_chroma_count(self, tmp_path):
         """Chroma 实现临时目录计数（与旧系统 Chroma 无关）。"""
         chromadb = pytest.importorskip("chromadb")
-        from Agent.knowledge.chroma_index import ChromaVectorIndex
+        from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
         from Agent.knowledge.models import KnowledgeChunk
 
         index = ChromaVectorIndex(create=True,

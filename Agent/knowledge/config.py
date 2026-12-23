@@ -36,11 +36,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-from Agent.knowledge.bge_embedding import LocalBgeEmbeddingProvider
+from Agent.knowledge.indexes.bge_embedding import LocalBgeEmbeddingProvider
 from Agent.knowledge.capability import require_production_embedding_provider
-from Agent.knowledge.chroma_index import ChromaVectorIndex
-from Agent.knowledge.corpus_retrieval import CorpusKnowledgeRetriever
-from Agent.knowledge.embeddings import EmbeddingProvider
+from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
+from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
+from Agent.knowledge.indexes.embeddings import EmbeddingProvider
 
 __all__ = [
     "KnowledgeBaseConfig",

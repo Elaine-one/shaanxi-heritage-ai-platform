@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from Agent.knowledge.base_data_pack import BaseDataPackError
+from Agent.knowledge.ingestion.base_data_pack import BaseDataPackError
 from Agent.scripts import base_data_pack as cli
 from Agent.scripts import sync_heritage_corpus as corpus
 

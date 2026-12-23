@@ -22,7 +22,7 @@ import os
 
 import pytest
 
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.ingestion.heritage_source import (
     HERITAGE_CORPUS_SCOPE,
     MAX_CONTENT_CHARS,
     SOURCE_DATABASE,

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .protocols import (
+from Agent.knowledge.protocols import (
     EvidenceStatus,
     KnowledgeEvidence,
     KnowledgeRetrieval,

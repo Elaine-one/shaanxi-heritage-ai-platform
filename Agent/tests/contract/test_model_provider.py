@@ -860,7 +860,7 @@ class TestRetryAndCancellation:
     ):
         """上游 HTTP 长时间不返回时，协作取消必须快速收敛而非等模型返回。"""
         monkeypatch.setattr(
-            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+            "Agent.runtime.model_provider.cancellation._CANCEL_POLL_SECONDS", 0.01)
         cancelled_flag = False
         started = asyncio.Event()
         released = asyncio.Event()
@@ -906,7 +906,7 @@ class TestRetryAndCancellation:
     ):
         """流式响应长时间不产帧时，协作取消同样快速收敛并关闭上游流。"""
         monkeypatch.setattr(
-            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+            "Agent.runtime.model_provider.cancellation._CANCEL_POLL_SECONDS", 0.01)
         cancelled_flag = False
         started = asyncio.Event()
         released = asyncio.Event()
@@ -951,7 +951,7 @@ class TestRetryAndCancellation:
 
     async def test_cooperative_cancel_interrupts_retry_backoff(self, monkeypatch):
         monkeypatch.setattr(
-            "Agent.runtime.model_provider._CANCEL_POLL_SECONDS", 0.01)
+            "Agent.runtime.model_provider.cancellation._CANCEL_POLL_SECONDS", 0.01)
         cancelled_flag = False
         calls = 0
 

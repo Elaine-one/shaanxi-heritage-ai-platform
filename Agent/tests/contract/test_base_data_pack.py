@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from Agent.knowledge.base_data_pack import (
+from Agent.knowledge.ingestion.base_data_pack import (
     BaseDataPackError,
     CorpusIndexState,
     MANIFEST_FILE_NAME,
@@ -43,8 +43,8 @@ from Agent.knowledge.base_data_pack import (
     verify_four_way,
     write_snapshot_pack,
 )
-from Agent.knowledge.ingest import DEFAULT_SCOPES, preview_manifest
-from Agent.knowledge.ingestion import CorpusIngestionService, InMemoryCorpusRevisionStore
+from Agent.knowledge.ingestion.ingest import DEFAULT_SCOPES, preview_manifest
+from Agent.knowledge.ingestion.ingestion import CorpusIngestionService, InMemoryCorpusRevisionStore
 
 # ---- 合成夹具（全部合成数据；不触碰真实业务库/媒体） -------------------------
 
@@ -718,7 +718,7 @@ class TestMediaReferences:
             assert entry_ids == sorted(entry_ids)
 
     def test_traversal_url_unresolvable(self):
-        from Agent.knowledge.base_data_pack import resolve_media_relative_path
+        from Agent.knowledge.ingestion.base_data_pack import resolve_media_relative_path
 
         assert resolve_media_relative_path("/media/heritage_images/a/../../x.jpg") is None
         assert resolve_media_relative_path("https://cdn.example.com/a.jpg") is None
@@ -732,7 +732,7 @@ class TestMediaReferences:
 
 class TestMediaRestore:
     def test_plan_and_apply_copy_missing_only_and_are_idempotent(self, tmp_path, synth_rows):
-        from Agent.knowledge.base_data_pack import apply_media_restore, plan_media_restore
+        from Agent.knowledge.ingestion.base_data_pack import apply_media_restore, plan_media_restore
 
         pack_dir = _build_pack(tmp_path, synth_rows)
         target = tmp_path / "deploy_media"
@@ -749,7 +749,7 @@ class TestMediaRestore:
         }
 
     def test_conflicting_existing_media_is_never_overwritten(self, tmp_path, synth_rows):
-        from Agent.knowledge.base_data_pack import apply_media_restore, plan_media_restore
+        from Agent.knowledge.ingestion.base_data_pack import apply_media_restore, plan_media_restore
 
         pack_dir = _build_pack(tmp_path, synth_rows)
         target = tmp_path / "deploy_media"
@@ -759,7 +759,7 @@ class TestMediaRestore:
         assert existing.read_bytes() == b"other-content"
 
     def test_target_inside_pack_is_rejected(self, tmp_path, synth_rows):
-        from Agent.knowledge.base_data_pack import plan_media_restore
+        from Agent.knowledge.ingestion.base_data_pack import plan_media_restore
 
         pack_dir = _build_pack(tmp_path, synth_rows)
         with pytest.raises(BaseDataPackError):

@@ -109,7 +109,7 @@ class InMemoryVectorIndex:
         return hits[:top_k]
 
     async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
-        from .lexical import lexical_hits
+        from Agent.knowledge.retrieval.lexical import lexical_hits
         return lexical_hits((chunk for chunk, _ in self._entries.values()), query, top_k, allowed_scopes)
 
     async def count(self) -> int:

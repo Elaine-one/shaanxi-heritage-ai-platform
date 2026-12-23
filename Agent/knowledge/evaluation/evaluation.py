@@ -27,16 +27,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Sequence
 
-from Agent.knowledge.corpus_retrieval import CorpusKnowledgeRetriever
-from Agent.knowledge.embeddings import EmbeddingProvider
-from Agent.knowledge.ingest import corpus_collection_name
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
+from Agent.knowledge.indexes.embeddings import EmbeddingProvider
+from Agent.knowledge.ingestion.ingest import corpus_collection_name
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionError,
     CorpusRevisionStore,
     RevisionStatus,
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
-from Agent.knowledge.vector_index import VectorKnowledgeIndex
+from Agent.knowledge.indexes.vector_index import VectorKnowledgeIndex
 
 __all__ = ["CorpusEvaluationReport", "CorpusQualityEvaluator"]
 

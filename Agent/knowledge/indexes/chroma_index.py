@@ -12,7 +12,7 @@ import asyncio
 from typing import Sequence
 
 from Agent.knowledge.models import KnowledgeChunk
-from Agent.knowledge.vector_index import ChunkHit
+from Agent.knowledge.indexes.vector_index import ChunkHit
 
 __all__ = ["LEGACY_CHROMA_DIR", "ChromaVectorIndex"]
 
@@ -163,7 +163,7 @@ class ChromaVectorIndex:
     async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
         if not allowed_scopes:
             return []
-        from .lexical import lexical_hits
+        from Agent.knowledge.retrieval.lexical import lexical_hits
 
         def search():
             data = self._collection.get(where={"scope": {"$in": sorted(allowed_scopes)}},

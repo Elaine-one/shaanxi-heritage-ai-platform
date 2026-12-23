@@ -115,7 +115,7 @@ def _retrieval_query(question: str, previous_turns: tuple[tuple[str, str], ...])
     followup = bool(_FOLLOWUP_REFERENCE.search(question))
     if not followup:
         try:
-            from Agent.knowledge.lexical import subject_terms
+            from Agent.knowledge.retrieval.lexical import subject_terms
             followup = not subject_terms(question)
         except Exception:  # noqa: BLE001 — 主体词不可用时按新主题处理
             followup = False

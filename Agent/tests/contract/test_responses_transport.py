@@ -24,9 +24,9 @@ from Agent.runtime.model_provider import (
     ModelToolSpec,
     ProviderRuntimeModel,
     ResponsesTransport,
-    _ModelHttpPayload,
     build_canonical_production_model,
 )
+from Agent.runtime.model_provider.provider import _ModelHttpPayload
 
 
 pytestmark = pytest.mark.asyncio

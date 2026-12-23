@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from Agent.knowledge.ingest import CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS
+from Agent.knowledge.ingestion.ingest import CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS
 
 __all__ = [
     "EmbeddingModelProvenance",

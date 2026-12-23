@@ -144,7 +144,7 @@ def test_quota_code_falls_back_to_type_when_code_is_null():
     """OpenAI 形态：{"type":"insufficient_quota","code":null} 必须仍判配额。"""
     import asyncio
 
-    from Agent.runtime.model_provider import _provider_error_code
+    from Agent.runtime.model_provider.failures import _provider_error_code
 
     class _Resp:
         def __init__(self, payload: bytes):

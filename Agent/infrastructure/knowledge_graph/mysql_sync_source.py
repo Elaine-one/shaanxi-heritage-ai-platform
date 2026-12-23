@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Callable
 
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.ingestion.heritage_source import (
     SOURCE_DATABASE,
     SOURCE_TABLE,
     open_read_only_heritage_connection,

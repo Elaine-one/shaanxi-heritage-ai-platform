@@ -34,18 +34,18 @@ from Agent.infrastructure.persistence import (
     load_persistence_config,
 )
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
-from Agent.knowledge.embeddings import HashingEmbeddingProvider
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.indexes.embeddings import HashingEmbeddingProvider
+from Agent.knowledge.ingestion.heritage_source import (
     SOURCE_DATABASE,
     open_read_only_heritage_connection,
 )
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionError,
     CorpusIngestionService,
     RevisionStatus,
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
-from Agent.knowledge.vector_index import InMemoryVectorIndex
+from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
 from Agent.infrastructure.persistence.connection import PersistenceConnectionPool
 
 
@@ -234,7 +234,7 @@ class TestMySqlStore:
         assert second.updated_at == "2026-01-02T00:00:00+00:00"
 
     def test_revision_create_and_duplicate_rejected(self, comps, cleanup):
-        from Agent.knowledge.ingestion import RevisionRecord
+        from Agent.knowledge.ingestion.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
         record = RevisionRecord(
@@ -259,7 +259,7 @@ class TestMySqlStore:
         assert fetched.source_manifest_hash == "a" * 64
 
     def test_find_by_hash_with_exclude_failed(self, comps, cleanup):
-        from Agent.knowledge.ingestion import RevisionRecord
+        from Agent.knowledge.ingestion.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
         common_hash = "b" * 64
@@ -284,7 +284,7 @@ class TestMySqlStore:
         assert found is not None and found.revision_id == failed.revision_id
 
     def test_cas_transition_success_and_conflict(self, comps, cleanup):
-        from Agent.knowledge.ingestion import RevisionRecord
+        from Agent.knowledge.ingestion.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
         record = RevisionRecord(
@@ -313,7 +313,7 @@ class TestMySqlStore:
             store.transition_status(record.revision_id, "draft", "indexing")
 
     def test_publication_pointer_switch_and_rollback(self, comps, cleanup):
-        from Agent.knowledge.ingestion import RevisionRecord
+        from Agent.knowledge.ingestion.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
         rev_a = uuid.uuid4().hex
@@ -346,7 +346,7 @@ class TestMySqlStore:
 
     def test_unpublish_cas_delete_and_mismatch_rejected(self, comps, cleanup):
         """下架 = CAS 条件删除（corpus_id + expected 双钉住）。"""
-        from Agent.knowledge.ingestion import RevisionRecord
+        from Agent.knowledge.ingestion.ingestion import RevisionRecord
 
         store = MySqlKnowledgeCorpusStore(comps.pool)
         rev_a = uuid.uuid4().hex
@@ -392,7 +392,7 @@ class TestServicePipelineOnRealBacking:
         indexes: dict[str, object] = {}
 
         def index_factory(revision_id: str):
-            from Agent.knowledge.chroma_index import ChromaVectorIndex
+            from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
 
             return ChromaVectorIndex(create=True,
                 persist_dir=tmp_path / revision_id,

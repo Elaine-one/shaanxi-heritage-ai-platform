@@ -37,8 +37,8 @@ import json
 import pytest
 
 from Agent.core.contracts.protocols import unfreeze_json
-from Agent.knowledge.embeddings import HashingEmbeddingProvider
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.indexes.embeddings import HashingEmbeddingProvider
+from Agent.knowledge.ingestion.heritage_source import (
     HERITAGE_CORPUS_LANGUAGE,
     HERITAGE_CORPUS_SCOPE,
     HERITAGE_LICENSE_PLACEHOLDER,
@@ -59,14 +59,14 @@ from Agent.knowledge.heritage_source import (
     build_heritage_extraction,
     validate_registered_columns,
 )
-from Agent.knowledge.ingest import MAX_CONTENT_CHARS, preview_manifest
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.ingestion.ingest import MAX_CONTENT_CHARS, preview_manifest
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionService,
     InMemoryCorpusRevisionStore,
     RevisionStatus,
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
-from Agent.knowledge.vector_index import InMemoryVectorIndex
+from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
 
 pytestmark = pytest.mark.asyncio
 
@@ -373,7 +373,7 @@ class TestMappingBoundaries:
 
 def _placeholder_bytes(preview) -> bytes:
     """占位许可口径的字节（内部口径；仅供断言 URL 不泄漏进清单）。"""
-    from Agent.knowledge.heritage_source import _serialize_manifest_lines
+    from Agent.knowledge.ingestion.heritage_source import _serialize_manifest_lines
 
     return _serialize_manifest_lines(
         preview.documents, license_statement=HERITAGE_LICENSE_PLACEHOLDER
@@ -399,7 +399,7 @@ class TestImmutabilityAndJsonSafety:
         assert json.loads(payload)["source_pk"] == 12
 
     def test_rejection_reasons_are_closed_enumeration(self):
-        from Agent.knowledge.heritage_source import HeritageRejection
+        from Agent.knowledge.ingestion.heritage_source import HeritageRejection
 
         with pytest.raises(HeritageSourceError):
             HeritageRejection(source_pk=1, reason="不存在的拒绝原因")
@@ -546,7 +546,7 @@ class TestSyntheticEndToEnd:
         assert ready.status == RevisionStatus.READY.value
         service.publish_revision(CORPUS_ID, revision.revision_id)
 
-        from Agent.knowledge.ingestion import PublishedCorpusKnowledgeRetriever
+        from Agent.knowledge.ingestion.ingestion import PublishedCorpusKnowledgeRetriever
 
         retriever = PublishedCorpusKnowledgeRetriever(
             embedding_provider=HashingEmbeddingProvider(),
@@ -587,7 +587,7 @@ class TestSyntheticEndToEnd:
         )
         service.publish_revision(CORPUS_ID, revision.revision_id)
 
-        from Agent.knowledge.ingestion import PublishedCorpusKnowledgeRetriever
+        from Agent.knowledge.ingestion.ingestion import PublishedCorpusKnowledgeRetriever
 
         restricted = PublishedCorpusKnowledgeRetriever(
             embedding_provider=HashingEmbeddingProvider(),
@@ -651,7 +651,7 @@ class TestRevisionSemantics:
         )
         assert store.get_publication(CORPUS_ID).active_revision_id == rev2.revision_id
 
-        from Agent.knowledge.ingestion import PublishedCorpusKnowledgeRetriever
+        from Agent.knowledge.ingestion.ingestion import PublishedCorpusKnowledgeRetriever
 
         retriever = PublishedCorpusKnowledgeRetriever(
             embedding_provider=HashingEmbeddingProvider(),

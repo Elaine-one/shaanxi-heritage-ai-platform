@@ -32,9 +32,9 @@ import json
 
 import pytest
 
-from Agent.knowledge import ingest as ingest_module
-from Agent.knowledge.embeddings import HashingEmbeddingProvider
-from Agent.knowledge.ingest import (
+from Agent.knowledge.ingestion import ingest as ingest_module
+from Agent.knowledge.indexes.embeddings import HashingEmbeddingProvider
+from Agent.knowledge.ingestion.ingest import (
     CHUNK_OVERLAP_CHARS,
     CHUNK_SIZE_CHARS,
     ManifestValidationError,
@@ -43,7 +43,7 @@ from Agent.knowledge.ingest import (
     corpus_collection_name,
     preview_manifest,
 )
-from Agent.knowledge.ingestion import (
+from Agent.knowledge.ingestion.ingestion import (
     CorpusIngestionError,
     CorpusIngestionService,
     InMemoryCorpusRevisionStore,
@@ -51,7 +51,7 @@ from Agent.knowledge.ingestion import (
     RevisionStatus,
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
-from Agent.knowledge.vector_index import InMemoryVectorIndex
+from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
 
 pytestmark = pytest.mark.asyncio
 

@@ -3,7 +3,7 @@
 
 导入清单为 JSONL 本地文件（每行一个文档对象，UTF-8，无 BOM 时按 UTF-8
 严格解码）。本模块是**纯函数层**：只解析、校验与规划 chunk，零 I/O 副作
-用（不建索引、不写库、不留半成品）；副作用全部由 ``Agent.knowledge.ingestion``
+用（不建索引、不写库、不留半成品）；副作用全部由 ``Agent.knowledge.ingestion.ingestion``
 状态机服务承担。
 
 严格性边界（fail-closed）：

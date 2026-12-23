@@ -17,7 +17,6 @@ ready/failed + 发布指针切换，store/索引工厂/删除器显式注入）�
 索引。本包不自动扫描/导入/发布任何语料。
 """
 
-from .bge_embedding import LocalBgeEmbeddingProvider
 from .capability import (
     PRODUCTION_EMBEDDING_MARKER,
     PRODUCTION_RETRIEVAL_MARKER,
@@ -25,7 +24,6 @@ from .capability import (
     require_production_embedding_provider,
     require_production_knowledge_retrieval,
 )
-from .chroma_index import LEGACY_CHROMA_DIR, ChromaVectorIndex
 from .config import (
     SUPPORTED_EMBEDDING_BACKEND,
     KnowledgeBaseConfig,
@@ -33,9 +31,11 @@ from .config import (
     build_local_bge_provider,
     load_knowledge_base_config,
 )
-from .corpus_retrieval import DEFAULT_ALLOWED_SCOPES, CorpusKnowledgeRetriever
-from .embeddings import EmbeddingProvider, HashingEmbeddingProvider
-from .ingest import (
+from .indexes.bge_embedding import LocalBgeEmbeddingProvider
+from .indexes.chroma_index import LEGACY_CHROMA_DIR, ChromaVectorIndex
+from .indexes.embeddings import EmbeddingProvider, HashingEmbeddingProvider
+from .indexes.vector_index import ChunkHit, InMemoryVectorIndex, VectorKnowledgeIndex
+from .ingestion.ingest import (
     CHUNK_OVERLAP_CHARS,
     CHUNK_SIZE_CHARS,
     MAX_CONTENT_CHARS,
@@ -49,7 +49,7 @@ from .ingest import (
     corpus_collection_name,
     preview_manifest,
 )
-from .ingestion import (
+from .ingestion.ingestion import (
     CorpusIngestionError,
     CorpusIngestionService,
     CorpusRecord,
@@ -60,7 +60,6 @@ from .ingestion import (
     RevisionRecord,
     RevisionStatus,
 )
-from .memory_impl import InMemoryKnowledgeRetrieval
 from .models import KnowledgeChunk, KnowledgeDocument
 from .protocols import (
     EvidenceStatus,
@@ -70,7 +69,8 @@ from .protocols import (
     RetrievalRequest,
     RetrievalResult,
 )
-from .vector_index import ChunkHit, InMemoryVectorIndex, VectorKnowledgeIndex
+from .retrieval.corpus_retrieval import DEFAULT_ALLOWED_SCOPES, CorpusKnowledgeRetriever
+from .retrieval.memory_impl import InMemoryKnowledgeRetrieval
 
 __all__ = [
     "RetrievalMode",

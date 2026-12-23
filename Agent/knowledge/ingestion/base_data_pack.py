@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
-from Agent.knowledge.heritage_source import (
+from Agent.knowledge.ingestion.heritage_source import (
     HERITAGE_SELECT_COLUMNS,
     SOURCE_DATABASE,
     SOURCE_TABLE,

@@ -16,8 +16,8 @@ from Agent.knowledge.capability import (
     PRODUCTION_EMBEDDING_MARKER,
     has_production_marker,
 )
-from Agent.knowledge.embeddings import EmbeddingProvider
-from Agent.knowledge.entity_catalog import EntityCatalog, SubjectAnalysis, SubjectMatch
+from Agent.knowledge.indexes.embeddings import EmbeddingProvider
+from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, SubjectAnalysis, SubjectMatch
 from Agent.knowledge.protocols import (
     EvidenceStatus,
     KnowledgeEvidence,
@@ -25,7 +25,7 @@ from Agent.knowledge.protocols import (
     RetrievalRequest,
     RetrievalResult,
 )
-from Agent.knowledge.vector_index import ChunkHit, VectorKnowledgeIndex
+from Agent.knowledge.indexes.vector_index import ChunkHit, VectorKnowledgeIndex
 from typing import Sequence
 
 __all__ = ["DEFAULT_ALLOWED_SCOPES", "CorpusKnowledgeRetriever"]
@@ -203,7 +203,7 @@ class CorpusKnowledgeRetriever:
         title_only: bool = False,
     ) -> set[str]:
         """返回标题（或正文）覆盖任一主体词面的文档 id 集合。"""
-        from Agent.knowledge.lexical import _fragment_covered
+        from Agent.knowledge.retrieval.lexical import _fragment_covered
 
         docs: set[str] = set()
         for hit in hits:
@@ -244,7 +244,7 @@ class CorpusKnowledgeRetriever:
         # 词面才视为完整主体；否则可能是被停用词截断的长名称碎片。
         if following[0].isspace() or following[0] in "，。！？、,.!?：:；;（）()[]【】":
             return True
-        from Agent.knowledge.lexical import _QUERY_STOPWORDS
+        from Agent.knowledge.retrieval.lexical import _QUERY_STOPWORDS
         return not any(following.startswith(word) for word in _QUERY_STOPWORDS)
 
     def _subject_coverage(
@@ -362,7 +362,7 @@ class CorpusKnowledgeRetriever:
             if metadata.get("heritage_id") in entity_ids:
                 selected.append(hit)
                 continue
-            from Agent.knowledge.lexical import _fragment_covered
+            from Agent.knowledge.retrieval.lexical import _fragment_covered
             if any(_fragment_covered(token, title) for token in self._subject_tokens(subject)):
                 selected.append(hit)
         selected.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
@@ -375,7 +375,7 @@ class CorpusKnowledgeRetriever:
         # 语料没有任何文档覆盖主体名 → 语义近邻只是同类别/同地区的别的项目
         # （例如查“陕北说书”却返回“洛南静板书/秦腔”），按 no_match 处理；
         # 有覆盖主体名的文档时，也不把 dense-only 的其他项目混进证据。
-        from .lexical import primary_subject_fragments
+        from Agent.knowledge.retrieval.lexical import primary_subject_fragments
         if primary_subject_fragments(query):
             if not lexical:
                 return []
