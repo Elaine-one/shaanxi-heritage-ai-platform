@@ -8,7 +8,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from heritage_api.api import auth as auth_module
+from heritage_api.api.auth import account as auth_account
+from heritage_api.api.auth import password_reset as auth_password_reset
 from heritage_api.models import Heritage, News, Policy
 from heritage_api.creation_models import UserCreation
 from heritage_api.redis_utils import RedisClient
@@ -52,16 +53,32 @@ class PublicContentPermissionTests(TestCase):
                 self.assertEqual(
                     self.client.delete(f"/api/{endpoint}/{pk}/").status_code, 403)
 
-    def test_staff_can_write_public_content(self):
+    def test_public_write_endpoints_are_closed_for_staff_too(self):
+        self.client.force_authenticate(self.staff)
+        for endpoint, pk in (
+            ("items", self.heritage.pk),
+            ("news", self.news.pk),
+            ("policies", self.policy.pk),
+        ):
+            with self.subTest(endpoint=endpoint):
+                response = self.client.patch(
+                    f"/api/{endpoint}/{pk}/", {}, format="json")
+                self.assertEqual(response.status_code, 403, response.content)
+
+    def test_admin_content_endpoints_remain_available_for_staff(self):
         self.client.force_authenticate(self.staff)
         response = self.client.patch(
-            f"/api/items/{self.heritage.pk}/",
-            {"description": "管理员更新说明"},
-            format="json",
-        )
+            f"/api/admin/items/{self.heritage.pk}/",
+            {"description": "管理员更新说明"}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         self.heritage.refresh_from_db()
         self.assertEqual(self.heritage.description, "管理员更新说明")
+        self.assertEqual(self.client.patch(
+            f"/api/admin/news/{self.news.pk}/", {"title": "管理员更新资讯"}, format="json"
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            f"/api/admin/policies/{self.policy.pk}/", {"title": "管理员更新政策"}, format="json"
+        ).status_code, 200)
 
 
 class CreationVisibilityTests(TestCase):
@@ -152,7 +169,7 @@ class AuthFailClosedTests(TestCase):
     @override_settings(DISABLE_LOGIN_RATE_LIMIT=False)
     def test_rate_limited_endpoints_return_503_when_redis_unavailable(self):
         api = APIClient()
-        with mock.patch.object(auth_module.redis_client, "is_available", return_value=False):
+        with mock.patch.object(auth_account.redis_client, "is_available", return_value=False):
             for path, payload in (
                 ("/api/auth/login/", {"email": "user@example.com", "password": "x"}),
                 ("/api/auth/register/", {"email": "user@example.com", "password": "x"}),
@@ -183,7 +200,7 @@ class PasswordResetConsumeTests(TestCase):
         self.client = APIClient()
 
     def test_reset_token_is_stored_in_cache_and_consumed_once(self):
-        with mock.patch.object(auth_module, "send_mail") as send:
+        with mock.patch.object(auth_password_reset, "send_mail") as send:
             response = self.client.post(
                 "/api/auth/request-password-reset/", {"email": self.user.email}, format="json")
         self.assertEqual(response.status_code, 200, response.content)

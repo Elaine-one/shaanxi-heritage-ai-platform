@@ -3,6 +3,9 @@ from django.contrib.auth.models import User
 
 from .user_models import UserProfile  # noqa: F401 - 注册 UserProfile 模型
 from .forum_models import *  # noqa: F401,F403 - 注册论坛模型
+from .creation_models import (  # noqa: F401 - 显式注册创作模型，避免依赖 admin/API 导入顺序
+    UserCreation, CreationLike, CreationComment, CreationViewHistory, CreationFavorite,
+)
 
 class AdminOperationLog(models.Model):
     ACTION_CHOICES = [

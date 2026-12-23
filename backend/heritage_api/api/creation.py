@@ -15,7 +15,7 @@ from ..creation_models import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite,
 )
-from ..serializers.heritage import (
+from ..serializers.creation import (
     UserCreationSerializer, CreationLikeSerializer, CreationCommentSerializer,
     CreationViewHistorySerializer, CreationFavoriteSerializer,
 )

@@ -1,11 +1,17 @@
+# -*- coding: utf-8 -*-
+"""论坛序列化器。
+
+对象行创建/校验在本模块；帖子/评论创建与标签替换引发的计数副作用
+统一经由 ``services.counters`` 在事务内完成。
+"""
 from rest_framework import serializers
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.utils import timezone
 from ..forum_models import (
-    ForumPost, ForumComment, ForumTag, ForumUserFollow, ForumReport,
+    ForumPost, ForumComment, ForumTag, ForumReport,
     ForumUserStats, ForumAnnouncement, ForumRule
 )
+from ..services import counters
 
 
 class UserBasicSerializer(serializers.ModelSerializer):
@@ -13,23 +19,23 @@ class UserBasicSerializer(serializers.ModelSerializer):
     avatar = serializers.SerializerMethodField()
     level = serializers.SerializerMethodField()
     is_followed = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = User
         fields = ['id', 'username', 'avatar', 'level', 'is_followed']
-    
+
     def get_avatar(self, obj):
         if hasattr(obj, 'profile') and obj.profile.avatar:
             request = self.context.get('request')
             if request:
                 return request.build_absolute_uri(obj.profile.avatar.url)
         return None
-    
+
     def get_level(self, obj):
         if hasattr(obj, 'forum_stats'):
             return obj.forum_stats.level
         return 1
-    
+
     def get_is_followed(self, obj):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
@@ -43,7 +49,7 @@ class UserBasicSerializer(serializers.ModelSerializer):
 
 class ForumTagSerializer(serializers.ModelSerializer):
     """论坛标签序列化器"""
-    
+
     class Meta:
         model = ForumTag
         fields = ['id', 'name', 'description', 'color', 'post_count']
@@ -56,7 +62,7 @@ class ForumCommentSerializer(serializers.ModelSerializer):
     replies = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
     level = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = ForumComment
         fields = [
@@ -65,7 +71,7 @@ class ForumCommentSerializer(serializers.ModelSerializer):
             'is_liked', 'level'
         ]
         read_only_fields = ['author', 'like_count', 'created_at', 'updated_at']
-    
+
     def get_replies(self, obj):
         if obj.replies.exists():
             return ForumCommentSerializer(
@@ -74,13 +80,13 @@ class ForumCommentSerializer(serializers.ModelSerializer):
                 context=self.context
             ).data
         return []
-    
+
     def get_is_liked(self, obj):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             return obj.likes.filter(user=request.user).exists()
         return False
-    
+
     def get_level(self, obj):
         return obj.get_level()
 
@@ -91,21 +97,12 @@ class ForumCommentSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context.get('request')
         validated_data['author'] = request.user
-        
+
         with transaction.atomic():
             comment = super().create(validated_data)
-            
-            # 更新帖子的评论数和最后回复时间
-            post = comment.post
-            post.comment_count = post.comments.filter(is_deleted=False).count()
-            post.last_reply_at = timezone.now()
-            post.save(update_fields=['comment_count', 'last_reply_at'])
-            
-            # 增加用户经验值
-            stats, created = ForumUserStats.objects.get_or_create(user=request.user)
-            stats.comment_count += 1
-            stats.add_experience(2)  # 评论获得2经验值
-            
+            # 帖子评论数重算/最后回复时间与作者统计由计数服务在事务内完成
+            counters.on_forum_comment_created(comment)
+
         return comment
 
 
@@ -117,7 +114,7 @@ class ForumPostListSerializer(serializers.ModelSerializer):
     is_favorited = serializers.SerializerMethodField()
     last_reply_info = serializers.SerializerMethodField()
     hot_score = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = ForumPost
         fields = [
@@ -126,19 +123,19 @@ class ForumPostListSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'last_reply_at', 'tags',
             'is_liked', 'is_favorited', 'last_reply_info', 'hot_score'
         ]
-    
+
     def get_is_liked(self, obj):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             return obj.likes.filter(user=request.user).exists()
         return False
-    
+
     def get_is_favorited(self, obj):
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             return obj.favorites.filter(user=request.user).exists()
         return False
-    
+
     def get_last_reply_info(self, obj):
         last_comment = obj.comments.filter(is_deleted=False).order_by('-created_at').first()
         if last_comment:
@@ -147,9 +144,25 @@ class ForumPostListSerializer(serializers.ModelSerializer):
                 'time': last_comment.created_at
             }
         return None
-    
+
     def get_hot_score(self, obj):
         return obj.get_hot_score()
+
+
+def _create_forum_post(serializer, validated_data):
+    """ForumPostDetailSerializer 与 ForumPostCreateSerializer 共享的创建逻辑。
+
+    创建帖子行后在同一事务内完成标签关系与作者统计等计数副作用。
+    """
+    request = serializer.context.get('request')
+    tag_names = validated_data.pop('tag_names', [])
+    validated_data['author'] = request.user
+
+    with transaction.atomic():
+        post = ForumPost.objects.create(**validated_data)
+        counters.on_forum_post_created(post, tag_names, request.user)
+
+    return post
 
 
 class ForumPostDetailSerializer(serializers.ModelSerializer):
@@ -167,7 +180,7 @@ class ForumPostDetailSerializer(serializers.ModelSerializer):
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_manage = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = ForumPost
         fields = [
@@ -227,57 +240,16 @@ class ForumPostDetailSerializer(serializers.ModelSerializer):
         return False
 
     def create(self, validated_data):
-        request = self.context.get('request')
-        tag_names = validated_data.pop('tag_names', [])
-        validated_data['author'] = request.user
-        
-        with transaction.atomic():
-            post = super().create(validated_data)
-            
-            if tag_names:
-                tags = []
-                for tag_name in tag_names:
-                    tag, created = ForumTag.objects.get_or_create(
-                        name=tag_name.strip()
-                    )
-                    if created:
-                        tag.post_count = 1
-                    else:
-                        tag.post_count += 1
-                    tag.save()
-                    tags.append(tag)
-                post.tags.set(tags)
-            
-            stats, created = ForumUserStats.objects.get_or_create(user=request.user)
-            stats.post_count += 1
-            stats.add_experience(5)
-            
-        return post
+        return _create_forum_post(self, validated_data)
 
     def update(self, instance, validated_data):
         tag_names = validated_data.pop('tag_names', None)
-        
+
         with transaction.atomic():
             post = super().update(instance, validated_data)
-            
             if tag_names is not None:
-                for old_tag in post.tags.all():
-                    old_tag.post_count = max(0, old_tag.post_count - 1)
-                    old_tag.save()
-                
-                tags = []
-                for tag_name in tag_names:
-                    tag, created = ForumTag.objects.get_or_create(
-                        name=tag_name.strip()
-                    )
-                    if created:
-                        tag.post_count = 1
-                    else:
-                        tag.post_count += 1
-                    tag.save()
-                    tags.append(tag)
-                post.tags.set(tags)
-            
+                counters.on_forum_post_tags_replaced(post, tag_names)
+
         return post
 
 
@@ -288,7 +260,7 @@ class ForumPostCreateSerializer(serializers.ModelSerializer):
         required=False,
         allow_empty=True
     )
-    
+
     class Meta:
         model = ForumPost
         fields = ['title', 'content', 'tag_names']
@@ -298,43 +270,14 @@ class ForumPostCreateSerializer(serializers.ModelSerializer):
         return sanitize_html_content(value)
 
     def create(self, validated_data):
-        request = self.context.get('request')
-        tag_names = validated_data.pop('tag_names', [])
-        validated_data['author'] = request.user
-        
-        with transaction.atomic():
-            post = ForumPost.objects.create(**validated_data)
-            
-            # 处理标签
-            if tag_names:
-                tags = []
-                for tag_name in tag_names:
-                    tag_name = tag_name.strip()
-                    if tag_name:
-                        tag, created = ForumTag.objects.get_or_create(
-                            name=tag_name
-                        )
-                        if created:
-                            tag.post_count = 1
-                        else:
-                            tag.post_count += 1
-                        tag.save()
-                        tags.append(tag)
-                post.tags.set(tags)
-            
-            # 增加用户统计
-            stats, created = ForumUserStats.objects.get_or_create(user=request.user)
-            stats.post_count += 1
-            stats.add_experience(5)
-            
-        return post
+        return _create_forum_post(self, validated_data)
 
 
 class ForumReportSerializer(serializers.ModelSerializer):
     """举报序列化器"""
     reporter = UserBasicSerializer(read_only=True)
     post_title = serializers.CharField(source='post.title', read_only=True)
-    
+
     class Meta:
         model = ForumReport
         fields = [
@@ -342,7 +285,7 @@ class ForumReportSerializer(serializers.ModelSerializer):
             'status', 'created_at', 'post_title'
         ]
         read_only_fields = ['reporter', 'status', 'created_at']
-    
+
     def create(self, validated_data):
         request = self.context.get('request')
         validated_data['reporter'] = request.user
@@ -353,7 +296,7 @@ class ForumUserStatsSerializer(serializers.ModelSerializer):
     """用户论坛统计序列化器"""
     username = serializers.CharField(source='user.username', read_only=True)
     avatar = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = ForumUserStats
         fields = [
@@ -361,31 +304,13 @@ class ForumUserStatsSerializer(serializers.ModelSerializer):
             'like_received', 'follower_count', 'following_count',
             'level', 'experience', 'last_active_at'
         ]
-    
+
     def get_avatar(self, obj):
         if hasattr(obj.user, 'profile') and obj.user.profile.avatar:
             request = self.context.get('request')
             if request:
                 return request.build_absolute_uri(obj.user.profile.avatar.url)
         return None
-
-
-class ForumLikeSerializer(serializers.Serializer):
-    """点赞操作序列化器"""
-    is_liked = serializers.BooleanField(read_only=True)
-    like_count = serializers.IntegerField(read_only=True)
-
-
-class ForumFavoriteSerializer(serializers.Serializer):
-    """收藏操作序列化器"""
-    is_favorited = serializers.BooleanField(read_only=True)
-    favorite_count = serializers.IntegerField(read_only=True)
-
-
-class ForumFollowSerializer(serializers.Serializer):
-    """关注操作序列化器"""
-    is_followed = serializers.BooleanField(read_only=True)
-    follower_count = serializers.IntegerField(read_only=True)
 
 
 class ForumAnnouncementSerializer(serializers.ModelSerializer):
@@ -402,16 +327,3 @@ class ForumRuleSerializer(serializers.ModelSerializer):
         model = ForumRule
         fields = ['id', 'content', 'is_active', 'order']
         read_only_fields = ['id', 'created_at', 'updated_at']
-
-
-class ForumSearchSerializer(serializers.Serializer):
-    """搜索参数序列化器"""
-    q = serializers.CharField(required=False, allow_blank=True)
-    tag = serializers.CharField(required=False, allow_blank=True)
-    author = serializers.CharField(required=False, allow_blank=True)
-    sort = serializers.ChoiceField(
-        choices=['latest', 'hot', 'replies', 'featured'],
-        default='latest'
-    )
-    page = serializers.IntegerField(default=1, min_value=1)
-    page_size = serializers.IntegerField(default=20, min_value=1, max_value=100)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from django.test import TestCase
 
-from heritage_api.api.admin_content import AdminHeritageSerializer
+from heritage_api.api.admin.content import AdminHeritageSerializer
 from heritage_api.models import Heritage
 from heritage_api.serializers.heritage import HeritageSerializer
 from shared.fact_policy import clear_registry_cache

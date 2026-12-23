@@ -7,7 +7,8 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from heritage_api.api import auth as auth_module
+from heritage_api.api.auth import account as auth_account
+from heritage_api.api.auth import password_reset as auth_password_reset
 
 RESET_URL = "/api/auth/request-password-reset/"
 REGISTER_URL = "/api/auth/register/"
@@ -27,7 +28,7 @@ class PasswordResetOriginTests(TestCase):
         self.client = APIClient()
 
     def _reset_mail(self, **extra):
-        with mock.patch.object(auth_module, "send_mail") as send:
+        with mock.patch.object(auth_password_reset, "send_mail") as send:
             response = self.client.post(RESET_URL, {"email": self.user.email}, format="json", **extra)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(send.called)
@@ -51,8 +52,8 @@ class PasswordResetOriginTests(TestCase):
         self.assertIn("http://192.168.183.232/pages/reset-password.html?token=", body)
 
     def test_register_failure_does_not_echo_exception_text(self):
-        with mock.patch.object(auth_module.redis_client, "get_captcha", return_value="AB12"), \
-             mock.patch.object(auth_module.redis_client, "delete_captcha"), \
+        with mock.patch.object(auth_account.redis_client, "get_captcha", return_value="AB12"), \
+             mock.patch.object(auth_account.redis_client, "delete_captcha"), \
              mock.patch.object(User.objects, "create_user", side_effect=RuntimeError("secret-db-detail")):
             response = self.client.post(REGISTER_URL, {
                 "email": "new-user@example.com",

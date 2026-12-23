@@ -56,11 +56,6 @@ class ForumPost(models.Model):
         self.last_reply_at = timezone.now()
         self.save(update_fields=['last_reply_at'])
     
-    def increment_view_count(self):
-        """增加浏览量"""
-        self.view_count += 1
-        self.save(update_fields=['view_count'])
-    
     def get_hot_score(self):
         """计算热度分数"""
         # 简单的热度算法：点赞数 * 2 + 评论数 * 3 + 浏览数 * 0.1

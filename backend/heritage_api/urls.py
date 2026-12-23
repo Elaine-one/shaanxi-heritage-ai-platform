@@ -7,22 +7,29 @@ from .api.creation import (
 )
 from django.http import HttpResponseNotFound
 from .map_config import get_map_config
-from .api.auth import register_user, login_user, logout_user, get_user_info, get_csrf_token, request_password_reset, reset_password, get_security_status, generate_captcha_view, verify_captcha
+from .api.auth.account import (
+    register_user, login_user, logout_user, get_user_info, get_security_status,
+)
+from .api.auth.password_reset import request_password_reset, reset_password
+from .api.auth.captcha import get_csrf_token, generate_captcha_view, verify_captcha
 from .api.user import UserProfileViewSet, UserAnalyticsView, UserStatsView
 from .api.history import UserHistoryViewSet
 from .api.agent_auth import agent_favorites_allowlist, verify_agent_identity
 from .api.canonical_proxy import proxy_canonical_request
-from .api.admin_api import (
-    admin_login, admin_user_list, admin_user_detail, admin_user_create,
-    admin_user_reset_password, admin_stats, admin_operation_log_list,
+from .api.admin.auth_stats import admin_login, admin_stats
+from .api.admin.users import (
+    admin_user_list, admin_user_detail, admin_user_create, admin_user_reset_password,
+)
+from .api.admin.operation_logs import admin_operation_log_list
+from .api.admin.forum import (
     admin_forum_tag_list, admin_forum_tag_detail,
     admin_forum_announcement_list, admin_forum_announcement_detail,
     admin_forum_rule_list, admin_forum_rule_detail,
     admin_forum_report_list, admin_forum_report_detail,
     admin_forum_post_list, admin_forum_post_detail,
-    admin_creation_list, admin_creation_detail,
 )
-from .api.admin_content import AdminHeritageViewSet, AdminNewsViewSet, AdminPolicyViewSet
+from .api.admin.creations import admin_creation_list, admin_creation_detail
+from .api.admin.content import AdminHeritageViewSet, AdminNewsViewSet, AdminPolicyViewSet
 
 # 创建路由器并设置API根视图的中文描述
 class ChineseDefaultRouter(DefaultRouter):

@@ -5,9 +5,9 @@ from django.core.exceptions import ValidationError
 from rest_framework import serializers, viewsets
 from rest_framework.permissions import IsAdminUser
 
-from ..models import Heritage, News, Policy
-from ..serializers.heritage import HeritageSerializer, NewsSerializer, PolicySerializer
-from .admin_api import AdminUserPagination, log_admin_operation
+from ...models import Heritage, News, Policy
+from ...serializers.heritage import HeritageSerializer, NewsSerializer, PolicySerializer
+from .common import AdminUserPagination, log_admin_operation
 
 
 class AdminImageURLField(serializers.CharField):

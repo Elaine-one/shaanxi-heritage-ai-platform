@@ -8,7 +8,7 @@ from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Sum
 from ..user_models import UserProfile
-from ..serializers.user import UserSerializer, UserProfileSerializer
+from ..serializers.user import UserAccountSerializer, UserProfileSerializer
 from ..creation_models import UserCreation, CreationLike, CreationComment, CreationViewHistory
 from ..models import UserFavorite, UserHistory
 import zipfile
@@ -32,7 +32,7 @@ class UserProfileViewSet(viewsets.ModelViewSet):
     需要用户登录才能操作。
     """
     queryset = User.objects.all()
-    serializer_class = UserSerializer
+    serializer_class = UserAccountSerializer
     permission_classes = [IsAuthenticated]
     
     def get_queryset(self):

@@ -11,7 +11,7 @@ from ..serializers.heritage import (
     NewsSerializer, PolicySerializer
 )
 from rest_framework.permissions import IsAuthenticated
-from ..permissions import IsAdminUserOrReadOnly
+from ..permissions import IsPublicReadOnly
 from ..services.search import SearchService
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ class HeritageViewSet(viewsets.ModelViewSet):
     """
     queryset = Heritage.objects.all().order_by('id')
     serializer_class = HeritageSerializer
-    permission_classes = [IsAdminUserOrReadOnly]
+    permission_classes = [IsPublicReadOnly]
     
     def get_queryset(self):
         queryset = Heritage.objects.all()
@@ -228,7 +228,7 @@ class NewsViewSet(viewsets.ModelViewSet):
     """
     queryset = News.objects.filter(is_active=True).order_by('-publish_date')
     serializer_class = NewsSerializer
-    permission_classes = [IsAdminUserOrReadOnly]
+    permission_classes = [IsPublicReadOnly]
     pagination_class = CustomPagination
     
     def get_queryset(self):
@@ -342,7 +342,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
     """
     queryset = Policy.objects.filter(is_active=True).order_by('-publish_date')
     serializer_class = PolicySerializer
-    permission_classes = [IsAdminUserOrReadOnly]
+    permission_classes = [IsPublicReadOnly]
     pagination_class = CustomPagination
     
     def get_queryset(self):
