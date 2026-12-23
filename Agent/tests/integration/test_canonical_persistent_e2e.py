@@ -130,6 +130,9 @@ class _E2ESession:
         "AGENT_RUN_TOOL_RETRY_LIMIT": "2",
         "AGENT_RUN_TOOL_RETRY_BACKOFF_SECONDS": "1",
         "AGENT_RUN_EVENT_RETENTION_SECONDS": "3600",
+        # 后台标题生成会复用注入的模型并额外发起一次调用；测试关闭它，
+        # 避免宿主环境开关改变模型请求数、干扰重试/取消等断言。
+        "AGENT_GENERATE_TITLES": "0",
     }
 
     def __init__(self, model, *, cleanup_on_exit: bool = True):
