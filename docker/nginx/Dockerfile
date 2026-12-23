@@ -4,5 +4,5 @@ FROM nginx:1.27-alpine
 COPY docker/nginx/default.conf /etc/nginx/nginx.conf
 COPY docker/nginx/locations.conf /etc/nginx/locations.conf
 COPY frontend /srv/frontend
-COPY html /srv/errors
+COPY docker/nginx/html /srv/errors
 COPY backend/admin_static /srv/admin-static

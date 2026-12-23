@@ -762,10 +762,10 @@ def test_c19_error_page_target_exists_under_prefix():
     root = re.search(r"root\s+([^;]+);", location.group(1))
     assert root, f"location = {uri} 缺少 root 指令"
     assert root.group(1).strip() == "/srv/errors", (
-        f"compose 下错误页 root 应为 /srv/errors（挂载 ./html），实际 {root.group(1).strip()}"
+        f"compose 下错误页 root 应为 /srv/errors（挂载 ./docker/nginx/html），实际 {root.group(1).strip()}"
     )
 
-    target = REPO_ROOT / "html" / uri.lstrip("/")
+    target = REPO_ROOT / "docker" / "nginx" / "html" / uri.lstrip("/")
     assert target.is_file(), (
         f"error_page 目标不存在：{target}——错误页自身会 404，"
         "把 5xx 伪装成 404（本批次缺陷①）"

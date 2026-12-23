@@ -16,6 +16,7 @@ docker/
     Dockerfile.dockerignore  nginx 构建上下文白名单
     default.conf             nginx 主配置
     locations.conf           路由规则
+    html/50x.html            Nginx 错误页（对外 /50x.html）
     certs/                   本地自签证书（运行时只读挂载）
   mysql/init/                首次建库脚本
   init-permissions.sh        启动前准备可写目录属主

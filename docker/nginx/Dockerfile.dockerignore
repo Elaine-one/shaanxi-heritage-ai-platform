@@ -7,7 +7,7 @@
 !frontend/css/**
 !frontend/js/**
 !frontend/lib/**
-!html/50x.html
+!docker/nginx/html/50x.html
 !backend/admin_static/**
 **/.env*
 **/*.key

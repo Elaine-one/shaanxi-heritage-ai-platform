@@ -87,7 +87,7 @@ services:
       - backend-staticfiles:/srv/backend-staticfiles:ro
       - ./backend/media:/srv/backend-media:ro
       - ./backend/admin_static:/srv/admin-static:ro
-      - ./html:/srv/errors:ro
+      - ./docker/nginx/html:/srv/errors:ro
       - nginx-logs:/var/log/nginx
     ports:
       - "127.0.0.1:80:80"

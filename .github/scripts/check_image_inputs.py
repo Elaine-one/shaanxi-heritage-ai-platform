@@ -26,7 +26,7 @@ def main(destination, web=False):
     if web:
         tracked = subprocess.check_output(["git", "ls-files", "-z", "--",
             "frontend/index.html", "frontend/pages", "frontend/css", "frontend/js",
-            "frontend/lib", "html/50x.html",
+            "frontend/lib", "docker/nginx/html/50x.html",
             "docker/nginx/default.conf", "docker/nginx/locations.conf"]).decode("utf-8")
         expected = {p for p in tracked.split("\0") if p}
         expected.update(p.as_posix() for p in Path("backend/admin_static").rglob("*") if p.is_file())
