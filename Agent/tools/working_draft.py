@@ -933,6 +933,720 @@ def _plan_diff(baseline_payload, final_plan):
     return result
 
 
+#: ``edit`` 的模块级私有帮助区块：公共前置校验、提案构建与操作分派体按
+#: 单一职责拆出，由 build_edit_working_draft_tools 内的 edit 统一分派与回执/错误包装。
+
+def _edit_locate_activity(current, requested_id, requested_day, requested_title):
+    """按 ID 精确定位；ID 失效时按"日 + 标题"唯一匹配，绝不猜。
+
+    编辑失败的真实形态：模型用编辑前的 activity_id，或把标题当 ID。
+    唯一匹配才自动采用；多义返回候选，让模型确认，避免误编辑。
+    """
+    if requested_id:
+        for day in current.days:
+            for item in day.items:
+                if item.activity_id == requested_id:
+                    return day.day_index, item.activity_id, []
+        # 模型可能把标题塞进 activity_id：按标题尝试。
+        if requested_title is None:
+            requested_title = requested_id
+    matches = []
+    if requested_title:
+        for day in current.days:
+            if requested_day is not None and day.day_index != requested_day:
+                continue
+            for item in day.items:
+                if item.title == requested_title:
+                    matches.append((day.day_index, item.activity_id))
+    if len(matches) == 1:
+        return matches[0][0], matches[0][1], []
+    return None, None, matches
+
+
+def _edit_activity_id_suggestion(current, requested_id):
+    """唯一前缀匹配：识别模型截断 UUID 的常见错误，不用于自动定位。"""
+    if not isinstance(requested_id, str):
+        return None
+    text = requested_id.strip()
+    if not text:
+        return None
+    matches = [
+        {"day_index": day.day_index, "activity_id": item.activity_id,
+         "title": item.title}
+        for day in current.days for item in day.items
+        if item.activity_id != text and item.activity_id.startswith(text)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _edit_raise_activity_id_incomplete(requested_id, suggestion):
+    raise _error(
+        ErrorCode.VALIDATION_ERROR,
+        f"activity_id 不完整：{requested_id} 匹配到完整编号 "
+        f"{suggestion['activity_id']}；请使用 read_working_draft 返回的完整 UUID",
+        details={
+            "kind": "activity_id_incomplete",
+            "requested_activity_id": requested_id,
+            "candidate": suggestion,
+            "next_step": (
+                "activity_id 必须使用 read_working_draft 返回的完整 UUID"
+                f"（{suggestion['activity_id']}，第 {suggestion['day_index']} 天"
+                f"「{suggestion['title']}」），不要截断。"),
+        })
+
+
+def _edit_day(by_day, requested_days, departure_date, operation, number):
+    """取或创建指定日的容器；需求天数外的已有日仅删除操作可触达。"""
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
+    if (requested_days is not None and number > requested_days
+            and not (operation == "remove" and number in by_day)):
+        raise _error(ErrorCode.VALIDATION_ERROR, "目标日期超出需求天数")
+    if number not in by_day:
+        target_date = (date.fromisoformat(departure_date) + timedelta(days=number - 1)).isoformat() if departure_date else None
+        by_day[number] = dict(day_index=number, plan_date=target_date, theme="", items=[])
+    return by_day[number]
+
+
+def _edit_place_key(place):
+    """地点身份键（place_id, name），供活动身份变化判定使用。"""
+    if not isinstance(place, dict):
+        return None
+    return (place.get("place_id"), place.get("name"))
+
+
+def _edit_apply_schedule(data, value, *, old_schedule_record, old_route,
+                         day_index, position):
+    """结构化班次校验与自动对齐：站点缺失、端点不符或与路线估算互斥即拒绝；
+    班次时刻为权威依据，自动对齐 start_time/时长并把班次记录并入观察集合。"""
+    if isinstance(data.get("schedule"), Mapping):
+        schedule = data["schedule"]
+        activity_origin = data.get("origin") if isinstance(data.get("origin"), Mapping) else {}
+        activity_destination = (data.get("destination")
+                                if isinstance(data.get("destination"), Mapping) else {})
+        schedule_origin = schedule.get("origin")
+        schedule_destination = schedule.get("destination")
+        activity_origin_name = str(activity_origin.get("name") or "")
+        activity_destination_name = str(activity_destination.get("name") or "")
+        missing_endpoint = [
+            name for name, endpoint in (
+                ("origin", schedule_origin), ("destination", schedule_destination))
+            if not isinstance(endpoint, str) or not endpoint.strip()]
+        if missing_endpoint:
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                f"schedule 缺少班次站点字段：{'、'.join(missing_endpoint)}",
+                details={
+                    "kind": "schedule_endpoint_required",
+                    "activity": {"day_index": day_index, "position": position,
+                                 "title": data.get("title")},
+                    "missing_fields": missing_endpoint,
+                    "next_step": (
+                        "填写 schedule.origin 与 schedule.destination（班次实际"
+                        "出发/到达站，如「西安站」「榆林站」或记录正文中的城市名），"
+                        "并确保与活动实际发到站点一致；从市区/酒店到车站需单独"
+                        "安排接驳段。本次未保存工作稿。"),
+                })
+        if (activity_origin_name and activity_destination_name
+                and (not _schedule_stop_compatible(
+                        schedule_origin, activity_origin_name)
+                     or not _schedule_stop_compatible(
+                         schedule_destination, activity_destination_name))):
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                "班次起终点与该交通活动两端不一致："
+                f"班次 {schedule_origin}→{schedule_destination}；"
+                f"活动 {activity_origin_name}→{activity_destination_name}",
+                details={
+                    "kind": "schedule_endpoint_mismatch",
+                    "activity": {"day_index": day_index, "position": position,
+                                 "title": data.get("title")},
+                    "schedule": {
+                        "origin": schedule_origin,
+                        "destination": schedule_destination,
+                    },
+                    "activity_endpoints": {
+                        "origin": activity_origin_name,
+                        "destination": activity_destination_name,
+                    },
+                    "next_step": (
+                        "让 schedule.origin/destination 等于该交通段的实际出发/"
+                        "到达站点（可与活动端点同名或同城同站，如活动「西安」对应"
+                        "班次「西安站」）；若实际从市区/酒店先去车站，请保留或新增"
+                        "一段接驳交通，再把本段起点改为实际发车站并让 start_time"
+                        "等于班次出发时刻。本次未保存工作稿。"),
+                })
+        explicit_route = (value.get("route_record_id")
+                          if "route_record_id" in value else None)
+        if explicit_route and explicit_route != old_route:
+            raise _error(
+                ErrorCode.VALIDATION_ERROR,
+                "同一交通段不能同时填写结构化班次 schedule 与路线估算 route_record_id；"
+                "班次时刻以 schedule 的资料来源为准，请清除 route_record_id 后重试",
+                details={
+                    "kind": "schedule_route_conflict",
+                    "activity": {"day_index": day_index, "position": position,
+                                 "title": data.get("title")},
+                    "route_record_id": explicit_route,
+                    "next_step": (
+                        "去掉 route_record_id（保留 observation_ids 中班次依据记录），"
+                        "用 schedule 记录车次/班次、出发到达时刻、basis 与 service_date。"
+                        "本次未保存工作稿。"),
+                })
+
+        def _clock(text):
+            if isinstance(text, str) and re.fullmatch(
+                    r"(?:[01]\d|2[0-3]):[0-5]\d", text):
+                return int(text[:2]) * 60 + int(text[3:])
+            return None
+
+        departure = _clock(schedule.get("departure_time"))
+        arrival = _clock(schedule.get("arrival_time"))
+        if departure is not None and arrival is not None and arrival > departure:
+            # 结构化班次时刻是权威：start_time 与运行时长自动对齐；模型显式
+            # 提交冲突值时直接说明字段问题，避免两套时间并存。
+            if ("start_time" in value and value.get("start_time") is not None
+                    and value.get("start_time") != schedule.get("departure_time")):
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"start_time（{value.get('start_time')}）与班次出发时刻 "
+                    f"{schedule.get('departure_time')} 不一致",
+                    details={
+                        "kind": "schedule_time_mismatch",
+                        "field": "start_time",
+                        "expected": schedule.get("departure_time"),
+                        "next_step": ("让 start_time 等于 schedule.departure_time，"
+                                      "或省略由班次出发时刻自动对齐。本次未保存工作稿。"),
+                    })
+            if ("duration_minutes" in value
+                    and value.get("duration_minutes") is not None
+                    and value.get("duration_minutes") != arrival - departure):
+                raise _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"duration_minutes（{value.get('duration_minutes')}）与班次运行时长 "
+                    f"{arrival - departure} 分钟不一致",
+                    details={
+                        "kind": "schedule_duration_mismatch",
+                        "field": "duration_minutes",
+                        "expected": arrival - departure,
+                        "next_step": ("让 duration_minutes 等于班次到达减出发分钟数，"
+                                      "或省略由班次时刻自动对齐。本次未保存工作稿。"),
+                    })
+            data["start_time"] = schedule.get("departure_time")
+            data["duration_minutes"] = arrival - departure
+        record_id = schedule.get("record_id")
+        observations = list(data.get("observation_ids") or ())
+        if (old_schedule_record and old_schedule_record != record_id):
+            observations = [key for key in observations if key != old_schedule_record]
+        if isinstance(record_id, str) and record_id and record_id not in observations:
+            observations.append(record_id)
+        if old_route or data.get("route_record_id"):
+            stale = old_route or data.get("route_record_id")
+            observations = [key for key in observations if key != stale]
+            data["route_record_id"] = None
+        data["observation_ids"] = observations
+
+
+def _edit_proposal_payload(data, *, old, day_index, position, persistence,
+                           draft, actor_user_id, evidence, added_ids):
+    """域校验解析提案、校验观察证据并产出 JSON payload；新增活动记入 added_ids。"""
+    try:
+        parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
+    except ValidationError as exc:
+        # 单条活动错误必须带日/序号/标题/字段，否则模型只能看到
+        # “活动提案不合法”而无法定位具体活动或字段。
+        messages = "; ".join(error["msg"] for error in exc.errors()[:4])
+        location = {"day_index": day_index, "position": position,
+                    "title": data.get("title"), "kind": data.get("kind")}
+        if data.get("kind") == "heritage" and not data.get("heritage_id"):
+            next_step = ("heritage 活动必须提供真实 heritage_id；先用图谱 projects 模式取得"
+                         "项目编号并把同一记录写入 observation_ids，或改 kind 为 poi/rest/optional。"
+                         "这次编辑没有产生工作稿；修正后必须再次调用编辑工具落稿，"
+                         "不能只在回复中声称已排好。")
+            reason = "heritage_id_missing"
+        else:
+            next_step = ("按活动字段修正后重试；时间重叠调整 start_time/duration；"
+                         "交通活动起点要等于前一落点，不能只改名称。这次编辑没有产生工作稿；"
+                         "修正后必须再次调用编辑工具落稿。")
+            reason = "activity_validation"
+        raise _error(ErrorCode.VALIDATION_ERROR,
+            f"活动提案不合法（第 {day_index} 天第 {position} 个活动"
+            f"「{data.get('title') or '未命名'}」）：{messages}",
+            details={"kind": reason, "activity": location,
+                     "violations": [{"path": list(error["loc"]),
+                                     "reason": error["msg"][:300]}
+                                    for error in exc.errors()[:8]],
+                     "next_step": next_step}) from None
+    _validate_observations(persistence, draft, actor_user_id, parsed,
+                           evidence=evidence, day_index=day_index, position=position)
+    if old is None:
+        added_ids.append(parsed.activity_id)
+    return parsed.model_dump(mode="json")
+
+
+def _edit_proposal(value, *, old=None, day_index=None, position=None,
+                   persistence, draft, actor_user_id, evidence, added_ids):
+    """单条活动提案归一与校验：别名归一、身份/证据失效清理、自动绑定与域校验。"""
+    value = unfreeze_json(value)
+    value.pop("day_index", None)
+    value.pop("position", None)
+    if "provenance" in value:
+        raise _error(ErrorCode.VALIDATION_ERROR, "模型不得写入来源身份")
+    requested_id = value.pop("activity_id", None)
+    obs_explicit = "observation_ids" in value
+    lodging_explicit = "lodging_arrangement" in value
+    if "mode" in value:
+        # 交通方式枚举统一：研究查询词汇（self_driving/public_transport）
+        # 是活动枚举的同义词；精确别名表归一（在端点变化判定之前，
+        # 避免别名误清旧路线绑定），未知值仍由校验器报出合法取值。
+        value["mode"] = _TRANSPORT_MODE_ALIASES.get(
+            value.get("mode"), value.get("mode"))
+    if old is None and requested_id not in (None, ""):
+        # 新活动不能自造编号：未知 activity_id 不得被当作已有活动引用。
+        raise _error(
+            ErrorCode.VALIDATION_ERROR,
+            "新活动不能指定 activity_id：新活动编号由服务端生成；"
+            "修改已有活动请改用 update_activity(activity_id=…)。",
+            details={"kind": "activity_id_not_allowed",
+                     "activity": {"day_index": day_index, "position": position,
+                                  "title": value.get("title"), "kind": value.get("kind")},
+                     "next_step": "去掉 activity_id 后重新提交该活动；"
+                                  "如需更新已有活动，用 update_activity 并只传变化字段。"})
+    data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
+    old_route = data.get("route_record_id")
+    old_schedule = data.get("schedule") if isinstance(data.get("schedule"), Mapping) else None
+    old_schedule_record = (old_schedule.get("record_id")
+                           if isinstance(old_schedule, Mapping) else None)
+    old_identity = (data.get("kind"), _edit_place_key(data.get("place")),
+                    data.get("heritage_id"))
+    endpoints_changed = bool(old) and any(
+        key in value and value[key] != data.get(key)
+        for key in ("origin", "destination", "mode"))
+    title_changed = bool(old) and "title" in value and value.get("title") != data.get("title")
+    if old_schedule_record and (endpoints_changed or title_changed) \
+            and "schedule" not in value:
+        # 端点/方式/标题变化会改变班次适用语义；未显式提交新班次时
+        # 旧班次证据失效并清出观察集合，不能继续按旧车次时刻出行。
+        data["schedule"] = None
+        data["observation_ids"] = [
+            key for key in data.get("observation_ids", [])
+            if key != old_schedule_record]
+    if endpoints_changed:
+        # 端点/方式变了，旧路线测量不再适用：先清掉旧绑定。
+        data["route_record_id"] = None
+        data["observation_ids"] = [
+            key for key in data.get("observation_ids", []) if key != old_route]
+    data.update(value)
+    if old_schedule_record and data.get("schedule") is None:
+        data["observation_ids"] = [
+            key for key in data.get("observation_ids") or ()
+            if key != old_schedule_record]
+        # 班次失效后，先前由班次时刻自动对齐的出发时间/时长也不再有
+        # 证据依据；仅当本次未显式给出且仍等于旧班次推导值时清除。
+        old_departure = old_schedule.get("departure_time")
+        old_arrival = old_schedule.get("arrival_time")
+        old_duration = None
+        try:
+            old_duration = (
+                int(str(old_arrival)[:2]) * 60 + int(str(old_arrival)[3:])
+                - int(str(old_departure)[:2]) * 60 - int(str(old_departure)[3:]))
+        except (TypeError, ValueError):
+            pass
+        if "start_time" not in value and data.get("start_time") == old_departure:
+            data["start_time"] = None
+        if ("duration_minutes" not in value and old_duration is not None
+                and data.get("duration_minutes") == old_duration):
+            data["duration_minutes"] = None
+    if data.get("kind") != "lodging" and not lodging_explicit:
+        # 从住宿改成其他类型时，旧住宿方式不再适用；不能因此让
+        # 合法的 kind 变更撞校验器“只有住宿活动可声明住宿方式”。
+        data.pop("lodging_arrangement", None)
+    new_identity = (data.get("kind"), _edit_place_key(data.get("place")),
+                    data.get("heritage_id"))
+    identity_changed = bool(old) and (
+        endpoints_changed or old_identity != new_identity)
+    # 地点、活动类型、非遗项目或交通端点变化后，旧的 observation 证据
+    # 不再属于当前活动事实；模型未显式提供新引用时确定性清空，
+    # 而不是等模型记得传 []。
+    # heritage 仅换地点时项目证据仍属于同一项目，保留。
+    if identity_changed and not obs_explicit:
+        same_heritage_project = (
+            old_identity[0] == new_identity[0] == "heritage"
+            and old_identity[2] == new_identity[2])
+        if not same_heritage_project:
+            data["observation_ids"] = []
+    if endpoints_changed and old_route and data.get("route_record_id") == old_route:
+        # 改端点后不能继续携带旧 route_record_id：
+        # 上面的清理会被 data.update(value) 重新写回，随后在路线校验处
+        # 报"起终点不一致"，模型再改端点就撞位置链，形成死循环。
+        # 旧路线必须真正丢弃；新路线（与旧 ID 不同）保留，交给后续校验。
+        data["route_record_id"] = None
+        data["observation_ids"] = [
+            key for key in data.get("observation_ids", []) if key != old_route]
+    _edit_apply_schedule(data, value, old_schedule_record=old_schedule_record,
+                         old_route=old_route, day_index=day_index,
+                         position=position)
+    if data.get("kind") != "heritage" and data.get("heritage_id"):
+        if old is None:
+            raise _error(ErrorCode.VALIDATION_ERROR,
+                "新活动不是 heritage，不能填写 heritage_id；只有 kind=heritage 才需要真实项目编号",
+                details={"kind": "activity_validation", "field": "heritage_id",
+                         "activity": {"day_index": day_index, "position": position},
+                         "next_step": "rest/dining/poi 等活动去掉 heritage_id；非遗活动才写项目编号与 observation_ids。"})
+        # 把非遗活动改成休息/餐饮等：旧项目身份不再适用，随之清理引用，
+        # 避免模型改 kind 后反复撞上“非遗身份只能用于非遗活动”。
+        data["heritage_id"] = None
+        data["observation_ids"] = []
+    route_id = data.get("route_record_id")
+    if route_id:
+        # route_record_id 就是该交通引用的真实路线记录；
+        # 要求模型再手工抄进 observation_ids 是重复劳动。自动并入，
+        # 后续 _validate_observations 仍会校验归属/记录类型/端点匹配。
+        observation_ids = list(data.get("observation_ids") or ())
+        if route_id not in observation_ids:
+            observation_ids.append(route_id)
+        data["observation_ids"] = observation_ids
+    include_route=not (old_schedule_record and data.get("schedule") is None
+                       and not data.get("route_record_id"))
+    _auto_bind_observations(persistence, draft, actor_user_id, data, evidence,
+                            include_route=include_route)
+    return _edit_proposal_payload(data, old=old, day_index=day_index,
+                                  position=position, persistence=persistence,
+                                  draft=draft, actor_user_id=actor_user_id,
+                                  evidence=evidence, added_ids=added_ids)
+
+
+def _edit_replace(days, *, by_day, requested_days, departure_date,
+                  persistence, draft, actor_user_id, evidence, added_ids):
+    """replace_days：整日替换，逐日装配活动提案。"""
+    if not days:
+        raise ValueError("replace_days 至少指定一日")
+    seen = set()
+    for target in days:
+        number = target["day_index"]
+        if number in seen:
+            raise ValueError("同一次替换不可重复指定日期")
+        seen.add(number)
+        target_day = _edit_day(by_day, requested_days, departure_date,
+                               "replace_days", number)
+        target_day.update({key: unfreeze_json(value) for key, value in target.items() if key != "items"})
+        target_day["items"] = [
+            _edit_proposal(item, day_index=number, position=index,
+                           persistence=persistence, draft=draft,
+                           actor_user_id=actor_user_id, evidence=evidence,
+                           added_ids=added_ids)
+            for index, item in enumerate(target["items"], start=1)]
+
+
+def _edit_add(activities, fields, day_index, position, *, by_day,
+              requested_days, departure_date, operation, persistence,
+              draft, actor_user_id, evidence, added_ids):
+    """add/add_many：批量插入活动，位置缺省追加到日末。"""
+    entries = list(activities or ()) or [fields]
+    if not entries:
+        raise ValueError("至少指定一条活动")
+    for value in entries:
+        target = _edit_day(by_day, requested_days, departure_date, operation,
+                           value.get("day_index", day_index))
+        at = value.get("position", position)
+        at = len(target["items"]) if at is None else at
+        if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(target["items"]):
+            raise ValueError("活动顺序位置不合法")
+        target["items"].insert(at, _edit_proposal(
+            value, day_index=target["day_index"], position=at + 1,
+            persistence=persistence, draft=draft, actor_user_id=actor_user_id,
+            evidence=evidence, added_ids=added_ids))
+
+
+def _edit_remove(activity_ids, raw, *, by_day, current):
+    """remove 批量路径：先全量定位校验再按日从后向前摘除，返回删除的 activity_id。"""
+    # 批量删除：先全量定位校验，再按日从后向前摘除（一次落稿）。
+    resolved = []
+    for requested_id in activity_ids:
+        found_day = next(
+            (d["day_index"] for d in raw["days"] for item in d["items"]
+             if item["activity_id"] == requested_id), None)
+        if found_day is None:
+            suggestion = _edit_activity_id_suggestion(current, requested_id)
+            if suggestion:
+                _edit_raise_activity_id_incomplete(requested_id, suggestion)
+            raise ValueError("目标活动不存在")
+        resolved.append((found_day, requested_id))
+    if len({aid for _dn, aid in resolved}) != len(resolved):
+        raise ValueError("删除列表不得重复")
+    removed_ids = [aid for _dn, aid in resolved]
+    for number, aid in sorted(resolved, reverse=True):
+        day_items = by_day[number]["items"]
+        day_items.pop(next(
+            i for i, item in enumerate(day_items)
+            if item["activity_id"] == aid))
+    return removed_ids
+
+
+def _edit_reorder(target, items, activity_ids):
+    """reorder：按 activity_ids 全量重排目标日活动。"""
+    requested = list(activity_ids or ())
+    original = {item["activity_id"]: item for item in items}
+    if len(requested) != len(set(requested)) or set(requested) != set(original):
+        raise ValueError("排序必须覆盖目标日全部活动且不得重复")
+    target["items"] = [original[key] for key in requested]
+
+
+def _edit_move(items, index, target_day_index, position, *, by_day,
+               requested_days, departure_date):
+    """move：把活动摘出原日并插入目标日指定位置。"""
+    destination = _edit_day(by_day, requested_days, departure_date, "move",
+                            target_day_index)["items"]
+    at = len(destination) if position is None else position
+    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(destination):
+        raise ValueError("活动顺序位置不合法")
+    destination.insert(at, items.pop(index))
+
+
+def _edit_truncate(by_day, requested_days):
+    """按最新需求天数截断超界日期；返回被丢弃日序，供回执 dropped_days 记录。"""
+    # 用户缩短天数后，旧版本仍可能带有超出新 requested_days 的日期；
+    # 不能要求模型先逐个删除再允许其他编辑（旧逻辑连删除也会被
+    # “目标日期超出需求天数”拦住）。下一版按最新需求截断超界日期，
+    # 并在回执中显式记录 dropped_days。
+    if requested_days is None:
+        return []
+    dropped_days = [key for key in sorted(by_day) if key > requested_days]
+    for key in dropped_days:
+        by_day.pop(key, None)
+    return dropped_days
+
+
+def _edit_validate_days(by_day):
+    """逐日预校验并聚合错误；原子性仍由 ActivityPlan 整体校验保持。"""
+    # 多天提案先逐日校验并聚合错误：一处时间重叠不应让模型只知道
+    # 第一个错误、反复重发整份提案。原子性不变——这里只提前报告，
+    # 最终仍由 ActivityPlan 做整体校验，不提交任何部分内容。
+    day_errors = []
+    for key in sorted(by_day):
+        try:
+            # JSON 模式与 ActivityPlan.from_payload 同口径（数组→不可变元组）。
+            Day.model_validate_json(json.dumps(by_day[key], ensure_ascii=False))
+        except ValidationError as exc:
+            first = exc.errors(include_input=False)[0]
+            day_errors.append({"day_index": key,
+                               "reason": str(first.get("msg") or "")[:300]})
+    if day_errors:
+        raise _error(
+            ErrorCode.VALIDATION_ERROR,
+            "活动提案不合法：" + "；".join(
+                f"第 {row['day_index']} 天：{row['reason']}"
+                for row in day_errors[:4]),
+            details={
+                "kind": "activity_validation", "operation": "replace_days",
+                "violations": [{"path": ["days", row["day_index"]],
+                                "reason": row["reason"]}
+                               for row in day_errors[:8]],
+                "more_violations": len(day_errors) > 8,
+                "next_step": (
+                    "只修列出的日期/活动后重发；已通过校验的日期可先用 replace_itinerary_days "
+                    "单日提交，再补其余日期。时间重叠把 start_time 调到前一活动结束时刻"
+                    "或之后，或缩短前一活动时长。失败提案不会成为工作稿，"
+                    "本次未保存任何内容。")})
+
+
+def _edit_validation_error(exc, days):
+    """ValidationError 统一转 VALIDATION_ERROR：位置链/地点身份冲突原样透出，其余附字段路径。"""
+    errors = exc.errors(include_input=False)
+    position_error = next((error.get("ctx", {}).get("error") for error in errors
+                           if isinstance(error.get("ctx", {}).get("error"), PositionChainConflict)), None)
+    if position_error:
+        raise _error(ErrorCode.VALIDATION_ERROR, str(position_error), details=position_error.details) from None
+    identity_error = next((error.get("ctx", {}).get("error") for error in errors
+                           if isinstance(error.get("ctx", {}).get("error"), PlaceIdentityConflict)), None)
+    if identity_error:
+        raise _error(ErrorCode.VALIDATION_ERROR, str(identity_error),
+                     details=identity_error.details) from None
+    messages = "; ".join(error["msg"] for error in errors[:4])
+    failed_operation = "replace_days" if days else "activity_update"
+    raise _error(
+        ErrorCode.VALIDATION_ERROR, "活动提案不合法：" + messages,
+        details={"kind": "activity_validation",
+                 "operation": failed_operation,
+                 "violations": [{"path": [part if isinstance(part, int) else str(part)[:80]
+                                          for part in error["loc"][:8]],
+                                 "reason": error["msg"][:300]}
+                                for error in errors[:8]],
+                 "more_violations": len(errors) > 8,
+                 "next_step": (
+                     "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；"
+                     "交通活动起点须等于前一落点。本次未保存草稿：不要重发同一份全稿；"
+                     "只修错误字段/活动，优先 update_activity/add_activities；若 replace_itinerary_days 涉及多天且"
+                      "只有一天失败，可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
+                      "断开的日期保留待核对的衔接，不改成全程出发地或虚构活动。")}) from None
+
+
+def _edit_request_invalid(exc, operation, days):
+    """ValueError 统一转 VALIDATION_ERROR（edit_request_invalid）。"""
+    reason = str(exc).strip() or "活动结构、时间或地点链冲突，请检查提案"
+    raise _error(
+        ErrorCode.VALIDATION_ERROR, reason,
+        details={
+            "kind": "edit_request_invalid",
+            "operation": "replace_days" if days else operation,
+            "reason": reason[:300],
+            "next_step": (
+                "按错误原因修正对应字段/活动后重试；不要重发整份草稿。"
+                "这次编辑没有产生工作稿；修正后必须再次调用编辑工具落稿。"),
+        }) from None
+
+
+def _edit_route_conflict_error(route_issues, *, operation, days):
+    """路线/班次冲突统一转 VALIDATION_ERROR，按问题类别给出可执行 next_step。"""
+    first = route_issues[0]
+    kind = str(first.get("kind") or "route_time_conflict")
+    if kind.startswith("schedule_"):
+        if kind in {"schedule_evidence_missing", "schedule_evidence_unmatched"}:
+            next_step = (
+                "把该交通活动的 schedule.record_id 改为本会话已读取、正文确实包含"
+                "该班次、班次起终点（origin/destination）与出发/到达时刻的研究记录，"
+                "并把记录 ID 同时写入 observation_ids；schedule 起终点必须等于活动"
+                "实际发到站点，从市区/酒店去车站请单独安排接驳交通。不得凭模型记忆"
+                "或正文提及填写班次。若只有综合公交估算，改回绑定 route_record_id "
+                "或如实标注未测量。本次未保存工作稿。")
+        elif kind in {"schedule_date_mismatch", "schedule_date_not_in_evidence",
+                      "schedule_date_unverifiable"}:
+            next_step = (
+                "按依据资料实际显示的日期填写 schedule.service_date，并把日期不符、"
+                "未覆盖行程日的班次标为 basis=reference（参考班次）；仅当资料明确覆盖"
+                "行程日时才能用 target_date（必须等于行程日）。模型不能自认证 "
+                "confirmed，请改为 target_date 或 reference。本次未保存工作稿。")
+        elif kind == "schedule_confirmation_unverified":
+            next_step = (
+                "当前没有可核验的用户确认/购票依据，不要填 basis=confirmed；"
+                "资料明确覆盖出行日时改 target_date，否则用 reference。"
+                "本次未保存工作稿。")
+        elif kind in {"schedule_time_mismatch", "schedule_duration_mismatch"}:
+            next_step = (
+                "start_time 与 duration_minutes 必须和班次出发/到达时刻一致（可省略让"
+                "服务端按 schedule 自动对齐），不要另写一套时间。本次未保存工作稿。")
+        elif kind == "schedule_route_conflict":
+            next_step = (
+                "同一交通段只保留结构化班次 schedule，去掉 route_record_id；"
+                "不要同时绑定城市级综合公交估算。本次未保存工作稿。")
+        else:
+            next_step = "按回执修正 schedule 班次证据后重试。本次未保存工作稿。"
+        raise _error(
+            ErrorCode.VALIDATION_ERROR,
+            f"班次证据与行程不一致：{first.get('message') or '班次证据不适用'}",
+            details={
+                "kind": kind,
+                "operation": "replace_days" if days else operation,
+                "issues": route_issues[:8],
+                "conflict_count": len(route_issues),
+                "next_step": next_step,
+            })
+    if kind == "route_binding_invalid":
+        next_step = (
+            "重新查询与当前起终点、方式一致的路线并绑定新的 route_record_id；"
+            "若路线能力不可用，清除失效绑定并如实按未测量标注，"
+            "不要继续使用已失效的路线耗时。本次未保存工作稿。")
+    elif kind == "route_duration_mismatch":
+        next_step = (
+            "把该交通活动的 duration_minutes 改为绑定路线估算耗时；"
+            "update_activity 修改已有活动时省略 duration_minutes 会保留旧值，"
+            "必须显式传 duration_minutes: null 清除旧值或传路线估算耗时；"
+            "replace_days 新活动可省略时长由路线证据提供有效时长；"
+            "同时检查后续活动开始时间。本次未保存工作稿。")
+    else:
+        next_step = (
+            "按路线耗时调整该交通出发时间，或把下一项活动开始时间改到预计到达时刻"
+            "及之后；不要用缩短活动时长来掩盖路线耗时冲突。若本段实际是准点铁路/班车，"
+            "请改用对应 mode + 结构化 schedule（引用含班次时刻的研究记录）并清除"
+            "route_record_id，不要沿用城市级综合公交估算。本次未保存工作稿。")
+    raise _error(
+        ErrorCode.VALIDATION_ERROR,
+        f"路线耗时与日程冲突：{first.get('message') or '路线时长与活动时间不一致'}",
+        details={
+            "kind": kind,
+            "operation": "replace_days" if days else operation,
+            "issues": route_issues[:8],
+            "conflict_count": len(route_issues),
+            "next_step": next_step,
+        })
+
+
+def _edit_change_summary(change_summary, *, operation, existing, updated,
+                         activity_id, day_index, target_day_index, position,
+                         removed_ids, added_ids):
+    """按操作类型补充单次变化摘要（update/remove/move/新增）。"""
+    if operation == "update":
+        old_item = existing[activity_id].model_dump(mode="json")
+        new_item = next(
+            (item.model_dump(mode="json") for day in updated.days for item in day.items
+             if item.activity_id == activity_id), {})
+        compared_fields = _ACTIVITY_COMPARE_FIELDS
+        changed_fields = {
+            key: {"old": old_item.get(key), "new": new_item.get(key)}
+            for key in compared_fields if old_item.get(key) != new_item.get(key)
+        }
+        change_summary.update({
+            "day_index": day_index,
+            "activity_id": activity_id,
+            "title": new_item.get("title"),
+            "start_time": new_item.get("start_time"),
+            "time_note": new_item.get("time_note"),
+            "duration_minutes": new_item.get("duration_minutes"),
+            "changed_fields": changed_fields,
+        })
+    elif operation == "remove":
+        if removed_ids:
+            change_summary.update({"removed_activity_ids": removed_ids})
+        else:
+            removed_item = existing[activity_id].model_dump(mode="json")
+            change_summary.update({
+                "day_index": day_index,
+                "activity_id": activity_id,
+                "title": removed_item.get("title"),
+                "start_time": removed_item.get("start_time"),
+            })
+    elif operation == "move":
+        change_summary.update({
+            "day_index": day_index,
+            "activity_id": activity_id,
+            "target_day_index": target_day_index,
+            "position": position,
+        })
+    elif added_ids:
+        change_summary["added_activity_ids"] = added_ids
+
+
+def _edit_append_run_baseline(change_summary, *, updated, new_revision,
+                              execution_context, run_id, thread_id,
+                              actor_user_id, persistence):
+    """补充整轮变化摘要（相对本 Run 开始时的基线稿）；基线加载失败仅告警留痕。"""
+    # 整轮变化（相对用户请求开始时的稿）：模型多次提交时，最终回复必须
+    # 按本段总结，不能只引用最后一次提交，否则整体变化会以不可见的中间
+    # 版本为基准。
+    reader = (execution_context or {}).get("_execution_history_reader")
+    baseline_revision_id = _baseline_revision(
+        reader, run_id=run_id, thread_id=thread_id,
+        actor_user_id=actor_user_id)
+    if (baseline_revision_id
+            and baseline_revision_id != new_revision.revision_id):
+        try:
+            baseline_revision = persistence.plan_store.get_revision(
+                baseline_revision_id, actor_user_id)
+            if baseline_revision is not None:
+                diff = _plan_diff(baseline_revision.payload or {}, updated)
+                change_summary["since_run_start"] = {
+                    "baseline_revision_id": baseline_revision_id,
+                    **diff,
+                    "note": ("本次回复描述的变化以本段为准：基线是用户请求开始时"
+                             "的工作稿，不是上一次提交；unchanged_days 可直接"
+                             "表述为“其余天保持不变”。"),
+                }
+        except Exception as exc:  # noqa: BLE001 — 基线加载失败不阻断保存,但须留痕
+            _LOG.warning(
+                "整轮变化基线加载失败(回执缺 since_run_start): run=%s thread=%s err=%s",
+                run_id, thread_id, type(exc).__name__)
+
+
 def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
                                    report_readiness_provider=None):
     async def edit(operation, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
@@ -1022,67 +1736,11 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         by_day = {day["day_index"]: day for day in raw["days"]}
         existing = {item.activity_id: item for day in current.days for item in day.items}
 
-        def locate_activity(requested_id, requested_day, requested_title):
-            """按 ID 精确定位；ID 失效时按"日 + 标题"唯一匹配，绝不猜。
-
-            编辑失败的真实形态：模型用编辑前的 activity_id，或把标题当 ID。
-            唯一匹配才自动采用；多义返回候选，让模型确认，避免误编辑。
-            """
-            if requested_id:
-                for day in current.days:
-                    for item in day.items:
-                        if item.activity_id == requested_id:
-                            return day.day_index, item.activity_id, []
-                # 模型可能把标题塞进 activity_id：按标题尝试。
-                if requested_title is None:
-                    requested_title = requested_id
-            matches = []
-            if requested_title:
-                for day in current.days:
-                    if requested_day is not None and day.day_index != requested_day:
-                        continue
-                    for item in day.items:
-                        if item.title == requested_title:
-                            matches.append((day.day_index, item.activity_id))
-            if len(matches) == 1:
-                return matches[0][0], matches[0][1], []
-            return None, None, matches
-
-        def activity_id_suggestion(requested_id):
-            """唯一前缀匹配：识别模型截断 UUID 的常见错误，不用于自动定位。"""
-            if not isinstance(requested_id, str):
-                return None
-            text = requested_id.strip()
-            if not text:
-                return None
-            matches = [
-                {"day_index": day.day_index, "activity_id": item.activity_id,
-                 "title": item.title}
-                for day in current.days for item in day.items
-                if item.activity_id != text and item.activity_id.startswith(text)
-            ]
-            return matches[0] if len(matches) == 1 else None
-
-        def raise_activity_id_incomplete(requested_id, suggestion):
-            raise _error(
-                ErrorCode.VALIDATION_ERROR,
-                f"activity_id 不完整：{requested_id} 匹配到完整编号 "
-                f"{suggestion['activity_id']}；请使用 read_working_draft 返回的完整 UUID",
-                details={
-                    "kind": "activity_id_incomplete",
-                    "requested_activity_id": requested_id,
-                    "candidate": suggestion,
-                    "next_step": (
-                        "activity_id 必须使用 read_working_draft 返回的完整 UUID"
-                        f"（{suggestion['activity_id']}，第 {suggestion['day_index']} 天"
-                        f"「{suggestion['title']}」），不要截断。"),
-                })
-
         if operation in {"update", "remove", "move"} \
                 and not (operation == "remove" and activity_ids):
             requested_title = (fields or {}).get("title") if operation == "update" else None
-            located_day, located_id, candidates = locate_activity(
-                activity_id, day_index, requested_title)
+            located_day, located_id, candidates = _edit_locate_activity(
+                current, activity_id, day_index, requested_title)
             if located_id:
                 day_index, activity_id = located_day, located_id
             elif candidates:
@@ -1094,9 +1752,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                                             for day, item in candidates[:8]],
                              "next_step": "从 read_working_draft 选择唯一 activity_id。"})
             else:
-                suggestion = activity_id_suggestion(activity_id)
+                suggestion = _edit_activity_id_suggestion(current, activity_id)
                 if suggestion:
-                    raise_activity_id_incomplete(activity_id, suggestion)
+                    _edit_raise_activity_id_incomplete(activity_id, suggestion)
         # activity_id 全稿唯一：按 ID 更新/删除/移动时由模型提供的 activity_id 定位所
         # 属日序，无需额外传 day_index。
         if operation in {"update", "remove", "move"} and day_index is None and activity_id:
@@ -1104,395 +1762,58 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                               for item in day.items if item.activity_id == activity_id), None)
         if operation in {"update", "remove", "move"} and day_index is None \
                 and not (operation == "remove" and activity_ids):
-            suggestion = activity_id_suggestion(activity_id)
+            suggestion = _edit_activity_id_suggestion(current, activity_id)
             if suggestion:
-                raise_activity_id_incomplete(activity_id, suggestion)
+                _edit_raise_activity_id_incomplete(activity_id, suggestion)
             raise _error(ErrorCode.VALIDATION_ERROR,
                 "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
         added_ids = []
         removed_ids: list[str] = []
         dropped_days: list[int] = []
 
-        def day(number):
-            if isinstance(number, bool) or not isinstance(number, int) or number < 1:
-                raise _error(ErrorCode.VALIDATION_ERROR, "目标日期不合法")
-            if (requested_days is not None and number > requested_days
-                    and not (operation == "remove" and number in by_day)):
-                raise _error(ErrorCode.VALIDATION_ERROR, "目标日期超出需求天数")
-            if number not in by_day:
-                target_date = (date.fromisoformat(departure_date) + timedelta(days=number - 1)).isoformat() if departure_date else None
-                by_day[number] = dict(day_index=number, plan_date=target_date, theme="", items=[])
-            return by_day[number]
-
-        def _place_key(place):
-            if not isinstance(place, dict):
-                return None
-            return (place.get("place_id"), place.get("name"))
-
-        def proposal(value, *, old=None, day_index=None, position=None):
-            value = unfreeze_json(value)
-            value.pop("day_index", None)
-            value.pop("position", None)
-            if "provenance" in value:
-                raise _error(ErrorCode.VALIDATION_ERROR, "模型不得写入来源身份")
-            requested_id = value.pop("activity_id", None)
-            obs_explicit = "observation_ids" in value
-            lodging_explicit = "lodging_arrangement" in value
-            if "mode" in value:
-                # 交通方式枚举统一：研究查询词汇（self_driving/public_transport）
-                # 是活动枚举的同义词；精确别名表归一（在端点变化判定之前，
-                # 避免别名误清旧路线绑定），未知值仍由校验器报出合法取值。
-                value["mode"] = _TRANSPORT_MODE_ALIASES.get(
-                    value.get("mode"), value.get("mode"))
-            if old is None and requested_id not in (None, ""):
-                # 新活动不能自造编号：未知 activity_id 不得被当作已有活动引用。
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    "新活动不能指定 activity_id：新活动编号由服务端生成；"
-                    "修改已有活动请改用 update_activity(activity_id=…)。",
-                    details={"kind": "activity_id_not_allowed",
-                             "activity": {"day_index": day_index, "position": position,
-                                          "title": value.get("title"), "kind": value.get("kind")},
-                             "next_step": "去掉 activity_id 后重新提交该活动；"
-                                          "如需更新已有活动，用 update_activity 并只传变化字段。"})
-            data = old.model_dump(mode="json") if old else dict(activity_id=str(uuid4()), provenance={"source": "model"})
-            old_route = data.get("route_record_id")
-            old_schedule = data.get("schedule") if isinstance(data.get("schedule"), Mapping) else None
-            old_schedule_record = (old_schedule.get("record_id")
-                                   if isinstance(old_schedule, Mapping) else None)
-            old_identity = (data.get("kind"), _place_key(data.get("place")),
-                            data.get("heritage_id"))
-            endpoints_changed = bool(old) and any(
-                key in value and value[key] != data.get(key)
-                for key in ("origin", "destination", "mode"))
-            title_changed = bool(old) and "title" in value and value.get("title") != data.get("title")
-            if old_schedule_record and (endpoints_changed or title_changed) \
-                    and "schedule" not in value:
-                # 端点/方式/标题变化会改变班次适用语义；未显式提交新班次时
-                # 旧班次证据失效并清出观察集合，不能继续按旧车次时刻出行。
-                data["schedule"] = None
-                data["observation_ids"] = [
-                    key for key in data.get("observation_ids", [])
-                    if key != old_schedule_record]
-            if endpoints_changed:
-                # 端点/方式变了，旧路线测量不再适用：先清掉旧绑定。
-                data["route_record_id"] = None
-                data["observation_ids"] = [
-                    key for key in data.get("observation_ids", []) if key != old_route]
-            data.update(value)
-            if old_schedule_record and data.get("schedule") is None:
-                data["observation_ids"] = [
-                    key for key in data.get("observation_ids") or ()
-                    if key != old_schedule_record]
-                # 班次失效后，先前由班次时刻自动对齐的出发时间/时长也不再有
-                # 证据依据；仅当本次未显式给出且仍等于旧班次推导值时清除。
-                old_departure = old_schedule.get("departure_time")
-                old_arrival = old_schedule.get("arrival_time")
-                old_duration = None
-                try:
-                    old_duration = (
-                        int(str(old_arrival)[:2]) * 60 + int(str(old_arrival)[3:])
-                        - int(str(old_departure)[:2]) * 60 - int(str(old_departure)[3:]))
-                except (TypeError, ValueError):
-                    pass
-                if "start_time" not in value and data.get("start_time") == old_departure:
-                    data["start_time"] = None
-                if ("duration_minutes" not in value and old_duration is not None
-                        and data.get("duration_minutes") == old_duration):
-                    data["duration_minutes"] = None
-            if data.get("kind") != "lodging" and not lodging_explicit:
-                # 从住宿改成其他类型时，旧住宿方式不再适用；不能因此让
-                # 合法的 kind 变更撞校验器“只有住宿活动可声明住宿方式”。
-                data.pop("lodging_arrangement", None)
-            new_identity = (data.get("kind"), _place_key(data.get("place")),
-                            data.get("heritage_id"))
-            identity_changed = bool(old) and (
-                endpoints_changed or old_identity != new_identity)
-            # 地点、活动类型、非遗项目或交通端点变化后，旧的 observation 证据
-            # 不再属于当前活动事实；模型未显式提供新引用时确定性清空，
-            # 而不是等模型记得传 []。
-            # heritage 仅换地点时项目证据仍属于同一项目，保留。
-            if identity_changed and not obs_explicit:
-                same_heritage_project = (
-                    old_identity[0] == new_identity[0] == "heritage"
-                    and old_identity[2] == new_identity[2])
-                if not same_heritage_project:
-                    data["observation_ids"] = []
-            if endpoints_changed and old_route and data.get("route_record_id") == old_route:
-                # 改端点后不能继续携带旧 route_record_id：
-                # 上面的清理会被 data.update(value) 重新写回，随后在路线校验处
-                # 报"起终点不一致"，模型再改端点就撞位置链，形成死循环。
-                # 旧路线必须真正丢弃；新路线（与旧 ID 不同）保留，交给后续校验。
-                data["route_record_id"] = None
-                data["observation_ids"] = [
-                    key for key in data.get("observation_ids", []) if key != old_route]
-            if isinstance(data.get("schedule"), Mapping):
-                schedule = data["schedule"]
-                activity_origin = data.get("origin") if isinstance(data.get("origin"), Mapping) else {}
-                activity_destination = (data.get("destination")
-                                        if isinstance(data.get("destination"), Mapping) else {})
-                schedule_origin = schedule.get("origin")
-                schedule_destination = schedule.get("destination")
-                activity_origin_name = str(activity_origin.get("name") or "")
-                activity_destination_name = str(activity_destination.get("name") or "")
-                missing_endpoint = [
-                    name for name, endpoint in (
-                        ("origin", schedule_origin), ("destination", schedule_destination))
-                    if not isinstance(endpoint, str) or not endpoint.strip()]
-                if missing_endpoint:
-                    raise _error(
-                        ErrorCode.VALIDATION_ERROR,
-                        f"schedule 缺少班次站点字段：{'、'.join(missing_endpoint)}",
-                        details={
-                            "kind": "schedule_endpoint_required",
-                            "activity": {"day_index": day_index, "position": position,
-                                         "title": data.get("title")},
-                            "missing_fields": missing_endpoint,
-                            "next_step": (
-                                "填写 schedule.origin 与 schedule.destination（班次实际"
-                                "出发/到达站，如「西安站」「榆林站」或记录正文中的城市名），"
-                                "并确保与活动实际发到站点一致；从市区/酒店到车站需单独"
-                                "安排接驳段。本次未保存工作稿。"),
-                        })
-                if (activity_origin_name and activity_destination_name
-                        and (not _schedule_stop_compatible(
-                                schedule_origin, activity_origin_name)
-                             or not _schedule_stop_compatible(
-                                 schedule_destination, activity_destination_name))):
-                    raise _error(
-                        ErrorCode.VALIDATION_ERROR,
-                        "班次起终点与该交通活动两端不一致："
-                        f"班次 {schedule_origin}→{schedule_destination}；"
-                        f"活动 {activity_origin_name}→{activity_destination_name}",
-                        details={
-                            "kind": "schedule_endpoint_mismatch",
-                            "activity": {"day_index": day_index, "position": position,
-                                         "title": data.get("title")},
-                            "schedule": {
-                                "origin": schedule_origin,
-                                "destination": schedule_destination,
-                            },
-                            "activity_endpoints": {
-                                "origin": activity_origin_name,
-                                "destination": activity_destination_name,
-                            },
-                            "next_step": (
-                                "让 schedule.origin/destination 等于该交通段的实际出发/"
-                                "到达站点（可与活动端点同名或同城同站，如活动「西安」对应"
-                                "班次「西安站」）；若实际从市区/酒店先去车站，请保留或新增"
-                                "一段接驳交通，再把本段起点改为实际发车站并让 start_time"
-                                "等于班次出发时刻。本次未保存工作稿。"),
-                        })
-                explicit_route = (value.get("route_record_id")
-                                  if "route_record_id" in value else None)
-                if explicit_route and explicit_route != old_route:
-                    raise _error(
-                        ErrorCode.VALIDATION_ERROR,
-                        "同一交通段不能同时填写结构化班次 schedule 与路线估算 route_record_id；"
-                        "班次时刻以 schedule 的资料来源为准，请清除 route_record_id 后重试",
-                        details={
-                            "kind": "schedule_route_conflict",
-                            "activity": {"day_index": day_index, "position": position,
-                                         "title": data.get("title")},
-                            "route_record_id": explicit_route,
-                            "next_step": (
-                                "去掉 route_record_id（保留 observation_ids 中班次依据记录），"
-                                "用 schedule 记录车次/班次、出发到达时刻、basis 与 service_date。"
-                                "本次未保存工作稿。"),
-                        })
-
-                def _clock(text):
-                    if isinstance(text, str) and re.fullmatch(
-                            r"(?:[01]\d|2[0-3]):[0-5]\d", text):
-                        return int(text[:2]) * 60 + int(text[3:])
-                    return None
-
-                departure = _clock(schedule.get("departure_time"))
-                arrival = _clock(schedule.get("arrival_time"))
-                if departure is not None and arrival is not None and arrival > departure:
-                    # 结构化班次时刻是权威：start_time 与运行时长自动对齐；模型显式
-                    # 提交冲突值时直接说明字段问题，避免两套时间并存。
-                    if ("start_time" in value and value.get("start_time") is not None
-                            and value.get("start_time") != schedule.get("departure_time")):
-                        raise _error(
-                            ErrorCode.VALIDATION_ERROR,
-                            f"start_time（{value.get('start_time')}）与班次出发时刻 "
-                            f"{schedule.get('departure_time')} 不一致",
-                            details={
-                                "kind": "schedule_time_mismatch",
-                                "field": "start_time",
-                                "expected": schedule.get("departure_time"),
-                                "next_step": ("让 start_time 等于 schedule.departure_time，"
-                                              "或省略由班次出发时刻自动对齐。本次未保存工作稿。"),
-                            })
-                    if ("duration_minutes" in value
-                            and value.get("duration_minutes") is not None
-                            and value.get("duration_minutes") != arrival - departure):
-                        raise _error(
-                            ErrorCode.VALIDATION_ERROR,
-                            f"duration_minutes（{value.get('duration_minutes')}）与班次运行时长 "
-                            f"{arrival - departure} 分钟不一致",
-                            details={
-                                "kind": "schedule_duration_mismatch",
-                                "field": "duration_minutes",
-                                "expected": arrival - departure,
-                                "next_step": ("让 duration_minutes 等于班次到达减出发分钟数，"
-                                              "或省略由班次时刻自动对齐。本次未保存工作稿。"),
-                            })
-                    data["start_time"] = schedule.get("departure_time")
-                    data["duration_minutes"] = arrival - departure
-                record_id = schedule.get("record_id")
-                observations = list(data.get("observation_ids") or ())
-                if (old_schedule_record and old_schedule_record != record_id):
-                    observations = [key for key in observations if key != old_schedule_record]
-                if isinstance(record_id, str) and record_id and record_id not in observations:
-                    observations.append(record_id)
-                if old_route or data.get("route_record_id"):
-                    stale = old_route or data.get("route_record_id")
-                    observations = [key for key in observations if key != stale]
-                    data["route_record_id"] = None
-                data["observation_ids"] = observations
-            if data.get("kind") != "heritage" and data.get("heritage_id"):
-                if old is None:
-                    raise _error(ErrorCode.VALIDATION_ERROR,
-                        "新活动不是 heritage，不能填写 heritage_id；只有 kind=heritage 才需要真实项目编号",
-                        details={"kind": "activity_validation", "field": "heritage_id",
-                                 "activity": {"day_index": day_index, "position": position},
-                                 "next_step": "rest/dining/poi 等活动去掉 heritage_id；非遗活动才写项目编号与 observation_ids。"})
-                # 把非遗活动改成休息/餐饮等：旧项目身份不再适用，随之清理引用，
-                # 避免模型改 kind 后反复撞上“非遗身份只能用于非遗活动”。
-                data["heritage_id"] = None
-                data["observation_ids"] = []
-            route_id = data.get("route_record_id")
-            if route_id:
-                # route_record_id 就是该交通引用的真实路线记录；
-                # 要求模型再手工抄进 observation_ids 是重复劳动。自动并入，
-                # 后续 _validate_observations 仍会校验归属/记录类型/端点匹配。
-                observation_ids = list(data.get("observation_ids") or ())
-                if route_id not in observation_ids:
-                    observation_ids.append(route_id)
-                data["observation_ids"] = observation_ids
-            include_route=not (old_schedule_record and data.get("schedule") is None
-                               and not data.get("route_record_id"))
-            _auto_bind_observations(persistence, draft, actor_user_id, data, evidence,
-                                    include_route=include_route)
-            try:
-                parsed = Activity.model_validate_json(json.dumps(data, ensure_ascii=False))
-            except ValidationError as exc:
-                # 单条活动错误必须带日/序号/标题/字段，否则模型只能看到
-                # “活动提案不合法”而无法定位具体活动或字段。
-                messages = "; ".join(error["msg"] for error in exc.errors()[:4])
-                location = {"day_index": day_index, "position": position,
-                            "title": data.get("title"), "kind": data.get("kind")}
-                if data.get("kind") == "heritage" and not data.get("heritage_id"):
-                    next_step = ("heritage 活动必须提供真实 heritage_id；先用图谱 projects 模式取得"
-                                 "项目编号并把同一记录写入 observation_ids，或改 kind 为 poi/rest/optional。"
-                                 "这次编辑没有产生工作稿；修正后必须再次调用编辑工具落稿，"
-                                 "不能只在回复中声称已排好。")
-                    reason = "heritage_id_missing"
-                else:
-                    next_step = ("按活动字段修正后重试；时间重叠调整 start_time/duration；"
-                                 "交通活动起点要等于前一落点，不能只改名称。这次编辑没有产生工作稿；"
-                                 "修正后必须再次调用编辑工具落稿。")
-                    reason = "activity_validation"
-                raise _error(ErrorCode.VALIDATION_ERROR,
-                    f"活动提案不合法（第 {day_index} 天第 {position} 个活动"
-                    f"「{data.get('title') or '未命名'}」）：{messages}",
-                    details={"kind": reason, "activity": location,
-                             "violations": [{"path": list(error["loc"]),
-                                             "reason": error["msg"][:300]}
-                                            for error in exc.errors()[:8]],
-                             "next_step": next_step}) from None
-            _validate_observations(persistence, draft, actor_user_id, parsed,
-                                   evidence=evidence, day_index=day_index, position=position)
-            if old is None:
-                added_ids.append(parsed.activity_id)
-            return parsed.model_dump(mode="json")
-
         try:
             if operation == "replace_days":
-                if not days:
-                    raise ValueError("replace_days 至少指定一日")
-                seen = set()
-                for target in days:
-                    number = target["day_index"]
-                    if number in seen:
-                        raise ValueError("同一次替换不可重复指定日期")
-                    seen.add(number)
-                    target_day = day(number)
-                    target_day.update({key: unfreeze_json(value) for key, value in target.items() if key != "items"})
-                    target_day["items"] = [proposal(item, day_index=number, position=index)
-                                           for index, item in enumerate(target["items"], start=1)]
+                _edit_replace(days, by_day=by_day, requested_days=requested_days,
+                              departure_date=departure_date, persistence=persistence,
+                              draft=draft, actor_user_id=actor_user_id,
+                              evidence=evidence, added_ids=added_ids)
             elif operation in {"add", "add_many"}:
-                entries = list(activities or ()) or [fields]
-                if not entries:
-                    raise ValueError("至少指定一条活动")
-                for value in entries:
-                    target = day(value.get("day_index", day_index))
-                    at = value.get("position", position)
-                    at = len(target["items"]) if at is None else at
-                    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(target["items"]):
-                        raise ValueError("活动顺序位置不合法")
-                    target["items"].insert(at, proposal(value, day_index=target["day_index"],
-                                                        position=at + 1))
+                _edit_add(activities, fields, day_index, position, by_day=by_day,
+                          requested_days=requested_days, departure_date=departure_date,
+                          operation=operation, persistence=persistence, draft=draft,
+                          actor_user_id=actor_user_id, evidence=evidence,
+                          added_ids=added_ids)
             elif operation == "remove" and activity_ids:
-                # 批量删除：先全量定位校验，再按日从后向前摘除（一次落稿）。
-                resolved = []
-                for requested_id in activity_ids:
-                    found_day = next(
-                        (d["day_index"] for d in raw["days"] for item in d["items"]
-                         if item["activity_id"] == requested_id), None)
-                    if found_day is None:
-                        suggestion = activity_id_suggestion(requested_id)
-                        if suggestion:
-                            raise_activity_id_incomplete(requested_id, suggestion)
-                        raise ValueError("目标活动不存在")
-                    resolved.append((found_day, requested_id))
-                if len({aid for _dn, aid in resolved}) != len(resolved):
-                    raise ValueError("删除列表不得重复")
-                removed_ids = [aid for _dn, aid in resolved]
-                for number, aid in sorted(resolved, reverse=True):
-                    day_items = by_day[number]["items"]
-                    day_items.pop(next(
-                        i for i, item in enumerate(day_items)
-                        if item["activity_id"] == aid))
+                removed_ids = _edit_remove(activity_ids, raw, by_day=by_day,
+                                           current=current)
             else:
-                target = day(day_index)
+                target = _edit_day(by_day, requested_days, departure_date,
+                                   operation, day_index)
                 items = target["items"]
                 if operation == "reorder":
-                    requested = list(activity_ids or ())
-                    original = {item["activity_id"]: item for item in items}
-                    if len(requested) != len(set(requested)) or set(requested) != set(original):
-                        raise ValueError("排序必须覆盖目标日全部活动且不得重复")
-                    target["items"] = [original[key] for key in requested]
+                    _edit_reorder(target, items, activity_ids)
                 else:
                     index = next((i for i, item in enumerate(items) if item["activity_id"] == activity_id), None)
                     if index is None:
-                        suggestion = activity_id_suggestion(activity_id)
+                        suggestion = _edit_activity_id_suggestion(current, activity_id)
                         if suggestion:
-                            raise_activity_id_incomplete(activity_id, suggestion)
+                            _edit_raise_activity_id_incomplete(activity_id, suggestion)
                         raise ValueError("目标活动不存在")
                     if operation == "update":
-                        items[index] = proposal(fields, old=existing[activity_id],
-                                                day_index=day_index, position=index + 1)
+                        items[index] = _edit_proposal(fields, old=existing[activity_id],
+                                                      day_index=day_index, position=index + 1,
+                                                      persistence=persistence, draft=draft,
+                                                      actor_user_id=actor_user_id,
+                                                      evidence=evidence, added_ids=added_ids)
                     elif operation == "remove":
                         items.pop(index)
                     elif operation == "move":
-                        destination = day(target_day_index)["items"]
-                        at = len(destination) if position is None else position
-                        if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= len(destination):
-                            raise ValueError("活动顺序位置不合法")
-                        destination.insert(at, items.pop(index))
+                        _edit_move(items, index, target_day_index, position,
+                                   by_day=by_day, requested_days=requested_days,
+                                   departure_date=departure_date)
                     else:
                         raise ValueError("未知工作稿编辑动作")
-            # 用户缩短天数后，旧版本仍可能带有超出新 requested_days 的日期；
-            # 不能要求模型先逐个删除再允许其他编辑（旧逻辑连删除也会被
-            # “目标日期超出需求天数”拦住）。下一版按最新需求截断超界日期，
-            # 并在回执中显式记录 dropped_days。
-            if requested_days is not None:
-                dropped_days = [key for key in sorted(by_day) if key > requested_days]
-                for key in dropped_days:
-                    by_day.pop(key, None)
+            dropped_days = _edit_truncate(by_day, requested_days)
             raw["days"] = [by_day[key] for key in sorted(by_day)]
             # 服务端补营业时间原文：装配了 POI provider 时按 place_id 拉
             # 详情并以提供方原文为准（覆盖模型自带文本）；失败/查无则保留
@@ -1500,76 +1821,12 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             _poi = poi_provider() if callable(poi_provider) else poi_provider
             if _poi is not None:
                 await _enrich_opening_hours(by_day, current, _poi)
-            # 多天提案先逐日校验并聚合错误：一处时间重叠不应让模型只知道
-            # 第一个错误、反复重发整份提案。原子性不变——这里只提前报告，
-            # 最终仍由 ActivityPlan 做整体校验，不提交任何部分内容。
-            day_errors = []
-            for key in sorted(by_day):
-                try:
-                    # JSON 模式与 ActivityPlan.from_payload 同口径（数组→不可变元组）。
-                    Day.model_validate_json(json.dumps(by_day[key], ensure_ascii=False))
-                except ValidationError as exc:
-                    first = exc.errors(include_input=False)[0]
-                    day_errors.append({"day_index": key,
-                                       "reason": str(first.get("msg") or "")[:300]})
-            if day_errors:
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    "活动提案不合法：" + "；".join(
-                        f"第 {row['day_index']} 天：{row['reason']}"
-                        for row in day_errors[:4]),
-                    details={
-                        "kind": "activity_validation", "operation": "replace_days",
-                        "violations": [{"path": ["days", row["day_index"]],
-                                        "reason": row["reason"]}
-                                       for row in day_errors[:8]],
-                        "more_violations": len(day_errors) > 8,
-                        "next_step": (
-                            "只修列出的日期/活动后重发；已通过校验的日期可先用 replace_itinerary_days "
-                            "单日提交，再补其余日期。时间重叠把 start_time 调到前一活动结束时刻"
-                            "或之后，或缩短前一活动时长。失败提案不会成为工作稿，"
-                            "本次未保存任何内容。")})
+            _edit_validate_days(by_day)
             updated = ActivityPlan.from_payload(raw)
         except ValidationError as exc:
-            errors = exc.errors(include_input=False)
-            position_error = next((error.get("ctx", {}).get("error") for error in errors
-                                   if isinstance(error.get("ctx", {}).get("error"), PositionChainConflict)), None)
-            if position_error:
-                raise _error(ErrorCode.VALIDATION_ERROR, str(position_error), details=position_error.details) from None
-            identity_error = next((error.get("ctx", {}).get("error") for error in errors
-                                   if isinstance(error.get("ctx", {}).get("error"), PlaceIdentityConflict)), None)
-            if identity_error:
-                raise _error(ErrorCode.VALIDATION_ERROR, str(identity_error),
-                             details=identity_error.details) from None
-            messages = "; ".join(error["msg"] for error in errors[:4])
-            failed_operation = "replace_days" if days else "activity_update"
-            raise _error(
-                ErrorCode.VALIDATION_ERROR, "活动提案不合法：" + messages,
-                details={"kind": "activity_validation",
-                         "operation": failed_operation,
-                         "violations": [{"path": [part if isinstance(part, int) else str(part)[:80]
-                                                  for part in error["loc"][:8]],
-                                         "reason": error["msg"][:300]}
-                                        for error in errors[:8]],
-                         "more_violations": len(errors) > 8,
-                         "next_step": (
-                             "按字段路径修正；时间重叠把 start_time 调到前一活动结束时刻或之后；"
-                             "交通活动起点须等于前一落点。本次未保存草稿：不要重发同一份全稿；"
-                             "只修错误字段/活动，优先 update_activity/add_activities；若 replace_itinerary_days 涉及多天且"
-                              "只有一天失败，可先提交从第 1 天起已排好且能衔接的部分，再补其余日期。"
-                              "断开的日期保留待核对的衔接，不改成全程出发地或虚构活动。")}) from None
+            _edit_validation_error(exc, days)
         except ValueError as exc:
-            reason = str(exc).strip() or "活动结构、时间或地点链冲突，请检查提案"
-            raise _error(
-                ErrorCode.VALIDATION_ERROR, reason,
-                details={
-                    "kind": "edit_request_invalid",
-                    "operation": "replace_days" if days else operation,
-                    "reason": reason[:300],
-                    "next_step": (
-                        "按错误原因修正对应字段/活动后重试；不要重发整份草稿。"
-                        "这次编辑没有产生工作稿；修正后必须再次调用编辑工具落稿。"),
-                }) from None
+            _edit_request_invalid(exc, operation, days)
         except (KeyError, TypeError):
             raise _error(
                 ErrorCode.VALIDATION_ERROR, "活动结构、时间或地点链冲突，请检查提案",
@@ -1584,77 +1841,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         route_issues = _route_schedule_validation_issues(
             persistence, draft, actor_user_id, updated, evidence)
         if route_issues:
-            first = route_issues[0]
-            kind = str(first.get("kind") or "route_time_conflict")
-            if kind.startswith("schedule_"):
-                if kind in {"schedule_evidence_missing", "schedule_evidence_unmatched"}:
-                    next_step = (
-                        "把该交通活动的 schedule.record_id 改为本会话已读取、正文确实包含"
-                        "该班次、班次起终点（origin/destination）与出发/到达时刻的研究记录，"
-                        "并把记录 ID 同时写入 observation_ids；schedule 起终点必须等于活动"
-                        "实际发到站点，从市区/酒店去车站请单独安排接驳交通。不得凭模型记忆"
-                        "或正文提及填写班次。若只有综合公交估算，改回绑定 route_record_id "
-                        "或如实标注未测量。本次未保存工作稿。")
-                elif kind in {"schedule_date_mismatch", "schedule_date_not_in_evidence",
-                              "schedule_date_unverifiable"}:
-                    next_step = (
-                        "按依据资料实际显示的日期填写 schedule.service_date，并把日期不符、"
-                        "未覆盖行程日的班次标为 basis=reference（参考班次）；仅当资料明确覆盖"
-                        "行程日时才能用 target_date（必须等于行程日）。模型不能自认证 "
-                        "confirmed，请改为 target_date 或 reference。本次未保存工作稿。")
-                elif kind == "schedule_confirmation_unverified":
-                    next_step = (
-                        "当前没有可核验的用户确认/购票依据，不要填 basis=confirmed；"
-                        "资料明确覆盖出行日时改 target_date，否则用 reference。"
-                        "本次未保存工作稿。")
-                elif kind in {"schedule_time_mismatch", "schedule_duration_mismatch"}:
-                    next_step = (
-                        "start_time 与 duration_minutes 必须和班次出发/到达时刻一致（可省略让"
-                        "服务端按 schedule 自动对齐），不要另写一套时间。本次未保存工作稿。")
-                elif kind == "schedule_route_conflict":
-                    next_step = (
-                        "同一交通段只保留结构化班次 schedule，去掉 route_record_id；"
-                        "不要同时绑定城市级综合公交估算。本次未保存工作稿。")
-                else:
-                    next_step = "按回执修正 schedule 班次证据后重试。本次未保存工作稿。"
-                raise _error(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"班次证据与行程不一致：{first.get('message') or '班次证据不适用'}",
-                    details={
-                        "kind": kind,
-                        "operation": "replace_days" if days else operation,
-                        "issues": route_issues[:8],
-                        "conflict_count": len(route_issues),
-                        "next_step": next_step,
-                    })
-            if kind == "route_binding_invalid":
-                next_step = (
-                    "重新查询与当前起终点、方式一致的路线并绑定新的 route_record_id；"
-                    "若路线能力不可用，清除失效绑定并如实按未测量标注，"
-                    "不要继续使用已失效的路线耗时。本次未保存工作稿。")
-            elif kind == "route_duration_mismatch":
-                next_step = (
-                    "把该交通活动的 duration_minutes 改为绑定路线估算耗时；"
-                    "update_activity 修改已有活动时省略 duration_minutes 会保留旧值，"
-                    "必须显式传 duration_minutes: null 清除旧值或传路线估算耗时；"
-                    "replace_days 新活动可省略时长由路线证据提供有效时长；"
-                    "同时检查后续活动开始时间。本次未保存工作稿。")
-            else:
-                next_step = (
-                    "按路线耗时调整该交通出发时间，或把下一项活动开始时间改到预计到达时刻"
-                    "及之后；不要用缩短活动时长来掩盖路线耗时冲突。若本段实际是准点铁路/班车，"
-                    "请改用对应 mode + 结构化 schedule（引用含班次时刻的研究记录）并清除"
-                    "route_record_id，不要沿用城市级综合公交估算。本次未保存工作稿。")
-            raise _error(
-                ErrorCode.VALIDATION_ERROR,
-                f"路线耗时与日程冲突：{first.get('message') or '路线时长与活动时间不一致'}",
-                details={
-                    "kind": kind,
-                    "operation": "replace_days" if days else operation,
-                    "issues": route_issues[:8],
-                    "conflict_count": len(route_issues),
-                    "next_step": next_step,
-                })
+            _edit_route_conflict_error(route_issues, operation=operation, days=days)
         protected = {pref.heritage_id for pref in draft.manual_preferences}
         before = {item.heritage_id for item in existing.values()} & protected
         after = {item.heritage_id for value in updated.days for item in value.items}
@@ -1693,70 +1880,16 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         }
         if dropped_days:
             change_summary["dropped_days"] = dropped_days
-        if operation == "update":
-            old_item = existing[activity_id].model_dump(mode="json")
-            new_item = next(
-                (item.model_dump(mode="json") for day in updated.days for item in day.items
-                 if item.activity_id == activity_id), {})
-            compared_fields = _ACTIVITY_COMPARE_FIELDS
-            changed_fields = {
-                key: {"old": old_item.get(key), "new": new_item.get(key)}
-                for key in compared_fields if old_item.get(key) != new_item.get(key)
-            }
-            change_summary.update({
-                "day_index": day_index,
-                "activity_id": activity_id,
-                "title": new_item.get("title"),
-                "start_time": new_item.get("start_time"),
-                "time_note": new_item.get("time_note"),
-                "duration_minutes": new_item.get("duration_minutes"),
-                "changed_fields": changed_fields,
-            })
-        elif operation == "remove":
-            if removed_ids:
-                change_summary.update({"removed_activity_ids": removed_ids})
-            else:
-                removed_item = existing[activity_id].model_dump(mode="json")
-                change_summary.update({
-                    "day_index": day_index,
-                    "activity_id": activity_id,
-                    "title": removed_item.get("title"),
-                    "start_time": removed_item.get("start_time"),
-                })
-        elif operation == "move":
-            change_summary.update({
-                "day_index": day_index,
-                "activity_id": activity_id,
-                "target_day_index": target_day_index,
-                "position": position,
-            })
-        elif added_ids:
-            change_summary["added_activity_ids"] = added_ids
-        # 整轮变化（相对用户请求开始时的稿）：模型多次提交时，最终回复必须
-        # 按本段总结，不能只引用最后一次提交，否则整体变化会以不可见的中间
-        # 版本为基准。
-        reader = (execution_context or {}).get("_execution_history_reader")
-        baseline_revision_id = _baseline_revision(
-            reader, run_id=run_id, thread_id=thread_id,
-            actor_user_id=actor_user_id)
-        if (baseline_revision_id
-                and baseline_revision_id != new_revision.revision_id):
-            try:
-                baseline_revision = persistence.plan_store.get_revision(
-                    baseline_revision_id, actor_user_id)
-                if baseline_revision is not None:
-                    diff = _plan_diff(baseline_revision.payload or {}, updated)
-                    change_summary["since_run_start"] = {
-                        "baseline_revision_id": baseline_revision_id,
-                        **diff,
-                        "note": ("本次回复描述的变化以本段为准：基线是用户请求开始时"
-                                 "的工作稿，不是上一次提交；unchanged_days 可直接"
-                                 "表述为“其余天保持不变”。"),
-                    }
-            except Exception as exc:  # noqa: BLE001 — 基线加载失败不阻断保存,但须留痕
-                _LOG.warning(
-                    "整轮变化基线加载失败(回执缺 since_run_start): run=%s thread=%s err=%s",
-                    run_id, thread_id, type(exc).__name__)
+        _edit_change_summary(change_summary, operation=operation, existing=existing,
+                             updated=updated, activity_id=activity_id,
+                             day_index=day_index, target_day_index=target_day_index,
+                             position=position, removed_ids=removed_ids,
+                             added_ids=added_ids)
+        _edit_append_run_baseline(change_summary, updated=updated,
+                                  new_revision=new_revision,
+                                  execution_context=execution_context, run_id=run_id,
+                                  thread_id=thread_id, actor_user_id=actor_user_id,
+                                  persistence=persistence)
         prediction = (report_readiness_provider(
             thread_id=thread_id, actor_user_id=actor_user_id,
             plan_payload=new_revision.payload)
