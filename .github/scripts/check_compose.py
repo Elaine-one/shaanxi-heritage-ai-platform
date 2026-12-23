@@ -24,6 +24,10 @@ def main():
         if any(v.get("type") == "bind" and v["target"].startswith(forbidden)
                for v in service.get("volumes", [])):
             raise SystemExit(f"部署配置不能挂载 {name} 的应用源码")
+    if deploy["backend"].get("environment", {}).get("DJANGO_SETTINGS_MODULE") != "heritage_project.settings":
+        raise SystemExit("部署配置必须显式固定 DJANGO_SETTINGS_MODULE=heritage_project.settings")
+    if deploy["backend"].get("environment", {}).get("DISABLE_LOGIN_RATE_LIMIT") != "False":
+        raise SystemExit("部署配置必须强制 DISABLE_LOGIN_RATE_LIMIT=False")
     frontend = {v["target"] for v in dev["nginx"].get("volumes", [])
                 if v["target"].startswith("/srv/frontend")}
     if "/srv/frontend" in frontend:

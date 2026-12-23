@@ -136,6 +136,8 @@ services:
     env_file:
       - backend/.env
     environment:
+      # 显式固定 settings，防止 backend/.env 的同名键经 env_file 静默切换模块。
+      DJANGO_SETTINGS_MODULE: heritage_project.settings
       DB_HOST: mysql
       DB_PORT: "3306"
       DB_USER: ${MYSQL_APP_USER:-heritage}

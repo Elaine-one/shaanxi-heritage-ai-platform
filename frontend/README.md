@@ -23,9 +23,9 @@
 
 ## 请求与界面状态
 
-业务请求经同源 `/api/` 访问 Django。页面脚本负责组织交互，[请求工具](js/core/api-utils.js)和[身份模块](js/core/auth.js)处理共用逻辑。展示用户发布的富文本时，复用[内容过滤工具](js/core/sanitizer.js)。
+业务请求经同源 `/api/` 访问 Django。页面脚本负责组织交互，[请求工具](js/core/api.js)和[身份模块](js/core/auth.js)处理共用逻辑。展示用户发布的富文本时，复用[内容过滤工具](js/core/sanitizer.js)。
 
-工作台通过 `/api/v1/` 访问 Agent。[事件流解析](js/core/sse-stream.js)处理增量消息，[记录合并](js/shared/transcript-merge.js)协调实时输出与重新加载的会话记录。排查刷新后内容重复时，可先检查这两条路径是否使用了相同的消息标识。
+工作台通过 `/api/v1/` 访问 Agent。[事件流解析](js/shared/sse-stream.js)处理增量消息，[记录合并](js/shared/transcript-merge.js)协调实时输出与重新加载的会话记录。排查刷新后内容重复时，可先检查这两条路径是否使用了相同的消息标识。
 
 ## 验证
 
