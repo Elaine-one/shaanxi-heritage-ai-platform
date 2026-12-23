@@ -9,7 +9,6 @@ from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
-from django.views.decorators.http import require_http_methods
 import uuid
 import mimetypes
 
@@ -596,7 +595,6 @@ def active_users(request):
     return Response(user_data)
 
 
-@require_http_methods(["POST"])
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def upload_image(request):
@@ -643,7 +641,7 @@ def upload_image(request):
             'filename': filename
         })
     
-    except Exception as e:
+    except Exception:
         return Response(
             {'error': '文件上传失败'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR

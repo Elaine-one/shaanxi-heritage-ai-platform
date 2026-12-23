@@ -19,7 +19,7 @@ class SearchService:
     }
     
     @classmethod
-    def search_news(cls, query: str, **filters) -> List[News]:
+    def search_news(cls, query: str, queryset=None, **filters) -> List[News]:
         """搜索新闻
         
         Args:
@@ -29,9 +29,9 @@ class SearchService:
         Returns:
             按相关性排序的新闻列表
         """
+        base = queryset if queryset is not None else News.objects.filter(is_active=True)
         if not query.strip():
-            queryset = News.objects.filter(is_active=True)
-            return cls._apply_filters(queryset, filters).order_by('-publish_date')
+            return cls._apply_filters(base, filters).order_by('-publish_date')
         
         # 分词处理
         keywords = cls._tokenize(query)
@@ -40,7 +40,7 @@ class SearchService:
         search_conditions = cls._build_news_search_conditions(keywords)
         
         # 执行搜索
-        queryset = News.objects.filter(is_active=True).filter(search_conditions)
+        queryset = base.filter(search_conditions)
         
         # 应用其他筛选条件
         queryset = cls._apply_filters(queryset, filters)
@@ -51,7 +51,7 @@ class SearchService:
         return queryset.order_by('-relevance_score', '-publish_date')
     
     @classmethod
-    def search_policies(cls, query: str, **filters) -> List[Policy]:
+    def search_policies(cls, query: str, queryset=None, **filters) -> List[Policy]:
         """搜索政策
         
         Args:
@@ -61,9 +61,9 @@ class SearchService:
         Returns:
             按相关性排序的政策列表
         """
+        base = queryset if queryset is not None else Policy.objects.filter(is_active=True)
         if not query.strip():
-            queryset = Policy.objects.filter(is_active=True)
-            return cls._apply_filters(queryset, filters).order_by('-publish_date')
+            return cls._apply_filters(base, filters).order_by('-publish_date')
         
         # 分词处理
         keywords = cls._tokenize(query)
@@ -72,7 +72,7 @@ class SearchService:
         search_conditions = cls._build_policy_search_conditions(keywords)
         
         # 执行搜索
-        queryset = Policy.objects.filter(is_active=True).filter(search_conditions)
+        queryset = base.filter(search_conditions)
         
         # 应用其他筛选条件
         queryset = cls._apply_filters(queryset, filters)
@@ -92,10 +92,9 @@ class SearchService:
         Returns:
             关键词列表
         """
-        # 简单的分词：按空格、标点符号分割
+        # 简单的分词：按空格、标点符号分割，保序去重并过滤长度小于2的词
         keywords = re.findall(r'[\w\u4e00-\u9fff]+', query.strip())
-        # 去重并过滤长度小于2的词
-        return list(set([kw for kw in keywords if len(kw) >= 2]))
+        return list(dict.fromkeys(kw for kw in keywords if len(kw) >= 2))
     
     @classmethod
     def _build_news_search_conditions(cls, keywords: List[str]) -> Q:

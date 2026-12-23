@@ -1,7 +1,9 @@
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAdminUser, AllowAny
 from rest_framework.response import Response
+from rest_framework.utils.urls import remove_query_param, replace_query_param
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.models import User
 from django.db.models import Q
@@ -97,7 +99,7 @@ def admin_login(request):
     # 登录成功清零限流计数(与旧进程内计数的成功重置语义一致)
     try:
         if redis_client.is_available():
-            redis_client.redis_client.delete(f'rate_limit:admin_login:{ip}')
+            redis_client.delete_rate_limit('admin_login', ip)
     except Exception:  # noqa: BLE001 - 清零失败不阻断已通过认证的登录
         logger.warning('管理后台登录限流计数清零失败', exc_info=True)
     login(request, user)
@@ -148,9 +150,11 @@ def admin_stats(request):
 @api_view(['GET'])
 @permission_classes([IsAdminUser])
 def admin_operation_log_list(request):
+    """合并两类管理日志并分页；按页有界读取，避免全表载入内存。"""
     from django.contrib.admin.models import LogEntry
 
     action_map = {1: 'create', 2: 'update', 3: 'delete'}
+    action_flag = next((flag for flag, name in action_map.items() if name == request.query_params.get('action')), None)
 
     custom_logs = AdminOperationLog.objects.select_related('user').all()
     django_logs = LogEntry.objects.select_related('user', 'content_type').all()
@@ -163,10 +167,27 @@ def admin_operation_log_list(request):
         django_logs = django_logs.filter(content_type__model__icontains=resource_type)
     if action_filter:
         custom_logs = custom_logs.filter(action=action_filter)
+        django_logs = django_logs.filter(action_flag=action_flag) if action_flag is not None else django_logs.none()
 
+    paginator = AdminUserPagination()
+    page_size = paginator.get_page_size(request) or paginator.page_size
+    total_count = custom_logs.count() + django_logs.count()
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    raw_page = request.query_params.get(paginator.page_query_param, 1)
+    if raw_page in paginator.last_page_strings:
+        page_number = total_pages
+    else:
+        try:
+            page_number = int(raw_page)
+        except (TypeError, ValueError):
+            raise NotFound()
+        if page_number < 1 or page_number > total_pages:
+            raise NotFound()
+
+    # 合并排序的前 offset+page_size 条必然落在各来源各自前 offset+page_size 条内。
+    window = page_number * page_size
     combined = []
-
-    for log in custom_logs[:50]:
+    for log in custom_logs.order_by('-created_at')[:window]:
         combined.append({
             'id': f'custom_{log.id}',
             'source': 'vue_admin',
@@ -180,8 +201,7 @@ def admin_operation_log_list(request):
             'ip_address': log.ip_address,
             'created_at': log.created_at.isoformat(),
         })
-
-    for log in django_logs[:50]:
+    for log in django_logs.order_by('-action_time')[:window]:
         combined.append({
             'id': f'django_{log.id}',
             'source': 'django_admin',
@@ -197,10 +217,26 @@ def admin_operation_log_list(request):
         })
 
     combined.sort(key=lambda x: x['created_at'], reverse=True)
+    offset = (page_number - 1) * page_size
+    results = combined[offset:offset + page_size]
 
-    paginator = AdminUserPagination()
-    page = paginator.paginate_queryset(combined, request)
-    return paginator.get_paginated_response(page)
+    url = request.build_absolute_uri()
+    next_link = (replace_query_param(url, paginator.page_query_param, page_number + 1)
+                 if page_number < total_pages else None)
+    if page_number > 1:
+        previous_number = page_number - 1
+        previous_link = (remove_query_param(url, paginator.page_query_param)
+                         if previous_number == 1 else
+                         replace_query_param(url, paginator.page_query_param, previous_number))
+    else:
+        previous_link = None
+
+    return Response({
+        'count': total_count,
+        'next': next_link,
+        'previous': previous_link,
+        'results': results,
+    })
 
 
 # ==================== 用户管理 API ====================
@@ -381,7 +417,7 @@ def admin_forum_tag_list(request):
                 'name': t.name,
                 'color': t.color,
                 'description': t.description,
-                'post_count': t.post_count if hasattr(t, 'post_count') else t.posts.count(),
+                'post_count': t.post_count,
                 'created_at': t.created_at.isoformat() if t.created_at else None,
             })
         return Response(data)
@@ -489,7 +525,7 @@ def admin_forum_announcement_detail(request, pk):
             'content': announcement.content,
             'is_active': announcement.is_active,
             'is_pinned': announcement.is_pinned,
-            'order': announcement.order if hasattr(announcement, 'order') else 0,
+            'order': announcement.order,
         })
 
     if request.method in ('PUT', 'PATCH'):

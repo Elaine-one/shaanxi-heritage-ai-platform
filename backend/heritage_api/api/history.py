@@ -42,13 +42,9 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
         history_record, created = UserHistory.objects.get_or_create(
             user=request.user,
             heritage=heritage,
-            defaults={'visit_time': timezone.now()}
         )
-        
         if not created:
-            # 如果记录已存在，更新访问时间
-            history_record.visit_time = timezone.now()
-            history_record.save()
+            UserHistory.objects.filter(pk=history_record.pk).update(visit_time=timezone.now())
         
         return Response({
             'message': '浏览历史已添加',

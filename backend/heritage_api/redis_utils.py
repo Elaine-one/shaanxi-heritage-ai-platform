@@ -298,6 +298,17 @@ class RedisClient:
             logger.error(f"Redis检查登录锁定状态失败: {e}")
             return {'locked': False, 'remaining_minutes': 0}
     
+    def delete_rate_limit(self, endpoint: str, ip_address: str) -> bool:
+        """清除指定端点的速率限制计数。"""
+        if not self.is_available():
+            return False
+        try:
+            self.redis_client.delete(f"rate_limit:{endpoint}:{ip_address}")
+            return True
+        except Exception as e:
+            logger.error(f"Redis清除速率限制失败: {e}")
+            return False
+
     def check_rate_limit(self, endpoint: str, ip_address: str, max_requests: int, window_seconds: int) -> Dict[str, Any]:
         """检查API请求速率限制
         
