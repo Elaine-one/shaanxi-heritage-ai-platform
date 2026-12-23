@@ -1269,12 +1269,14 @@ class TestTranscriptEndpoint:
         client.app.state.deps = replace(deps, show_thinking=show)
         _append_message(deps, tid, 1, role='assistant', content='最终答案',
             provenance={'presentation': {'version': 1, 'commentary': [],
-                'tools': [], 'thinking': '合成公开思考'}})
+                'tools': [], 'thinking': '合成公开思考',
+                'thinking_duration_ms': 183000}})
         response = client.get(f'/api/v1/threads/{tid}/transcript',
             headers=SessionIdentityProviderStub.headers('u1'))
         assert response.status_code == 200
         view = response.json()['messages'][0]
         assert ('thinking' in view['provenance']['presentation']) is show
+        assert ('thinking_duration_ms' in view['provenance']['presentation']) is show
         assert view['content'] == '最终答案'
         assert deps.transcript_repo.list_messages(tid)[0].provenance['presentation']['thinking'] == '合成公开思考'
 

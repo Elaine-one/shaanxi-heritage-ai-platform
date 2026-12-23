@@ -388,6 +388,7 @@ async def get_transcript(
         if isinstance(presentation, dict) and not deps.show_thinking:
             presentation.pop("thinking", None)
             presentation.pop("thinking_truncated", None)
+            presentation.pop("thinking_duration_ms", None)
         return TranscriptMessageResponse(**data)
 
     return TranscriptResponse(
