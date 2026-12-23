@@ -26,8 +26,8 @@ Agent/data/*
 /data/
 
 # 脚本策略：
-#   - 根 /scripts/ 与 /backend/scripts/：不追踪（主机专用、一次性数据修脚本）；
-#   - Agent/scripts/：canonical 运维脚本，纳入版本控制（无需规则，未被任何模式忽略）。
+#   - 根 /scripts/ 与 /backend/scripts/：默认不追踪，仅显式放行必要的运维/数据脚本；
+#   - Agent/scripts/：canonical 运维脚本，纳入版本控制。
 # 一律用锚定写法（前导 /），避免裸 scripts/ 模式命中任意层级而误伤 Agent/scripts。
 /scripts/*
 !/scripts/harness_test_mysql.py

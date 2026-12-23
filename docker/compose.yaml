@@ -122,8 +122,7 @@ services:
       init-permissions:
         condition: service_completed_successfully
     healthcheck:
-      # PATH 在 production（/app/Agent/.venv/bin）与 dev（/opt/agent-venv/bin）
-      # 两个 target 都指向已安装的虚拟环境。
+      # dev 与 production 均继承 agent 镜像 ENV PATH=/app/Agent/.venv/bin。
       test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=5).status == 200 else 1)"]
       interval: 15s
       timeout: 5s
