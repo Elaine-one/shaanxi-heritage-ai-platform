@@ -14,8 +14,6 @@
 
 运行留痕共用模块已归位到 ``Agent/observability/ops_log.py``（``Agent/logs/ops/*.jsonl``）。
 
-运行留痕共用模块已归位到 ``Agent/observability/ops_log.py``（``Agent/logs/ops/*.jsonl``）。
-
 约定：同步/清理/导入类命令默认只读预览，写入须显式 ``--apply``；
 ``download_model`` 与 ``index_provenance`` 为显式输出工具。命令不读取除
 既有配置键以外的环境变量，也不在 import 期产生任何副作用。
