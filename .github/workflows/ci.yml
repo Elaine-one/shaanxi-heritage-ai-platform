@@ -33,6 +33,8 @@ jobs:
           docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml config --quiet
           docker compose --project-directory . -f docker/compose.yaml -f docker/compose.deploy.yaml config --quiet
           python3 .github/scripts/check_compose.py
+      - name: Compile maintenance scripts
+        run: python3 -m py_compile scripts/*.py
       - name: Check local certificate setup on fresh and partial directories
         run: |
           certs="$(mktemp -d)"

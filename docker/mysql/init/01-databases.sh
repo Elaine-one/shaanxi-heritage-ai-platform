@@ -24,7 +24,7 @@ esac
 APP_PASSWORD_SQL=$(printf '%s' "$APP_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
 APP_USER_SQL=$(printf '%s' "$APP_USER" | sed "s/'/''/g")
 
-mysql -uroot -p"${MYSQL_ROOT_PASSWORD}" <<SQL
+MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql -uroot <<SQL
 CREATE DATABASE IF NOT EXISTS heritage_db
     CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS heritage_agent_v1

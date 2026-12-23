@@ -45,6 +45,14 @@ def test_qa_deadline_chain_is_strictly_increasing():
         _read("docker/backend/Dockerfile"),
         label="gunicorn worker timeout",
     )
+    compose_gunicorn = _search(
+        r"--timeout\s+(\d+)",
+        _read("docker/compose.yaml"),
+        label="compose backend gunicorn timeout",
+    )
+    assert compose_gunicorn == gunicorn, (
+        f"compose backend --timeout={compose_gunicorn} 与 Dockerfile CMD {gunicorn} 不一致"
+    )
     nginx = _search(
         r"proxy_read_timeout\s+(\d+)s\s*;",
         _read("docker/nginx/locations.conf"),

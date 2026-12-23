@@ -148,6 +148,7 @@ services:
       # 本地默认值可直接使用；对外部署时在根 .env 中设置实际域名与来源。
       ALLOWED_HOSTS: ${HERITAGE_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
       CORS_ALLOWED_ORIGINS: ${HERITAGE_CORS_ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
+      FRONTEND_URL: ${HERITAGE_FRONTEND_URL:-https://localhost}
       CSRF_TRUSTED_ORIGINS: ${HERITAGE_CSRF_TRUSTED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
       # 唯一运行方式的生产开关(覆盖 backend/.env 的开发态取值):
       # 关 DEBUG 与全放行 CORS、默认开启登录限流;反代终止 TLS 时采信转发头并锁 Cookie。
