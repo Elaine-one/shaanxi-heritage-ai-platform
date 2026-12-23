@@ -77,7 +77,7 @@ jobs:
       - name: Run Agent default gate
         run: |
           Agent/.venv/bin/python -B -m pytest \
-            Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract \
+            Agent/tests/unit Agent/tests/api Agent/tests/contract \
             -q --tb=short -o log_cli=false -p no:cacheprovider
 
       - name: Verify Django session, CSRF and Agent streaming over HTTP

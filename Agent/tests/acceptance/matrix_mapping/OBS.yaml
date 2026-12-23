@@ -28,7 +28,7 @@ entries:
     target: Agent/tests/api/test_canonical_sse.py
     assertion: SSE 断线/续传/重复帧/乱序迟到：event_id 严格单调、cursor 重放校验、断线后按持久化前缀续传不重发写操作、终态帧缺失按 GET /runs 权威核对收敛。
     current: covered
-    evidence: Agent/tests/api/test_canonical_sse.py::test_event_id_strictly_increasing、test_owner_replay_ok、test_invalid_cursor_rejected + Agent/tests/contract/frontend_sse_replay_behavior.test.js（resumed SSE skips persisted prefix across deltas）+ Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_unknown_status_keeps_guard_then_refresh_reconciles
+    evidence: Agent/tests/api/test_canonical_sse.py::test_event_id_strictly_increasing、test_owner_replay_ok、test_invalid_cursor_rejected + frontend/tests/unit/frontend-sse-replay-behavior.test.cjs（resumed SSE skips persisted prefix across deltas）+ Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_unknown_status_keeps_guard_then_refresh_reconciles
 
   - id: OBS-05
     carrier: contract

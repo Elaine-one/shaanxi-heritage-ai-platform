@@ -21,7 +21,7 @@
  3. 主库与全库总字节数（打开行为不改变 size；size 变化即提示有人
  写入了数据页，防护生效）。
 - 隔离规则：canonical 默认回归门为显式目录命令（``pytest Agent/tests/unit
- Agent/tests/component Agent/tests/api Agent/tests/contract``，不含
+ Agent/tests/api Agent/tests/contract``，不含
  evaluation）；``pytest Agent/tests``（全门）**会**触发上述 evaluation
  写入——全门运行不属于零触碰口径，运行前后指纹对比见批次文档记录。
 """

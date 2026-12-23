@@ -6,17 +6,17 @@
 # test_planning_api.py、integration/test_report_workflow_mysql.py、
 # test_canonical_persistent_e2e.py、e2e/test_report_workflow_surface.py、
 # test_browser_planning_e2e.py、frontend/tests/unit/assistant-markdown.test.cjs、
-# view-counts.test.cjs 均存在；其中 component/ 目录现仅剩 conftest.py（无测试文件）。
+# view-counts.test.cjs 均存在。
 group: REG
 carrier_default: contract
 entries:
   - id: REG-01
     carrier: contract
     target: pytest.ini
-    assertion: 默认门（unit/component/api/contract 四目录）可整体执行：基线失败有分类，无本轮范围内确定性失败，统计全量记录
+    assertion: 默认门（unit/api/contract 三目录）可整体执行：基线失败有分类，无本轮范围内确定性失败，统计全量记录
     current: covered
     evidence: 最近全量记录 3040 passed / 2 skipped / 115.90s（logs/c71-takeover-20261025-default-final4.log，实施记录 2026-10-25 §5）；此前第三轮 3005 passed / 2 skipped
-    note: component/ 目录当前无测试文件（仅 conftest.py 层标记），「component」部分实际并入 contract/api；四目录命令仍可执行不空转
+    note: 原空 component 层已移除；默认门由 unit/api/contract 三目录组成，不保留空占位目录
   - id: REG-02
     carrier: contract
     target: Agent/tests/integration/conftest.py
@@ -33,10 +33,10 @@ entries:
     note: 第四轮曾出现 journey 首跑 1 failed 后复跑通过的间歇失败，已登记待复现（不定因已修复）
   - id: REG-04
     carrier: contract
-    target: Agent/tests/contract/frontend_sse_replay_behavior.test.js
+    target: frontend/tests/unit/frontend-sse-replay-behavior.test.cjs
     assertion: 前端渲染、SSE 重放与无关浏览量回归：Markdown、安全、重放、浏览量原业务未被输入/报告改动破坏
     current: covered
-    evidence: Node 门 48 passed（…node-final3.log）：frontend/tests/unit/assistant-markdown.test.cjs（repair/extractBlocks/schedulePaint）、view-counts.test.cjs（竞态/失败重试）、sse-stream.test.cjs、report-session.test.cjs；contract/frontend_sse_replay_behavior.test.js 2 项；contract/test_frontend_rendering_safety.py 11 项（sanitizer/降级/XSS）
+    evidence: Node 门 48 passed（…node-final3.log）：frontend/tests/unit/assistant-markdown.test.cjs（repair/extractBlocks/schedulePaint）、view-counts.test.cjs（竞态/失败重试）、sse-stream.test.cjs、report-session.test.cjs；frontend/tests/unit/frontend-sse-replay-behavior.test.cjs 2 项；contract/test_frontend_rendering_safety.py 11 项（sanitizer/降级/XSS）
     note: —
   - id: REG-05
     carrier: contract

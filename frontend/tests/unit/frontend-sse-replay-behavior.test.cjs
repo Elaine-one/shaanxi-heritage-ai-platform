@@ -1,4 +1,4 @@
-// Run with: node --test Agent/tests/contract/frontend_sse_replay_behavior.test.js
+// Run with: node --test frontend/tests/unit/frontend-sse-replay-behavior.test.cjs
 // Exercises the shared conversation format helpers and both page load orders without a browser/API.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

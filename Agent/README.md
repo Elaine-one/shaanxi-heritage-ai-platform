@@ -273,7 +273,7 @@ python -m Agent.scripts.sync_heritage_corpus evaluate --sample-query "碗碗腔�
 ## 验证与排障
 
 ```powershell
-python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q --tb=short -o log_cli=false
+python -m pytest Agent/tests/unit Agent/tests/api Agent/tests/contract -q --tb=short -o log_cli=false
 ```
 
 | 现象 | 先检查 |

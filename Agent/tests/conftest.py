@@ -22,7 +22,6 @@ if str(project_root) not in _pythonpath.split(os.pathsep):
 _TESTS_ROOT = Path(__file__).resolve().parent
 _LAYER_MARKERS = {
     "unit": "unit",
-    "component": "component",
     "api": "api",
     "contract": "contract",
     "e2e": "e2e_browser",

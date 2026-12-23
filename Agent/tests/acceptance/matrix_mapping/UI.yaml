@@ -110,10 +110,10 @@ entries:
     note: —
   - id: UI-16
     carrier: contract
-    target: Agent/tests/contract/frontend_sse_replay_behavior.test.js
+    target: frontend/tests/unit/frontend-sse-replay-behavior.test.cjs
     assertion: SSE 重连不重复正文（replay 偏移跳过已持久化前缀）、重复帧去重、历史加载与流重叠不产生重复卡/清空输入
     current: covered
-    evidence: frontend_sse_replay_behavior.test.js 2 项（resumed SSE skips persisted prefix by code point / replay offset from provenance）；frontend/tests/unit/sse-stream.test.cjs 6 项（native/named 错误分类、transient 重连、malformed 终帧 reconcile）；report-session.test.cjs:209 event tracker 去重
+    evidence: frontend-sse-replay-behavior.test.cjs 2 项（resumed SSE skips persisted prefix by code point / replay offset from provenance）；frontend/tests/unit/sse-stream.test.cjs 6 项（native/named 错误分类、transient 重连、malformed 终帧 reconcile）；report-session.test.cjs:209 event tracker 去重
     note: e2e 层 test_workbench_*_loss 系列验证终态回读校准
   - id: UI-17
     carrier: e2e

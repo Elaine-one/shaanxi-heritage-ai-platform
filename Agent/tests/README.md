@@ -6,7 +6,7 @@
 
 ```bash
 uv sync --project Agent --locked --group dev --group vector-tests
-uv run --project Agent --no-sync python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q --tb=short -o log_cli=false -p no:cacheprovider
+uv run --project Agent --no-sync python -m pytest Agent/tests/unit Agent/tests/api Agent/tests/contract -q --tb=short -o log_cli=false -p no:cacheprovider
 ```
 
 ## 选择测试范围
@@ -26,7 +26,6 @@ python -m pytest Agent/tests/contract/test_heritage_tools.py Agent/tests/contrac
 | 目录 | 范围 |
 | --- | --- |
 | `unit` | 纯函数与局部规则 |
-| `component` | 注入依赖的组件协作 |
 | `api` | HTTP/SSE、身份与组合根接缝 |
 | `contract` | 工具、领域、恢复、来源和错误边界 |
 | `integration` | 隔离 MySQL，或另行 opt-in 的本地知识探针 |
