@@ -32,7 +32,7 @@
 | 验收项 | 命令 | 期望 |
 |---|---|---|
 | 默认门禁 | `python -m pytest Agent/tests/unit Agent/tests/component Agent/tests/api Agent/tests/contract -q` | 3765 passed / 2 skipped |
-| MySQL 集成 | `AGENT_DB_ENV_FILE=<绝对路径>/data/test-mysql-t1/test.env python -m pytest Agent/tests/integration -q` | 370 passed / 8 skipped |
+| MySQL 集成 | `AGENT_DB_ENV_FILE=<隔离实例目录>/test.env python -m pytest Agent/tests/integration -q`（实例由 `scripts/harness_test_mysql.py` 创建） | 370 passed / 8 skipped |
 | 用户旅程（含报告） | `python -m Agent.tests.acceptance.run_scenario scenario --name report` | 12/12 |
 | 6 画像体验 | `python -m Agent.tests.acceptance.user_personas` | 6 个画像逐轮记录；首轮即弹 4 题卡、报告可保存 |
 | 用户旅程（含切后台/长会话） | `python -m Agent.tests.acceptance.run_scenario scenario --name report_extended` | 14/14 |
