@@ -24,15 +24,12 @@ const forumAPI = {
     
     // 创建新帖子
     createPost: async (postData) => {
-        console.log('forumAPI.createPost 调用，数据:', postData);
-        console.log('JSON序列化后的数据:', JSON.stringify(postData));
         
         const result = await apiRequest('/forum/posts/', {
             method: 'POST',
             body: JSON.stringify(postData)
         });
         
-        console.log('createPost 响应结果:', result);
         return result;
     },
     

@@ -25,7 +25,6 @@ async function addToHistory(item) {
         // Ensure CSRF cookie is set before making a POST request
         try {
             await fetch('/api/auth/csrf/');
-            console.log('CSRF token endpoint called.');
         } catch (csrfError) {
             console.warn('Failed to fetch CSRF token, proceeding with existing cookie if any:', csrfError);
             // Proceed even if this fails, as the cookie might already be set
@@ -43,9 +42,7 @@ async function addToHistory(item) {
             // 用户已登录，通过API保存到数据库
             try {
                 // Corrected URL construction for adding history
-                console.log('[History] Attempting to add history via API for item:', item.name, 'ID:', item.id);
                 const csrfToken = window.getCsrfToken();
-                console.log('[History] CSRF token for addHistory API:', csrfToken);
 
                 const response = await fetch(`${HISTORY_API_BASE_URL}add/`, {
                     method: 'POST',
@@ -62,7 +59,6 @@ async function addToHistory(item) {
                 }
                 
                 const responseData = await response.json(); // Assuming API returns JSON
-                console.log('已添加浏览历史记录到数据库:', item.name, 'API Response:', responseData);
             } catch (apiError) {
                 console.error('API保存浏览历史失败:', apiError);
                 // 如果API保存失败，回退到本地存储
@@ -111,7 +107,6 @@ function saveToLocalStorage(item) {
         // 保存历史记录
         localStorage.setItem('browsing_history', JSON.stringify(history));
         
-        console.log('已添加浏览历史记录到本地存储:', item.name);
     } catch (error) {
         console.error('保存本地浏览历史失败:', error);
     }
@@ -126,7 +121,6 @@ async function getHistory() {
     
     if (user && user.username) {
         // 用户已登录，从API获取
-        console.log('[History] Attempting to get history via API for user:', user.username);
         try {
             const response = await fetch(`${HISTORY_API_BASE_URL}list_history/`, {
                 method: 'GET',
@@ -141,7 +135,6 @@ async function getHistory() {
             }
             
             const data = await response.json();
-            console.log('[History] Received history from API:', data);
             return data;
         } catch (apiError) {
             console.error('API获取浏览历史失败:', apiError);
@@ -151,7 +144,6 @@ async function getHistory() {
     } else {
         // 用户未登录，从本地存储获取
         const localData = getLocalHistory();
-        console.log('[History] Received history from localStorage:', localData);
         return localData;
     }
 }
@@ -193,7 +185,6 @@ async function clearHistory() {
                 throw new Error(`API错误: ${response.status}`);
             }
             
-            console.log('已通过API清空浏览历史记录');
             return true;
         } catch (apiError) {
             console.error('API清空浏览历史失败:', apiError);
@@ -213,7 +204,6 @@ async function clearHistory() {
 function clearLocalHistory() {
     try {
         localStorage.removeItem('browsing_history');
-        console.log('已清空本地浏览历史记录');
         return true;
     } catch (error) {
         console.error('清空本地浏览历史失败:', error);
@@ -261,14 +251,12 @@ async function removeFromHistory(itemId) {
                     throw new Error(`API错误: ${response.status}`);
                 }
                 
-                console.log('已通过API删除历史记录:', itemId);
             } catch (apiError) {
                 console.error('API删除历史记录失败:', apiError);
                 // API失败时，至少本地存储已更新
             }
         }
         
-        console.log('已从历史记录中删除项目:', itemId);
         return true;
     } catch (error) {
         console.error('删除历史记录失败:', error);

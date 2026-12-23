@@ -98,7 +98,7 @@ test('current network failure leaves a retry surface and clears the busy state',
 test('guest browsing loads work without opening the login dialog', async () => {
     const { manager } = surface();
     const loaded = [];
-    for (const name of ['initEventListeners', 'initStatsUpdate', 'loadStatistics', 'loadCreations', 'loadTrendingTags', 'loadHeritageList']) manager[name] = async () => loaded.push(name);
+    for (const name of ['initEventListeners', 'loadStatistics', 'loadCreations', 'loadTrendingTags', 'loadHeritageList']) manager[name] = async () => loaded.push(name);
     manager.showLoginRequired = () => assert.fail('browsing must not require sign-in');
     await manager.init();
     assert.ok(loaded.includes('loadCreations'));

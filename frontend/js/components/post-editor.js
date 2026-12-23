@@ -276,7 +276,6 @@ class PostEditor {
                         this.modal.querySelector('#contentCount').textContent = length;
                     });
                     
-                    console.log('Quill编辑器初始化成功');
                     if (this._readyResolve) {
                         this._readyResolve();
                         this._readyResolve = null;

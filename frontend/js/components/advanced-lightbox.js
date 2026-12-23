@@ -57,14 +57,12 @@
         },
 
         open: function(imageSrc, imageAlt, allImages, currentIndex) {
-            console.log('AdvancedLightbox: open called', { imageSrc, imageAlt, allImages, currentIndex });
             
             if (this.isOpen) return;
 
             this.allImages = allImages || [{ src: imageSrc, alt: imageAlt }];
             this.currentIndex = (currentIndex >= 0) ? currentIndex : 0;
 
-            console.log('AdvancedLightbox: Opening image', this.currentIndex, 'of', this.allImages.length);
 
             this.scale = 1;
             this.translateX = 0;
@@ -174,7 +172,6 @@
                 return;
             }
 
-            console.log('AdvancedLightbox: Loading image', imageInfo);
 
             this.loading.classList.add('show');
             this.currentImage.style.opacity = '0';
@@ -194,7 +191,6 @@
 
             const img = new Image();
             img.onload = () => {
-                console.log('AdvancedLightbox: Image loaded successfully', imgSrc);
                 this.currentImage.src = imgSrc;
                 this.handleImageLoad();
             };

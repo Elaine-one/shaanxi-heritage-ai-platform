@@ -373,7 +373,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         // 确保在发出DELETE请求之前设置了CSRF cookie
         try {
             await fetch('/api/auth/csrf/');
-            console.log('为removeFavorite调用了CSRF令牌端点。');
         } catch (csrfError) {
             console.warn('获取CSRF令牌失败，将继续使用现有cookie（如有）:', csrfError);
             // 即使此操作失败，也要继续，因为cookie可能已经设置
@@ -464,7 +463,6 @@ document.addEventListener('DOMContentLoaded', async function() {
             }
 
             const data = await response.json();
-            console.log('[ProfilePage] Received history from API:', data);
             
             if (data && Array.isArray(data)) {
                 renderBrowsingHistory(data);
@@ -478,12 +476,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     }
 
-    // 辅助函数：获取当前登录用户 (如果尚未定义)
-    function getCurrentUser() {
-        const userString = localStorage.getItem('user');
-        return userString ? JSON.parse(userString) : null;
-    }
-    
     // 渲染浏览历史
     function renderBrowsingHistory(history) {
         // 清空容器
@@ -612,7 +604,6 @@ document.addEventListener('DOMContentLoaded', async function() {
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(errorData.message || `API清除历史失败: ${response.status}`);
             }
-            console.log('[ProfilePage] Browsing history cleared on server.');
             
             renderBrowsingHistory([]);
             
@@ -1112,7 +1103,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         // Ensure CSRF cookie is set before making a POST request
         try {
             await fetch('/api/auth/csrf/');
-            console.log('CSRF token endpoint called for logout.');
         } catch (csrfError) {
             console.warn('Failed to fetch CSRF token, proceeding with existing cookie if any:', csrfError);
             // Proceed even if this fails, as the cookie might already be set

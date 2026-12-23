@@ -207,9 +207,7 @@ function getCsrfToken(name = 'csrftoken') {
     return cookieValue;
 }
 
-/**
- * 用户登出
- */
+/** 清理工作台保存在浏览器的未发送草稿与滚动位置。 */
 function clearWorkbenchLocalDrafts() {
     try {
         const keys = [];
@@ -234,6 +232,7 @@ function clearWorkbenchLocalDrafts() {
     }
 }
 
+/** 用户登出。 */
 function logout() {
     fetch('/api/auth/logout/', {
         method: 'POST',

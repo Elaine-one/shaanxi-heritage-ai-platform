@@ -138,7 +138,6 @@ document.addEventListener('DOMContentLoaded', function() {
         // Ensure CSRF cookie is set before making a POST request
         try {
             await fetch('/api/auth/csrf/');
-            console.log('CSRF token endpoint called for register.');
         } catch (csrfError) {
             console.warn('Failed to fetch CSRF token, proceeding with existing cookie if any:', csrfError);
             // Proceed even if this fails, as the cookie might already be set

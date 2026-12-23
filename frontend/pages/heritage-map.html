@@ -67,7 +67,6 @@
 
         // New function to be called by Baidu Maps API callback
         function initializeMapAndCore() {
-            console.log('Baidu Maps API loaded via callback. Initializing extensions and MapCore...');
 
             if (typeof BMap === 'undefined' || typeof BMap.Map === 'undefined') {
                 console.error('BMap object not available in initializeMapAndCore.');
@@ -88,21 +87,18 @@
             function checkAllExtensionsLoaded() {
                 scriptsLoaded++;
                 if (scriptsLoaded === scriptsToLoad) {
-                    console.log('All Baidu Map extensions loaded/attempted.');
                     if (apiStatusEl) {
                         apiStatusEl.textContent = '核心及扩展已加载';
                         apiStatusEl.style.color = 'green';
                     }
                     
                     if (window.MapCore && typeof window.MapCore.init === 'function') {
-                        console.log('Initializing MapCore...');
                         // 设置全局标记，避免备用初始化重复执行
                         window.mapCoreInitializing = true;
                         // 触发事件（用于日志记录）
                         window.dispatchEvent(new CustomEvent('mapCoreInitializing'));
                         window.MapCore.init().then(success => {
                             if (success) {
-                                console.log('MapCore initialized successfully.');
                                 // 触发地图初始化完成事件
                                 window.dispatchEvent(new CustomEvent('mapCoreInitialized'));
                             } else {
@@ -125,7 +121,6 @@
             textIconScript.type = 'text/javascript';
             textIconScript.src = `${protocol}//api.map.baidu.com/library/TextIconOverlay/1.2/src/TextIconOverlay_min.js`;
             textIconScript.onload = function() {
-                console.log('TextIconOverlay library loaded successfully.');
                 checkAllExtensionsLoaded();
             };
             textIconScript.onerror = function(e) {
@@ -139,7 +134,6 @@
             clusterScript.type = 'text/javascript';
             clusterScript.src = `${protocol}//api.map.baidu.com/library/MarkerClusterer/1.2/src/MarkerClusterer_min.js`;
             clusterScript.onload = function() {
-                console.log('MarkerClusterer library loaded successfully.');
                 checkAllExtensionsLoaded();
             };
             clusterScript.onerror = function(e) {
@@ -171,7 +165,6 @@
         // Function to dynamically load Baidu Maps API
         async function loadBaiduMapsAPI() {
             if (typeof BMap !== 'undefined' && typeof BMap.Map !== 'undefined') {
-                console.log('Baidu Maps API already loaded. Triggering initialization.');
                 initializeMapAndCore(); // Call directly if BMap is already there
                 return;
             }
@@ -203,7 +196,6 @@
                 showMapError(errorMsg);
             };
             document.head.appendChild(script);
-            console.log('Attempting to load Baidu Maps API v3.0 with callback...');
             if (apiStatusEl) {
                 apiStatusEl.textContent = '主脚本加载中...';
                 apiStatusEl.style.color = 'orange';
@@ -373,7 +365,6 @@
             var refreshBtn = document.getElementById('refresh-map');
             if(refreshBtn) {
                 refreshBtn.addEventListener('click', function() {
-                    console.log('手动刷新地图显示');
                     if (window.MapCore && typeof window.MapCore.refreshMap === 'function') {
                         window.MapCore.refreshMap();
                     }

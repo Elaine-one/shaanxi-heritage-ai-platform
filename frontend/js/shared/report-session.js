@@ -4,8 +4,7 @@
  * 只把它们归并成 canEdit/canSend/canStop 与报告卡片模型，并承载按 Thread
  * 隔离的未发送草稿。页面只做布局适配，不各自复制 busy/恢复规则。
  *
- * Node 可测（CommonJS 导出）；浏览器挂 window.Session（历史全局名，
- * 多入口与测试共用，暂不重命名）。
+ * Node 可测（CommonJS 导出）；浏览器挂 window.C71Session。
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {

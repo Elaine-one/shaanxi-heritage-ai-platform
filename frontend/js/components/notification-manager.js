@@ -140,15 +140,12 @@ const NotificationManager = {
         container.appendChild(element);
         this.notifications.push(id);
         
-        console.log(`[NotificationManager] 创建通知: ${message}, 持续时间: ${duration}ms`);
         if (duration > 0) {
             setTimeout(() => {
-                console.log(`[NotificationManager] 定时移除通知: ${id}`);
                 this.removeNotification(id);
             }, duration);
         }
         
-        console.log(`[NotificationManager] ${type.toUpperCase()}: ${message}`);
         return id;
     },
     
@@ -226,28 +223,23 @@ const NotificationManager = {
      * @param {string} notificationId - 通知ID
      */
     removeNotification(notificationId) {
-        console.log(`[NotificationManager] 开始移除通知: ${notificationId}`);
         const container = document.getElementById('notification-container');
         if (!container) {
-            console.log('[NotificationManager] 容器不存在，跳过移除');
             return;
         }
         
         const notification = container.querySelector(`[data-id="${notificationId}"]`);
         if (notification) {
-            console.log('[NotificationManager] 找到通知元素，开始动画移除');
             notification.style.animation = 'slideOutRight 0.2s ease-in';
             setTimeout(() => {
                 notification.remove();
                 this.notifications = this.notifications.filter(id => id !== notificationId);
-                console.log(`[NotificationManager] 通知已移除，剩余通知: ${this.notifications.length}`);
                 
                 if (container.children.length === 0) {
                     container.remove();
                 }
             }, 200);
         } else {
-            console.log(`[NotificationManager] 未找到通知元素: ${notificationId}`);
         }
     },
     

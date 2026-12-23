@@ -3,12 +3,10 @@ const escapeHtml = (value) => Sanitizer.escapeText(value);
 // 页面加载完成后执行
 
 document.addEventListener('DOMContentLoaded', function() {
-    console.log('详情页面加载完成');
     
     // 获取URL参数中的项目ID
     const urlParams = new URLSearchParams(window.location.search);
     const itemId = parseInt(urlParams.get('id'));
-    console.log('获取到项目ID:', itemId);
     
     // 检查ID是否有效
     if (isNaN(itemId)) {
@@ -23,10 +21,6 @@ document.addEventListener('DOMContentLoaded', function() {
     // 从API获取详情数据
     heritageAPI.getItemDetail(itemId)
         .then(item => {
-            console.log('API返回的完整数据:', item);
-            console.log('main_image_url:', item.main_image_url);
-            console.log('gallery_image_urls:', item.gallery_image_urls);
-            console.log('images字段存在:', 'images' in item);
             
             if (!item) {
                 showErrorMessage('未找到该非遗项目');
@@ -94,7 +88,6 @@ function renderFactCredibilityNotice(meta) {
 
 // 渲染项目详情
 function renderHeritageDetail(item) {
-    console.log('开始渲染项目详情:', item.name);
     
     // 获取容器元素
     const detailContainer = document.querySelector('.heritage-detail-container');
@@ -217,7 +210,6 @@ async function toggleFavorite(itemId) {
 
 // 加载图集图片
 function loadGalleryImages(item) {
-    console.log('加载图集图片');
     
     const galleryContainer = document.getElementById('gallery-container');
     if (!galleryContainer) {
@@ -341,7 +333,6 @@ function loadGalleryImages(item) {
 
 // 图片放大功能
 function openLightbox(imageSrc, imageAlt) {
-    console.log('openLightbox called:', imageSrc, imageAlt);
     
     // 获取当前项目的所有图片
     const allGalleryItems = document.querySelectorAll('.gallery-item');
@@ -367,7 +358,6 @@ function openLightbox(imageSrc, imageAlt) {
         }
     });
 
-    console.log('Collected images:', allImages, 'currentIndex:', currentIndex);
 
     // 使用高级Lightbox组件
     if (typeof AdvancedLightbox !== 'undefined') {
@@ -649,5 +639,4 @@ function showLoading() {
 // 隐藏加载中提示
 function hideLoading() {
     // 加载完成后，加载提示会被详情内容替换，无需额外操作
-    console.log('加载完成');
 }

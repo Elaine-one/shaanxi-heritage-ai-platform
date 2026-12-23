@@ -67,7 +67,6 @@ function escapeMapText(value) {
  * @param {Array} heritageData 非遗项目数据
  */
 function initSidebar(heritageData) {
-    console.log('初始化侧边栏...', heritageData?.length || 0, '个项目');
     
     // 保存数据到全局变量，确保其他函数可以访问
     window.heritageData = heritageData || [];
@@ -86,7 +85,6 @@ function initSidebar(heritageData) {
         window.HeritageFilters.applyFilters(window.heritageData);
     }
     
-    console.log('侧边栏初始化完成');
 }
 
 // 引用筛选功能
@@ -107,7 +105,6 @@ function addFilters() {
  */
 function addFilteredProjectsContainer() {
     // 项目清单容器已经在HTML中存在，不需要动态创建
-    console.log('项目清单容器已存在于HTML中');
 }
 
 /**
@@ -115,7 +112,6 @@ function addFilteredProjectsContainer() {
  * @param {Array} items 筛选后的项目数组
  */
 window.updateFilteredProjectList = function(items) {
-    console.log('更新项目清单...', items?.length || 0);
     const listContainer = document.getElementById('filtered-project-list');
     
     // 如果容器不存在，记录错误并返回
@@ -312,7 +308,6 @@ function updateCollectionButtonsState() {
         return parseInt(c);
     }).filter(id => !isNaN(id));
     
-    console.log('更新收藏按钮状态，已收藏ID列表:', collectedIds);
     
     // 遍历所有按钮，更新其状态
     collectButtons.forEach(button => {
@@ -345,11 +340,9 @@ function getUserCollectionKey() {
             
             // 兼容多种用户ID字段名
             const userId = user.userId || user.id || user.username;
-            console.log('用户ID:', userId);
             
             if (userId) {
                 const key = `heritage_collections_${userId}`;
-                console.log('生成的存储键:', key);
                 return key;
             }
         } catch (e) {
@@ -359,7 +352,6 @@ function getUserCollectionKey() {
     
     // 如果没有用户信息，使用默认键名（用于未登录用户的临时存储）
     const guestKey = 'heritage_collections_guest';
-    console.log('使用默认存储键:', guestKey);
     return guestKey;
 }
 
@@ -381,7 +373,6 @@ async function loadCollectionsFromStorage() {
         if (window.heritageAPI && window.heritageAPI.getUserFavorites) {
             const favorites = await window.heritageAPI.getUserFavorites();
             collections = Array.isArray(favorites) ? favorites : [];
-            console.log('已从后端加载收藏数据:', collections.length, '项');
         } else {
             collections = [];
         }
@@ -397,7 +388,6 @@ async function loadCollectionsFromStorage() {
  */
 function saveCollectionsToStorage() {
     // 数据已通过API保存到后端，这里只更新本地缓存用于快速显示
-    console.log('收藏数据已保存到后端，本地缓存:', collections.length, '项');
 }
 
 /**
@@ -514,7 +504,6 @@ async function toggleCollection(itemId, event) {
     // 检查当前收藏状态
     window.heritageAPI.checkFavoriteStatus(itemId)
         .then(isFavorited => {
-            console.log('当前收藏状态:', isFavorited, '项目ID:', itemId);
             
             if (isFavorited) {
                 // 已收藏，尝试移除收藏
@@ -533,14 +522,11 @@ async function toggleCollection(itemId, event) {
             }
         })
         .then(result => {
-            console.log('收藏操作结果:', result);
             // 无论成功失败，都重新加载收藏列表并更新UI
             return window.heritageAPI.getUserFavorites();
         })
         .then(favorites => {
-            console.log('获取到的收藏列表:', favorites);
             collections = Array.isArray(favorites) ? favorites : [];
-            console.log('更新后的本地收藏列表:', collections);
             saveCollectionsToStorage();
             
             updateCollectionButtonsState();

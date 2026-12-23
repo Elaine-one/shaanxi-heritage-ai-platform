@@ -118,7 +118,6 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             const csrfResponse = await fetch('/api/auth/csrf/');
             if (csrfResponse.ok) {
-                console.log('CSRF token endpoint called for login.');
             } else {
                 console.warn('CSRF token endpoint returned non-OK status:', csrfResponse.status);
             }
@@ -177,7 +176,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 username: data.username
             }));
             // 不再使用token认证，完全依赖session认证
-            console.log('登录成功，使用session认证');
             
             // 使用AuthRedirect处理登录成功后的跳转
             setTimeout(() => {

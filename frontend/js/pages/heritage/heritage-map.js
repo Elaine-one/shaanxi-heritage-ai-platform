@@ -148,7 +148,6 @@ window.MapCore = {
      * 初始化地图
      */
     init: async function() {
-        console.log('[MapCore.init] Attempting to initialize map...');
         try {
             // 初始化地图容器
             const mapContainer = document.getElementById("baidu-map");
@@ -157,7 +156,6 @@ window.MapCore = {
                 throw new Error('地图容器元素不存在');
             }
             mapContainer.innerHTML = ''; // Clear previous content if any
-            console.log('[MapCore.init] Map container cleared.');
 
             // 创建地图实例
             if (typeof window.BMap === 'undefined' || typeof window.BMap.Map === 'undefined') {
@@ -165,16 +163,13 @@ window.MapCore = {
                 showMapError('百度地图API未能正确加载，请检查网络或API密钥。');
                 return false;
             }
-            console.log('[MapCore.init] window.BMap object is available. Creating map instance...');
             map = new window.BMap.Map("baidu-map");
             const centerPoint = new window.BMap.Point(108.948024, 34.263161); // 陕西省大致中心
             map.centerAndZoom(centerPoint, 8);
-            console.log('[MapCore.init] Map instance created and centered.');
             
             window.map = map; // 全局暴露map实例
             
             // 继续初始化其他地图功能
-            console.log('[MapCore.init] Calling initWithMap...');
             return await this.initWithMap(map);
         } catch (error) {
             console.error('[MapCore.init] Map initialization failed:', error);
@@ -188,7 +183,6 @@ window.MapCore = {
      * @param {BMap.Map} mapInstance 已创建的地图实例
      */
     initWithMap: async function(mapInstance) {
-        console.log('[MapCore.initWithMap] Starting with map instance.');
         try {
             if (!mapInstance || !(mapInstance instanceof window.BMap.Map)) {
                 console.error('[MapCore.initWithMap] Invalid map instance provided.');
@@ -198,35 +192,27 @@ window.MapCore = {
             // 保存地图实例引用
             map = mapInstance;
             window.map = map;
-            console.log('[MapCore.initWithMap] Map instance confirmed.');
             
             // 添加地图控件
             this.addMapControls();
-            console.log('[MapCore.initWithMap] Map controls added.');
             
             // 添加陕西省边界
             this.addShaanxiBoundary();
-            console.log('[MapCore.initWithMap] Shaanxi boundary added.');
             
             // 等待聚合库加载完成，确保点聚合实例在添加标记前初始化
             await this.waitForBMapLib().catch(err => {
                 console.warn('[MapCore.initWithMap] Error while waiting for BMap libraries:', err);
             });
-            console.log('[MapCore.initWithMap] BMap libraries ready.');
             
             // 从API获取非遗数据
             try {
-                console.log('[MapCore.initWithMap] Attempting to load heritage data...');
                 const heritageData = await loadHeritageData(); // Ensure loadHeritageData is defined and working
-                console.log('[MapCore.initWithMap] Heritage data received:', heritageData ? heritageData.length + ' items' : 'null or empty');
                 
                 if (heritageData && heritageData.length > 0) {
                     this.addMarkers(heritageData);
-                    console.log('[MapCore.initWithMap] Markers added.');
                     
                     if (typeof window.initSidebar === 'function') {
                         window.initSidebar(heritageData);
-                        console.log('[MapCore.initWithMap] Sidebar initialized.');
                     } else {
                         console.warn('[MapCore.initWithMap] initSidebar function not found.');
                     }
@@ -263,7 +249,6 @@ window.MapCore = {
                     mapContainer.appendChild(errorDiv);
                 }
             }
-            console.log('[MapCore.initWithMap] Initialization process completed.');
             return true;
         } catch (error) {
             console.error('[MapCore.initWithMap] Map features initialization failed:', error);
@@ -453,7 +438,6 @@ window.MapCore = {
                             maxZoom: 15,
                             gridSize: 60
                         });
-                        console.log('[MapCore] MarkerClusterer initialized.');
                     }
                 } else {
                     console.warn('[MapCore] MarkerClusterer library not available, clustering disabled.');
@@ -727,7 +711,6 @@ function addMarkers(data) {
  * @returns {Promise<Array>} 返回包含有效坐标的非遗项目数据的Promise
  */
 async function loadHeritageData() {
-    console.log('[loadHeritageData] Attempting to fetch heritage data from API...');
     try {
         if (window.API && window.API.heritage && typeof window.API.heritage.getAllItems === 'function') {
             let allItems = [];
@@ -736,7 +719,6 @@ async function loadHeritageData() {
             
             while (hasMore) {
                 const response = await window.API.heritage.getAllItems({ page: page, page_size: 12 });
-                console.log(`[loadHeritageData] Fetched page ${page}:`, response ? response.results.length + ' items' : 'null or empty');
                 
                 if (response && response.results && response.results.length > 0) {
                     allItems = allItems.concat(response.results);
@@ -751,7 +733,6 @@ async function loadHeritageData() {
                 }
             }
             
-            console.log(`[loadHeritageData] Successfully fetched all data: ${allItems.length} total items`);
             return allItems;
         } else {
             console.error('[loadHeritageData] window.API.heritage.getAllItems is not available.');
@@ -785,25 +766,21 @@ let mapInitialized = false;
 // 立即检查是否已经初始化（处理脚本加载顺序问题）
 if (window.mapCoreInitializing) {
     mapInitialized = true;
-    console.log('检测到window.mapCoreInitializing，标记mapInitialized = true');
 }
 
 // 监听地图初始化开始事件（由heritage-map.html中的回调触发）
 window.addEventListener('mapCoreInitializing', function() {
     mapInitialized = true;
-    console.log('收到地图初始化开始事件，标记mapInitialized = true');
 });
 
 // 监听地图初始化完成事件
 window.addEventListener('mapCoreInitialized', function() {
-    console.log('收到地图初始化完成事件');
 });
 
 // 备用初始化：仅在百度地图API加载完成但回调未触发时使用
 document.addEventListener('DOMContentLoaded', function() {
     // 如果地图已初始化，则不再重复初始化
     if (mapInitialized) {
-        console.log('地图已初始化，跳过DOMContentLoaded中的初始化');
         return;
     }
     
@@ -816,7 +793,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         if (!mapInitialized && typeof window.BMap !== 'undefined') {
-            console.log('地图未初始化但BMap已加载，尝试备用初始化...');
             initMapWhenReady();
         }
     }, 5000);
@@ -828,7 +804,6 @@ document.addEventListener('DOMContentLoaded', function() {
 function initMapWhenReady() {
     // 再次检查是否已初始化
     if (mapInitialized) {
-        console.log('地图已初始化，跳过initMapWhenReady');
         return;
     }
     
@@ -837,7 +812,6 @@ function initMapWhenReady() {
         // 延迟一点执行初始化，确保DOM和其他资源已完全加载
         setTimeout(() => {
             if (mapInitialized) {
-                console.log('地图已初始化（延迟检查），跳过');
                 return;
             }
             
@@ -845,7 +819,6 @@ function initMapWhenReady() {
             
             MapCore.init().then(result => {
                 if (result !== false) {
-                    console.log('备用初始化成功');
                 } else {
                     console.warn('地图初始化返回false，可能存在问题');
                     mapInitialized = false; // 初始化失败，重置标记

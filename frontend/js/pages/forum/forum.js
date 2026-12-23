@@ -149,8 +149,7 @@ class ForumManager {
                 <span class="post-time">${this.formatRelativeTime(post.last_reply.created_at)}</span>
             </div>` : '';
         
-        // 快速操作按钮（仅作者或管理员可见）
-        // 注意：这里暂时不显示操作按钮，将在异步检查后添加
+        // 操作按钮在权限检查通过后异步追加
         const actions = '';
         const avatarUrl = safeMediaUrl(post.author.avatar);
         const authorName = escapeHtml(post.author.username);

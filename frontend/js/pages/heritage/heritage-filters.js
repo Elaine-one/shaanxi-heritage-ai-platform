@@ -17,7 +17,6 @@ window.HeritageFilters.initFilters = function(data) {
         console.error('筛选初始化失败：数据无效');
         return;
     }
-    console.log('初始化筛选功能，数据项数：', data.length);
     
     // 获取筛选控件
     const levelFilter = document.getElementById('map-level-filter');
@@ -57,7 +56,6 @@ window.HeritageFilters.initFilters = function(data) {
     // 初始化后立即应用一次筛选（显示所有数据）
     window.HeritageFilters.applyFilters(data);
     
-    console.log('筛选功能初始化完成');
 }
 
 /**
@@ -112,7 +110,6 @@ window.HeritageFilters.applyFilters = function(data) {
     const levelValue = levelFilter ? levelFilter.value : '全部';
     const categoryValue = categoryFilter ? categoryFilter.value : '全部';
     
-    console.log('应用筛选条件:', { level: levelValue, category: categoryValue });
     
     // 筛选数据
     const filteredData = data.filter(item => {
@@ -129,7 +126,6 @@ window.HeritageFilters.applyFilters = function(data) {
         return true;
     });
     
-    console.log('筛选后数据项数:', filteredData.length);
     
     // 更新地图标记
     if (typeof addMarkers === 'function') {
@@ -161,7 +157,6 @@ window.HeritageFilters.resetFilters = function(data) {
     if (categoryFilter) categoryFilter.value = '全部';
     window.UnifiedSelect?.refresh();
     
-    console.log('重置筛选条件');
     
     // 应用筛选（相当于显示所有数据）
     window.HeritageFilters.applyFilters(data);

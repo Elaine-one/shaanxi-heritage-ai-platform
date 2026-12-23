@@ -27,7 +27,6 @@ function initHeritageAPI() {
         console.warn('API.heritage对象未定义，正在初始化...');
         // 检查全局heritageAPI对象是否存在（来自heritage-api.js）
         if (typeof heritageAPI !== 'undefined') {
-            console.log('使用heritageAPI初始化API.heritage');
             window.API.heritage = heritageAPI;
         } else {
             console.warn('heritageAPI未定义，使用临时API.heritage');

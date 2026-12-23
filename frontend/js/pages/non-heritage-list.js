@@ -90,7 +90,6 @@ async function initPage() {
             const searchInput = document.getElementById('search-input');
             if (searchInput) {
                 searchInput.value = searchParam;
-                console.log('从URL参数获取搜索关键词:', searchParam);
             }
         }
         
@@ -285,13 +284,11 @@ function setupEventListeners() {
         // 创建防抖搜索函数，延迟300ms执行
         const debouncedSearch = debounce(() => {
             currentPage = 1;
-            console.log('执行搜索，关键词:', searchInput.value.trim());
             loadHeritageItems();
         }, 300);
 
         const performSearch = () => {
             currentPage = 1;
-            console.log('执行搜索，关键词:', searchInput.value.trim());
             loadHeritageItems();
         };
 
@@ -404,10 +401,8 @@ async function loadHeritageItems() {
         // 确保搜索关键词正确传递 - 只使用search参数
         if (searchText) {
             params.search = searchText; // 使用标准的search参数
-            console.log('添加搜索关键词:', searchText);
         }
         
-        console.log('请求参数:', params);
         
         // 生成缓存键
         const cacheKey = generateCacheKey('getAllItems', params);
@@ -417,7 +412,6 @@ async function loadHeritageItems() {
         
         let response;
         if (cachedResponse) {
-            console.log('使用缓存数据:', cacheKey);
             response = cachedResponse;
         } else {
             // 确保API对象存在
@@ -428,7 +422,6 @@ async function loadHeritageItems() {
             
             // 统一使用window.API.heritage.getAllItems
             response = await window.API.heritage.getAllItems(params);
-            console.log('API响应:', response);
             
             // 将响应存入缓存
             apiCache.set(cacheKey, response);
@@ -491,7 +484,6 @@ function handle404Error(apiError, listContainer) {
         } else if (currentPage === actualTotalPages) {
             // This is the last page, and it might be empty or partially filled.
             // This is NOT an error. Render whatever results we got (could be an empty array).
-            console.log(`正常处理最后一页 (第 ${currentPage} 页) 的404，总项目数: ${serverTotalCount}`);
             updatePagination();
             renderHeritageList(apiError.data.results || []);
         } else {

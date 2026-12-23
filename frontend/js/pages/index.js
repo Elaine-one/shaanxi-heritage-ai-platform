@@ -82,7 +82,6 @@ function updateCurrentDate() {
  * @returns {Promise<Array>} 非遗数据数组
  */
 async function loadHeritageData() {
-    console.log('[loadHeritageData] window.API:', window.API);
     try {
         // 确保API对象存在
         if (!window.API || !window.API.heritage || !window.API.heritage.getAllItems) {
@@ -237,13 +236,4 @@ async function initNewsPreview() {
         console.error('加载首页资讯失败:', error);
         container.innerHTML = '<div class="news-empty" role="status">暂无资讯</div>';
     }
-}
-
-/**
- * 初始化分类展示 (占位符)
- * @param {Array} data 非遗数据
- */
-function initCategoryDisplay(data) {
-    console.log('初始化分类展示 (未实现)', data.length);
-    // 在这里添加根据数据动态生成分类展示区域的代码
 }

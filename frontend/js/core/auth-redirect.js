@@ -29,7 +29,6 @@ const AuthRedirect = {
     saveCurrentPage() {
         const currentUrl = window.location.href;
         sessionStorage.setItem(this.STORAGE_KEY, currentUrl);
-        console.log('[AuthRedirect] Saved current page:', currentUrl);
         return currentUrl;
     },
     
@@ -44,26 +43,22 @@ const AuthRedirect = {
         const redirectParam = urlParams.get('redirect');
         if (redirectParam) {
             const decodedUrl = decodeURIComponent(redirectParam);
-            console.log('[AuthRedirect] Using URL parameter redirect:', decodedUrl);
             return this.sanitizeRedirect(decodedUrl);
         }
         
         // 2. 检查SessionStorage
         const storageUrl = sessionStorage.getItem(this.STORAGE_KEY);
         if (storageUrl) {
-            console.log('[AuthRedirect] Using SessionStorage redirect:', storageUrl);
             return this.sanitizeRedirect(storageUrl);
         }
         
         // 3. 检查Referrer
         if (document.referrer && !document.referrer.includes('login.html')) {
-            console.log('[AuthRedirect] Using Referrer redirect:', document.referrer);
             return this.sanitizeRedirect(document.referrer);
         }
         
         // 4. 默认返回首页
         const defaultUrl = '/index.html';
-        console.log('[AuthRedirect] Using default redirect:', defaultUrl);
         return defaultUrl;
     },
     
@@ -72,7 +67,6 @@ const AuthRedirect = {
      */
     clearRedirect() {
         sessionStorage.removeItem(this.STORAGE_KEY);
-        console.log('[AuthRedirect] Cleared redirect URL');
     },
     
     /**
@@ -84,7 +78,6 @@ const AuthRedirect = {
         const url = new URL('/pages/login.html', window.location.origin);
         const targetUrl = redirectUrl || window.location.href;
         url.searchParams.set('redirect', targetUrl);
-        console.log('[AuthRedirect] Generated login URL:', url.toString());
         return url.toString();
     },
     
@@ -97,7 +90,6 @@ const AuthRedirect = {
         const url = new URL('/pages/register.html', window.location.origin);
         const targetUrl = redirectUrl || window.location.href;
         url.searchParams.set('redirect', targetUrl);
-        console.log('[AuthRedirect] Generated register URL:', url.toString());
         return url.toString();
     },
     
@@ -107,7 +99,6 @@ const AuthRedirect = {
     handleLoginSuccess() {
         const redirectUrl = this.getRedirectUrl();
         this.clearRedirect();
-        console.log('[AuthRedirect] Redirecting after login to:', redirectUrl);
         window.location.href = redirectUrl;
     },
     
@@ -117,7 +108,6 @@ const AuthRedirect = {
     handleRegisterSuccess() {
         const redirectUrl = this.getRedirectUrl();
         this.clearRedirect();
-        console.log('[AuthRedirect] Redirecting after register to:', redirectUrl);
         window.location.href = redirectUrl;
     },
     

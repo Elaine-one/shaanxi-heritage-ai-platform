@@ -17,30 +17,21 @@ class UserCreation {
 
     async init() {
         this.initEventListeners();
-        this.initStatsUpdate();
         // 认证真相：后端 session（同时由 auth.js 同步 localStorage 展示缓存）
-        let isLoggedIn = false;
         try {
             if (typeof window.getCurrentUser === 'function') {
                 this.currentUser = await window.getCurrentUser();
-                isLoggedIn = !!this.currentUser;
             } else if (typeof window.checkLoginStatus === 'function') {
-                isLoggedIn = await window.checkLoginStatus();
+                await window.checkLoginStatus();
             }
         } catch (error) {
             console.warn('检查登录状态失败:', error);
-            isLoggedIn = false;
             this.currentUser = null;
         }
         
         // 无论是否登录都加载基础数据
         // 加载统计数据
         await this.loadStatistics();
-        
-        // 加载用户个人统计数据（如果是创作者中心页面且已登录）
-        if (window.location.pathname.includes('creation-center') && isLoggedIn) {
-            await this.loadUserStatistics();
-        }
         
         // 加载初始数据
         await this.loadCreations();
@@ -73,7 +64,6 @@ class UserCreation {
     initEventListeners() {
         // 防止重复绑定事件监听器
         if (this.eventListenersBound) {
-            console.log('事件监听器已经绑定，跳过');
             return;
         }
         this.eventListenersBound = true;
@@ -295,7 +285,6 @@ class UserCreation {
     async loadTrendingTags() {
         // 限制热门标签的请求频率，避免频繁请求
         if (this.lastTagsRequest && Date.now() - this.lastTagsRequest < 60000) {
-            console.log('热门标签请求过于频繁，跳过本次请求');
             return;
         }
         
@@ -340,14 +329,7 @@ class UserCreation {
         }
     }
 
-    async loadUserStatistics() {
-        console.log('loadUserStatistics方法已禁用，避免大量重复请求');
-        // 直接返回，不发送任何API请求
-        return;
-    }
-
     renderStatistics(stats) {
-        console.log('更新统计数据:', stats);
         
         const totalElement = document.getElementById('totalCreations');
         const todayElement = document.getElementById('todayCreations');
@@ -386,12 +368,6 @@ class UserCreation {
                 commentsEl.textContent = creation.comment_count || 0;
             }
         });
-    }
-
-    renderUserStatistics(userStats) {
-        // 这里可以添加用户个人统计数据的渲染逻辑
-        // 如果有专门的个人统计显示区域
-        console.log('用户个人统计数据:', userStats);
     }
 
     escapeText(value) {
@@ -797,7 +773,6 @@ class UserCreation {
                 
                 // 通知创作者中心更新数据（如果当前在创作者中心页面）
                 if (window.location.pathname.includes('creation-center')) {
-                    console.log('当前在创作者中心页面，通知更新数据');
                     // 如果creationCenter实例存在，调用其refresh方法
                     if (window.creationCenter) {
                         window.creationCenter.refreshAllData();
@@ -831,7 +806,6 @@ class UserCreation {
                 return;
             }
 
-            console.log('发送点赞请求，creationId:', creationId, 'CSRF Token:', csrfToken);
 
             const response = await fetch(`/api/creation-likes/toggle/`, {
                 method: 'POST',
@@ -842,11 +816,9 @@ class UserCreation {
                 body: JSON.stringify({ creation_id: creationId })
             });
 
-            console.log('点赞响应状态:', response.status);
 
             if (response.ok) {
                 const result = await response.json();
-                console.log('点赞成功，结果:', result);
                 
                 // 更新UI显示
                 const videoItem = document.querySelector(`.video-item[data-id="${creationId}"]`);
@@ -879,7 +851,6 @@ class UserCreation {
                 
                 // 通知创作者中心更新数据（如果当前在创作者中心页面）
                 if (window.location.pathname.includes('creation-center')) {
-                    console.log('当前在创作者中心页面，通知更新数据');
                     // 如果creationCenter实例存在，调用其refresh方法
                     if (window.creationCenter) {
                         window.creationCenter.refreshAllData();
@@ -1469,22 +1440,6 @@ class UserCreation {
         this.loadCreations();
     }
     
-    initStatsUpdate() {
-        // 禁用自动统计更新，避免大量重复请求导致服务器崩溃
-        // 移除定时器，改为手动更新
-        if (this.statsUpdateInterval) {
-            clearInterval(this.statsUpdateInterval);
-            this.statsUpdateInterval = null;
-        }
-        
-        if (this.tagsUpdateInterval) {
-            clearInterval(this.tagsUpdateInterval);
-            this.tagsUpdateInterval = null;
-        }
-        
-        console.log('自动统计更新已禁用，避免大量重复请求');
-    }
-    
     initViewportMonitoring() {
         // 初始化视口监控，使用IntersectionObserver API
         this.observer = new IntersectionObserver((entries) => {
@@ -1948,14 +1903,6 @@ class UserCreation {
         this.commentsRequestId = (this.commentsRequestId || 0) + 1;
         this.closeCommentsPanel?.({ restoreFocus: false });
         this.navigationObserver?.disconnect();
-        if (this.statsUpdateInterval) {
-            clearInterval(this.statsUpdateInterval);
-        }
-        
-        if (this.tagsUpdateInterval) {
-            clearInterval(this.tagsUpdateInterval);
-        }
-        
         if (this.observer) {
             this.observer.disconnect();
         }
