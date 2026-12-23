@@ -34,18 +34,18 @@ def _positive_int(value):
 class UserCreationViewSet(viewsets.ModelViewSet):
     """
     用户创作视图集
-    
+
     管理用户的非遗创作内容，包括：
     - 创作列表查询（支持分页、筛选）
     - 创作详情查看（自动增加浏览量）
     - 创建、编辑、删除创作
     - 发布/取消发布创作
     - 精选/推荐管理（管理员）
-    
+
     权限说明：
     - 列表、详情查看：公开访问
     - 创建、编辑、删除：需要登录
-    
+
     筛选参数：
     - user_id: 按用户ID筛选
     - category/creation_type: 按创作类型筛选
@@ -57,7 +57,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     """
     queryset = UserCreation.objects.all().order_by('-created_at')
     serializer_class = UserCreationSerializer
-    
+
     def get_permissions(self):
         """根据请求方法设置不同的权限"""
         if self.action in ['list', 'retrieve', 'trending_tags', 'statistics', 'creation_types', 'status_options']:
@@ -70,7 +70,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = UserCreation.objects.all()
-        
+
         # 用户筛选（对外参数 user_id；非法值返回空集）
         user_filter = self.request.query_params.get('user_id')
         if user_filter:
@@ -78,21 +78,21 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             if author_id is None:
                 return queryset.none()
             queryset = queryset.filter(author_id=author_id)
-        
+
         # 创作类型筛选 - 支持两种参数名：creation_type（旧）和category（新）
         creation_type = self.request.query_params.get('creation_type')
         category = self.request.query_params.get('category')
-        
+
         # 优先使用category参数，如果没有则使用creation_type参数
         type_param = category if category and category != 'all' else creation_type
         if type_param:
             queryset = queryset.filter(type=type_param)
-        
+
         # 状态筛选
         status = self.request.query_params.get('status')
         if status:
             queryset = queryset.filter(status=status)
-        
+
         # 标签筛选（tags 为 JSON 数组字段；SQLite 不支持 contains lookup，
         # 在 Python 侧按数组精确匹配后回填主键，MySQL/SQLite 行为一致）
         tag = self.request.query_params.get('tag')
@@ -102,20 +102,20 @@ class UserCreationViewSet(viewsets.ModelViewSet):
                 if isinstance(obj.tags, list) and tag in obj.tags
             ]
             queryset = queryset.filter(pk__in=matched_ids)
-        
+
         # 搜索功能
         search = self.request.query_params.get('search')
         if search:
             queryset = queryset.filter(
-                Q(title__icontains=search) | 
+                Q(title__icontains=search) |
                 Q(description__icontains=search)
             )
-        
+
         # 是否精选
         is_featured = self.request.query_params.get('is_featured')
         if is_featured is not None:
             queryset = queryset.filter(is_featured=is_featured.lower() == 'true')
-        
+
         # 是否公开
         is_public = self.request.query_params.get('is_public')
         if is_public is not None:
@@ -128,15 +128,15 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         if sort == 'featured':
             return queryset.order_by('-is_featured', '-is_recommended', '-created_at')
         return queryset.order_by('-created_at')
-        
+
     def retrieve(self, request, *args, **kwargs):
         """获取创作详情，同时增加浏览量"""
         instance = self.get_object()
-        
+
         # 增加浏览量
         from ..utils import handle_view_count_increase
         handle_view_count_increase(instance, 'creation')
-        
+
         serializer = self.get_serializer(instance)
         return Response(serializer.data)
 
@@ -150,7 +150,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         creation = self.get_object()
         if creation.author != request.user:
             return Response({'error': '没有权限操作此创作'}, status=status.HTTP_403_FORBIDDEN)
-        
+
         creation.status = 'published'
         creation.save()
         serializer = self.get_serializer(creation)
@@ -162,7 +162,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         creation = self.get_object()
         if creation.author != request.user:
             return Response({'error': '没有权限操作此创作'}, status=status.HTTP_403_FORBIDDEN)
-        
+
         creation.status = 'draft'
         creation.save()
         serializer = self.get_serializer(creation)
@@ -208,17 +208,17 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     def my_creations(self, request):
         """获取当前用户的创作"""
         queryset = UserCreation.objects.filter(author=request.user)
-        
+
         # 状态筛选
         status = request.query_params.get('status')
         if status:
             queryset = queryset.filter(status=status)
-        
+
         page = self.paginate_queryset(queryset.order_by('-created_at'))
         if page is not None:
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
-        
+
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
@@ -229,14 +229,14 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         favorite_creation_ids = CreationFavorite.objects.filter(
             user=request.user
         ).values_list('creation_id', flat=True)
-        
+
         queryset = UserCreation.objects.filter(id__in=favorite_creation_ids)
-        
+
         page = self.paginate_queryset(queryset.order_by('-created_at'))
         if page is not None:
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
-        
+
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
@@ -260,33 +260,33 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         try:
             # 总创作数量
             total_creations = UserCreation.objects.filter(status='published').count()
-            
+
             # 今日创作数量
             today = timezone.now().date()
             today_creations = UserCreation.objects.filter(
                 status='published',
                 created_at__date=today
             ).count()
-            
+
             # 本周创作数量
             week_start = today - timedelta(days=today.weekday())
             week_creations = UserCreation.objects.filter(
                 status='published',
                 created_at__date__gte=week_start
             ).count()
-            
+
             # 本月创作数量
             month_start = today.replace(day=1)
             month_creations = UserCreation.objects.filter(
                 status='published',
                 created_at__date__gte=month_start
             ).count()
-            
+
             # 各类型创作数量
             type_stats = UserCreation.objects.filter(status='published').values('type').annotate(
                 count=Count('id')
             ).order_by('-count')
-            
+
             statistics = {
                 'total': total_creations,
                 'today': today_creations,
@@ -294,7 +294,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
                 'month': month_creations,
                 'by_type': list(type_stats)
             }
-            
+
             return Response(statistics)
         except Exception as e:
             logger.error(f"获取创作统计数据失败: {e}")
@@ -306,13 +306,13 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         try:
             # 获取最近30天内的已发布创作
             thirty_days_ago = timezone.now() - timedelta(days=30)
-            
+
             # 获取所有标签并统计使用次数
             creations = UserCreation.objects.filter(
                 created_at__gte=thirty_days_ago,
                 status='published'
             ).values_list('tags', flat=True)
-            
+
             # 统计标签使用次数
             tag_counts = {}
             for tags_list in creations:
@@ -320,10 +320,10 @@ class UserCreationViewSet(viewsets.ModelViewSet):
                     for tag in tags_list:
                         if tag:  # 确保标签不为空
                             tag_counts[tag] = tag_counts.get(tag, 0) + 1
-            
+
             # 按使用次数排序，取前20个
             sorted_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:20]
-            
+
             # 格式化结果
             result = [
                 {
@@ -332,7 +332,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
                 }
                 for tag_name, count in sorted_tags
             ]
-            
+
             return Response(result)
         except Exception as e:
             logger.error(f"获取热门标签失败: {e}")
@@ -343,21 +343,21 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         """获取用户创作浏览历史"""
         try:
             user = request.user
-            
+
             # 获取用户的创作浏览历史
             view_history = CreationViewHistory.objects.filter(
                 user=user
             ).select_related('creation').order_by('-viewed_at')
-            
+
             # 序列化数据
             history_data = []
             for record in view_history:
                 creation_data = self.get_serializer(record.creation).data
                 creation_data['viewed_at'] = record.viewed_at.isoformat()
                 history_data.append(creation_data)
-            
+
             return Response(history_data)
-            
+
         except Exception as e:
             logger.error(f"获取创作浏览历史失败: {e}")
             return Response({'error': '获取创作浏览历史失败'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -366,12 +366,12 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 class CreationLikeViewSet(viewsets.ModelViewSet):
     """
     创作点赞视图集
-    
+
     管理用户对创作的点赞，包括：
     - 查看点赞列表
     - 切换点赞状态（点赞/取消点赞）
     - 检查点赞状态
-    
+
     需要用户登录才能操作。
     """
     queryset = CreationLike.objects.all().order_by('-created_at')
@@ -393,12 +393,12 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
         creation_id = _positive_int(request.data.get('creation_id'))
         if creation_id is None:
             return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-        
+
         try:
             creation = UserCreation.objects.get(id=creation_id)
         except UserCreation.DoesNotExist:
             return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
-        
+
         with transaction.atomic():
             # 锁作品行串行化同一作品的互动切换，避免 MySQL 并发 check-then-act 死锁/计数漂移。
             locked = UserCreation.objects.select_for_update().get(pk=creation.pk)
@@ -432,15 +432,15 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
 class CreationCommentViewSet(viewsets.ModelViewSet):
     """
     创作评论视图集
-    
+
     管理用户对创作的评论，包括：
     - 查看评论列表（支持按创作、用户筛选）
     - 发表评论
     - 点赞评论
     - 删除评论（评论者、创作作者、管理员可删除）
-    
+
     需要用户登录才能发表评论。
-    
+
     筛选参数：
     - creation_id: 按创作ID筛选评论
     - user_id: 按用户ID筛选评论
@@ -452,7 +452,7 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = CreationComment.objects.select_related(
             'user', 'parent__user', 'creation__author')
-        
+
         # 创作/用户筛选
         creation_filter = self.request.query_params.get('creation_id')
         if creation_filter:
@@ -466,10 +466,10 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
             if user_id is None:
                 return queryset.none()
             queryset = queryset.filter(user_id=user_id)
-        
+
         # 只显示活跃评论
         queryset = queryset.filter(is_active=True)
-        
+
         return queryset.order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
@@ -507,16 +507,16 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         """删除评论 - 重写删除逻辑，添加权限控制"""
         comment = self.get_object()
-        
+
         # 权限检查：评论者本人、创作作者、管理员可删除
-        if not (comment.user == request.user or 
-                comment.creation.author == request.user or 
+        if not (comment.user == request.user or
+                comment.creation.author == request.user or
                 request.user.is_staff):
             return Response(
                 {'error': '您没有权限删除此评论'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
+
         with transaction.atomic():
             UserCreation.objects.select_for_update().filter(pk=comment.creation_id).first()
             comment.is_active = False
@@ -607,7 +607,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         return CreationFavorite.objects.filter(
             user=self.request.user
         ).select_related(
-            'creation', 
+            'creation',
             'creation__author'
         ).order_by('-created_at')
 

@@ -101,4 +101,3 @@ def _markdown_html(text: str) -> str:
     rendered = _IMG_TAG.sub("", rendered)
     rendered = _linkify_bare_urls(rendered)
     return _UNSAFE_URL.sub(r'\1="about:blank"', rendered)
-
