@@ -16,7 +16,7 @@
  连接失败/超时/畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）。
 
 不连接真实 Django/Redis/数据库。Django 侧真实 Session/CSRF/Origin 行为由
-backend Django 测试（``heritage_api.tests``）覆盖。
+backend Django 测试（``tests``）覆盖。
 """
 
 import asyncio

@@ -107,8 +107,8 @@ flowchart TB
 
 | 修改范围 | 先验证 | 还需要检查 |
 | --- | --- | --- |
-| 名录字段、查询或展示规则 | [字段展示测试](../backend/heritage_api/tests/test_heritage_display_policy.py) | 名录与详情一致性、检索来源、管理端表单 |
-| 登录与会话 | [身份验证](../backend/heritage_api/tests/test_agent_auth_verify.py) | [跨服务测试](../backend/README.md#跨服务测试)、不同用户之间的资源隔离 |
+| 名录字段、查询或展示规则 | [字段展示测试](../backend/tests/test_heritage_display_policy.py) | 名录与详情一致性、检索来源、管理端表单 |
+| 登录与会话 | [身份验证](../backend/tests/test_agent_auth_verify.py) | [跨服务测试](../backend/README.md#跨服务测试)、不同用户之间的资源隔离 |
 | 对话、工具或恢复 | [Agent 测试分层](../Agent/tests/README.md#测试分层) | 断开订阅后恢复、用户取消、重复提交及失败后的回执 |
 | 访客页面或管理后台 | [访客单测](../frontend/tests/README.md)、[管理端测试与构建](../admin-frontend/README.md#测试与构建) | 浏览器中的路由、刷新、登录和窄屏展示 |
 | 数据结构 | 审查迁移计划及受影响的读写路径 | 在隔离数据上验证升级与恢复，保留执行前备份 |

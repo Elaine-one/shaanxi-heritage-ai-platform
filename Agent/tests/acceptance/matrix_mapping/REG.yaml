@@ -40,10 +40,10 @@ entries:
     note: —
   - id: REG-05
     carrier: contract
-    target: backend/heritage_api/tests/test_canonical_proxy.py
+    target: backend/tests/test_canonical_proxy.py
     assertion: Django 网关、认证及报告下载回归：身份/CSRF/代理头与下载响应头正确，未修改部分也执行受影响回归
     current: covered
-    evidence: backend/heritage_api/tests/ 4 文件存在且含对应断言（test_canonical_proxy.py 退役路由/失败安全/SSE cursor/头白名单；test_agent_auth_verify.py、test_agent_auth_favorites.py 身份+CSRF；test_news_policy_view_counts.py）；下载头 RFC5987 在 integration/test_mysql_report_listing.py；Django 门 44 OK 多批次记录（B07-C14～C18）
+    evidence: backend/tests/ 4 文件存在且含对应断言（test_canonical_proxy.py 退役路由/失败安全/SSE cursor/头白名单；test_agent_auth_verify.py、test_agent_auth_favorites.py 身份+CSRF；test_news_policy_view_counts.py）；下载头 RFC5987 在 integration/test_mysql_report_listing.py；Django 门 44 OK 多批次记录（B07-C14～C18）
     note: 最近几轮（C71 收尾）未触碰 backend，Django 门实跑记录止于 B07-C18 批次
   - id: REG-06
     carrier: contract

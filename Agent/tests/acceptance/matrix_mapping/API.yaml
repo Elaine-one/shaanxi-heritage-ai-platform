@@ -84,7 +84,7 @@ entries:
     assertion: Content-Type/charset、nosniff、CSP（与渲染器同源的哈希推导值）、Content-Disposition（inline / attachment+RFC5987 中文文件名）、Cache-Control 正确；下载正文是报告本身。
     current: covered
     evidence: test_planning_reports_api.py::TestReportContentEndpoint::test_r11_content_response_security_headers（content-type/nosniff/CSP 推导值/disposition inline/private,no-store）；integration/test_mysql_report_listing.py::test_report_versions_history_marks_legacy_and_latest（attachment + filename*=UTF-8'' + nosniff + 正文核对）；e2e/test_browser_planning_e2e.py::test_report_csp_allows_own_script_and_blocks_injected / test_report_download_is_the_report_not_the_current_view。
-    note: 网关/代理层头一致性归 Django 门（REG-05、heritage_api.tests），本载体未断言代理改写。e2e 用例需浏览器门。
+    note: 网关/代理层头一致性归 Django 门（REG-05、tests），本载体未断言代理改写。e2e 用例需浏览器门。
 
   - id: API-11
     carrier: contract

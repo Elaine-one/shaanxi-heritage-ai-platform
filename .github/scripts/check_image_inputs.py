@@ -12,7 +12,7 @@ def expected_inputs():
     ).decode("utf-8")
     excluded = (
         "Agent/docs/", "Agent/tests/", "Agent/data/",
-        "backend/heritage_api/tests/", "backend/media/",
+        "backend/tests/", "backend/media/",
     )
     for path in tracked.split("\0"):
         if not path or path.startswith(excluded):

@@ -18,7 +18,7 @@
 
 边界声明：本替身**不是**真实 CSRF/Origin 校验——它只模拟认证顺序与错误
 语义。真实 Django Session/CSRF/Origin 行为由 backend Django 端点测试
-（``heritage_api.tests``）验证（其中 Origin 三态由真实
+（``tests``）验证（其中 Origin 三态由真实
 ``CsrfViewMiddleware`` 判定）；生产 provider 的转发与响应映射由
 ``test_django_identity_provider.py`` 以 httpx MockTransport 验证。
 """

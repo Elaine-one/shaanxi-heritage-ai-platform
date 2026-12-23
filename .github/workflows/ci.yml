@@ -90,7 +90,7 @@ jobs:
           PYTHONPATH="$(Agent/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
           export PYTHONPATH
           cd backend
-          .venv/bin/python manage.py test heritage_api.tests.test_canonical_stack_http \
+          .venv/bin/python manage.py test tests.test_canonical_stack_http \
             --settings=heritage_project.test_settings
 
   backend:
@@ -120,7 +120,7 @@ jobs:
           ALLOWED_HOSTS: localhost,127.0.0.1
         run: |
           ./.venv/bin/python manage.py makemigrations --check --dry-run --noinput
-          ./.venv/bin/python manage.py test heritage_api.tests --settings=heritage_project.test_settings
+          ./.venv/bin/python manage.py test tests --settings=heritage_project.test_settings
 
   frontend:
     name: Frontend tests

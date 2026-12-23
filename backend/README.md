@@ -54,18 +54,18 @@ uv run --locked python manage.py runserver 127.0.0.1:8000
 
 ```bash
 DJANGO_SECRET_KEY=ci-test-secret-key BAIDU_MAP_AK=ci-test-baidu-ak ALLOWED_HOSTS=localhost,127.0.0.1 \
-  uv run --locked python manage.py test heritage_api.tests --settings=heritage_project.test_settings
+  uv run --locked python manage.py test tests --settings=heritage_project.test_settings
 ```
 
-[测试目录](heritage_api/tests/)涵盖管理权限、内容展示、用户创作、会话校验及代理行为。调试单个场景时，可将测试标签替换为 `heritage_api.tests.test_agent_auth_verify` 等模块路径。
+[测试目录](tests/)涵盖管理权限、内容展示、用户创作、会话校验及代理行为。调试单个场景时，可将测试标签替换为 `tests.test_agent_auth_verify` 等模块路径。
 
 ### 跨服务测试
 
-[会话与事件流测试](heritage_api/tests/test_canonical_stack_http.py)要在同一个 Python 进程内导入 Django 与 Agent，默认跳过。请使用同时具备两套依赖的隔离环境，沿用上面的测试配置，单独运行：
+[会话与事件流测试](tests/test_canonical_stack_http.py)要在同一个 Python 进程内导入 Django 与 Agent，默认跳过。请使用同时具备两套依赖的隔离环境，沿用上面的测试配置，单独运行：
 
 ```bash
 DJANGO_SECRET_KEY=ci-test-secret-key BAIDU_MAP_AK=ci-test-baidu-ak ALLOWED_HOSTS=localhost,127.0.0.1 \
-  CANONICAL_STACK_TESTS=1 python manage.py test heritage_api.tests.test_canonical_stack_http --settings=heritage_project.test_settings
+  CANONICAL_STACK_TESTS=1 python manage.py test tests.test_canonical_stack_http --settings=heritage_project.test_settings
 ```
 
 该测试验证 Django 会话、CSRF 校验与 Agent HTTP/SSE 的协作，不覆盖 Nginx、真实浏览器或外部模型。

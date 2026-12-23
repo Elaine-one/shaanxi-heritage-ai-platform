@@ -31,7 +31,7 @@
 !backend/static/**
 
 # 不携带测试、虚拟环境和本机密钥，即使文件出现在允许的目录内。
-backend/heritage_api/tests/**
+backend/tests/**
 **/.venv/**
 **/venv/**
 **/node_modules/**

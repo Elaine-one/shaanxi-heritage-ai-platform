@@ -20,7 +20,7 @@
  （fail-closed）且实例隔离（无全局 session 状态）。
 
 真实 Django Session/CSRF/Origin 机制由 backend Django 测试
-（``heritage_api.tests``）验证；本文件的 stub 仅模拟认证顺序与错误语义
+（``tests``）验证；本文件的 stub 仅模拟认证顺序与错误语义
 （见 ``_identity_stub.py``）。
 """
 

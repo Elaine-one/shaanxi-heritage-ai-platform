@@ -5,7 +5,7 @@
 运行方式（从 backend/ 目录）：
 
     DJANGO_SETTINGS_MODULE=heritage_project.test_settings \
-        python manage.py test heritage_api.tests
+        python manage.py test tests
 
 说明：旧 ``/api/agent/`` 代理已退役；测试配置不再设置 legacy Agent 上游。
 """

@@ -20,7 +20,7 @@ from django.test import Client, LiveServerTestCase
 
 # manage.py 的 sys.path 默认只含 backend；跨栈测试需把仓库根加入，才能以
 # 真实 HTTP 调用 Django verify endpoint，同时使用 canonical ASGI app。
-_ROOT = Path(__file__).resolve().parents[3]
+_ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
