@@ -66,3 +66,39 @@ test('article follow and interaction states remain functional after removing the
     assert.equal(elements.followBtn.classList.contains('hidden'), false);
     assert.equal(elements.followBtn.classList.contains('following'), true);
 });
+
+test('post manager calls feature and report endpoints with the forum-api signature', async () => {
+    const { manager, elements, context } = surface();
+    const calls = [];
+    elements.featurePostBtn = { innerHTML: '' };
+    elements.reportModal = { classList: { remove() {} } };
+    const form = { reset() { form.resetCalled = true; } };
+    elements.reportForm = form;
+    context.FormData = function MockFormData() {
+        return { get: key => key === 'reason' ? '垃圾广告' : key === 'description' ? '补充说明' : null };
+    };
+    context.forumAPI = {
+        setPostFeatured: async postId => {
+            calls.push(['feature', postId]);
+            return { is_featured: true };
+        },
+        reportPost: async (postId, reportData) => {
+            calls.push(['report', postId, reportData]);
+            return {};
+        },
+    };
+    manager.postId = '14';
+    manager.showSuccess = () => {};
+    manager.showError = message => assert.fail(message);
+    await manager.toggleFeature();
+    await manager.submitReport();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], 'feature');
+    assert.equal(calls[0][1], '14');
+    assert.equal(calls[1][0], 'report');
+    assert.equal(calls[1][1], '14');
+    assert.equal(calls[1][2].reason, '垃圾广告');
+    assert.equal(calls[1][2].description, '补充说明');
+    assert.equal('post' in calls[1][2], false);
+    assert.equal(form.resetCalled, true);
+});

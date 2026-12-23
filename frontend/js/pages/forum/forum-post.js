@@ -1037,7 +1037,7 @@ class ForumPostManager {
     
     async toggleFeature() {
         try {
-            const result = await forumAPI.togglePostFeature(this.postId);
+            const result = await forumAPI.setPostFeatured(this.postId);
             
             const featureBtn = document.getElementById('featurePostBtn');
             featureBtn.innerHTML = result.is_featured ? 
@@ -1127,13 +1127,7 @@ class ForumPostManager {
         }
         
         try {
-            const reportData = {
-                post: this.postId,
-                reason,
-                description
-            };
-            
-            await forumAPI.reportPost(reportData);
+            await forumAPI.reportPost(this.postId, { reason, description });
             
             this.hideReportModal();
             this.showSuccess('举报已提交，我们会尽快处理');
