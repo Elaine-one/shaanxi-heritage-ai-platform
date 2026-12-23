@@ -706,7 +706,7 @@ body.is-resizing * {
 @media (prefers-reduced-motion: reduce) {
     .thinking-row.is-running > summary { animation: none; }
 }
-.thinking-text { padding: 2px 0 6px 24px; color: #6f654f; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thinking-text { padding: 2px 0 6px 24px; color: #6f654f; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; /* 思考正文限高内滚（P2 原始实现即 max-height:220px，P3 重构丢失后按原值恢复）：长思考不再撑开对话区。 */ max-height: 220px; overflow-y: auto; }
 
 /* ── /参考来源 chips（修订 折叠行：底部一行小胶囊）── */
 .sources-box { display: flex; flex-wrap: wrap; gap: 8px; }

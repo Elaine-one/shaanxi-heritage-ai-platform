@@ -322,8 +322,17 @@ def test_process_is_live_expandable_then_collapsed_after_answer_and_reload(workb
     emit("tool_call", {"tool_call_id": "weather", "name": "lookup_travel_weather"})
     process = page.locator("#streaming-message .agent-process")
     api.expect(process).to_have_attribute("open", "")
-    # 运行期只有一条过程折叠行，不再嵌套第二条“思考”折叠行。
-    api.expect(process.locator(".thinking-row")).to_have_count(0)
+    # 开启思考展示时运行期思考行实时可见：首帧自动展开、正文实时更新，
+    # 与工具活动行相互独立（同一个过程块内的两条独立行）。
+    thinking_row = process.locator(".thinking-row")
+    api.expect(thinking_row).to_have_count(1)
+    api.expect(thinking_row).to_have_attribute("open", "")
+    api.expect(thinking_row.locator(".thinking-text")).to_have_text(thought)
+    # 用户收起后继续增量不强制展开（实时更新仍持续）。
+    thinking_row.locator("summary").click()
+    emit("thinking_delta", {"text": thought})
+    api.expect(thinking_row).not_to_have_attribute("open", "")
+    api.expect(thinking_row.locator(".thinking-text")).to_have_text(thought + thought)
     api.expect(process).to_contain_text(preface.strip())
     api.expect(page.locator("#streaming-message .streaming-text")).not_to_contain_text(preface.strip())
     process.locator(":scope > summary").click()
@@ -338,7 +347,8 @@ def test_process_is_live_expandable_then_collapsed_after_answer_and_reload(workb
         "provenance": {"kind": "visible_output", "output_end": len(preface + answer), "run_status": "completed",
             "presentation": {"version": 1, "commentary": [{"start": 0, "end": len(preface)}],
                 "tools": [{"id": "weather", "name": "lookup_travel_weather", "status": "completed"}],
-                "thinking": thought, "status": "completed", "elapsed_ms": 543000}}}]
+                "thinking": thought, "thinking_duration_ms": 183000,
+                "status": "completed", "elapsed_ms": 543000}}}]
     state["run"] = None
     emit("done", {})
     process = page.locator("#transcript .agent-process")
@@ -351,13 +361,16 @@ def test_process_is_live_expandable_then_collapsed_after_answer_and_reload(workb
     process.locator(":scope > summary").click()
     api.expect(process.locator(".thinking-row")).not_to_have_attribute("open", "")
     process.locator(".thinking-row > summary").click()
-    api.expect(process.locator(".thinking-text")).to_have_text(thought)
+    # 终态归档用流式期间累计的完整思考文本（两次增量合并）。
+    api.expect(process.locator(".thinking-text")).to_have_text(thought + thought)
     page.screenshot(path=tmp_path / "process-completed-expanded.png")
     page.reload()
     api.expect(process).not_to_have_attribute("open", "")
     api.expect(process.locator(":scope > summary")).to_contain_text("9 分 3 秒")
     process.locator(":scope > summary").click()
     api.expect(process).to_contain_text(preface.strip())
+    # 刷新恢复的思考行与实时归档同口径：净活跃时长（presentation 提供）。
+    api.expect(process.locator(".thinking-row > summary")).to_contain_text("3 分 3 秒 · 查看思考过程")
     api.expect(page.locator("#transcript .message-content")).to_contain_text("最终建议")
     page.set_viewport_size({"width": 390, "height": 844})
     page.screenshot(path=tmp_path / "process-mobile.png")

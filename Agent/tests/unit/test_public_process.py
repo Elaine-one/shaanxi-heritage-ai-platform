@@ -109,6 +109,37 @@ def test_only_already_public_thinking_events_are_used_and_display_is_bounded():
     assert result['commentary'] == []
 
 
+def test_thinking_duration_accumulates_active_frames_and_skips_user_waiting():
+    base = datetime(2026, 12, 5, tzinfo=timezone.utc)
+
+    def stamped(rows):
+        return [RuntimeEvent(run_id='run', thread_id='thread', event_id=i + 1,
+            type=kind, timestamp=base + timedelta(seconds=offset), payload=payload)
+            for i, (kind, offset, payload) in enumerate(rows)]
+
+    rows = stamped([
+        ('thinking_delta', 0, {'text': '思考一'}),
+        ('thinking_delta', 8, {'text': '思考二'}),
+        ('interaction_request', 10, {}),           # 挂起等答 60s 不计入。
+        ('thinking_delta', 70, {'text': '思考三'}),
+        ('tool_call', 72, {'tool_call_id': 'one', 'name': 'lookup_travel_weather'}),
+        ('thinking_delta', 80, {'text': '思考四'}),  # 工具帧不清锚点：10s 计入。
+        ('content_delta', 82, {'text': '回答'}),
+    ])
+    result = output_presentation(rows, '回答')
+    # 8s（帧1→帧2）+ 0（挂起后首帧重新起算）+ 10s（跨工具间隔）= 18s。
+    assert result['thinking_duration_ms'] == 18000
+    assert result['thinking'] == '思考一思考二思考三思考四'
+
+
+def test_thinking_duration_is_zero_without_thinking_events():
+    rows = events([('content_delta', {'text': '回答'}),
+        ('tool_call', {'tool_call_id': 'one', 'name': 'query_heritage'}),
+        ('tool_result', {'tool_call_id': 'one', 'ok': True})])
+    result = output_presentation(rows, '回答')
+    assert result['thinking'] == '' and result['thinking_duration_ms'] == 0
+
+
 def test_presentation_is_persisted_without_rewriting_audited_text_or_duplicating_it():
     from types import SimpleNamespace
     from Agent.runtime.transcript_output import persist_visible_output

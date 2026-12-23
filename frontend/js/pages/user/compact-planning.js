@@ -508,38 +508,50 @@
             bubble.classList.add('is-streaming');
             row.id = 'planning-compact-streaming';
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
-            // /思考折叠行——默认折叠，靠末段首行预览 +
-            // 呼吸动画表示正在执行。首个增量到达前
-            // 整行隐藏（开关关闭时不投影思考，不留空行）。
+            // /思考折叠行——首个增量到达前整行隐藏（开关关闭时不投影
+            // 思考，不留空行）；首个增量到达即展开并实时更新正文，与
+            // 完整工作台同型。
             let thinkingText = '';
-            // 思考时长（首末 thinking_delta 跨度），终态归档作预览前缀。
-            let thinkingFirstAt = 0;
-            let thinkingLastAt = 0;
-            const thinking = buildThinkingRow();
+            // 思考时长 = 思考帧净活跃累计：Ask 挂起等答的间隔不计入
+            // （question() 时结转 thinkingLastSeenAt），与已用时同口径，
+            // 避免"思考耗时大于处理耗时"的口径矛盾。
+            let thinkingActiveMs = 0;
+            let thinkingLastSeenAt = 0;
+            let thinking = buildThinkingRow();
             thinking.row.classList.add('is-running');
             thinking.row.style.display = 'none';
             // 工具活动行：长工具调用期间顶住“界面没动静”的观感。
-            const activityRow = document.createElement('div');
-            activityRow.className = 'activity-row';
-            activityRow.style.display = 'none';
-            const activityIcon = document.createElement('i');
-            activityIcon.className = 'process-icon fa-solid fa-circle-notch fa-spin';
-            activityIcon.setAttribute('aria-hidden', 'true');
-            const activityLabel = document.createElement('span');
-            activityLabel.className = 'process-label';
-            activityRow.append(activityIcon, activityLabel);
+            // Ask 挂起恢复会重建对话行，这里以构建函数统一形态，恢复时
+            // 连同活动/等待行一起重建，闭包引用始终指向在册节点。
+            const buildActivityRow = () => {
+                const rowEl = document.createElement('div');
+                rowEl.className = 'activity-row';
+                rowEl.style.display = 'none';
+                const iconEl = document.createElement('i');
+                iconEl.className = 'process-icon fa-solid fa-circle-notch fa-spin';
+                iconEl.setAttribute('aria-hidden', 'true');
+                const labelEl = document.createElement('span');
+                labelEl.className = 'process-label';
+                rowEl.append(iconEl, labelEl);
+                return { row: rowEl, label: labelEl };
+            };
+            let { row: activityRow, label: activityLabel } = buildActivityRow();
             const inflightCalls = new Set();
             // 首个思考/工具/正文信号到达前的即时等待反馈：避免长请求期间
             // 只剩头像和空白区域，让用户知道请求已开始。
-            const waitingRow = document.createElement('div');
-            waitingRow.className = 'planning-compact-waiting';
-            const waitingSpinner = document.createElement('span');
-            waitingSpinner.className = 'planning-compact-spinner';
-            waitingSpinner.setAttribute('aria-hidden', 'true');
-            const waitingLabel = document.createElement('span');
+            const buildWaitingRow = () => {
+                const rowEl = document.createElement('div');
+                rowEl.className = 'planning-compact-waiting';
+                const spinnerEl = document.createElement('span');
+                spinnerEl.className = 'planning-compact-spinner';
+                spinnerEl.setAttribute('aria-hidden', 'true');
+                const labelEl = document.createElement('span');
+                labelEl.textContent = waitingBase;
+                rowEl.append(spinnerEl, labelEl);
+                return { row: rowEl, label: labelEl };
+            };
             const waitingBase = '正在回复…';
-            waitingLabel.textContent = waitingBase;
-            waitingRow.append(waitingSpinner, waitingLabel);
+            let { row: waitingRow, label: waitingLabel } = buildWaitingRow();
             const clearWaiting = () => { waitingRow.remove(); };
             bubble.before(thinking.row);
             bubble.before(activityRow);
@@ -643,12 +655,20 @@
                     bubble.textContent = raw;
                 }
                 clearWaiting();
-                // ask_user 前的可见正文本身就是助手消息，转为普通消息保留。
+                // 挂起间隔不计入思考时长：结转后恢复期首个思考帧重新起算。
+                thinkingLastSeenAt = 0;
+                // ask_user 前的可见正文本身就是助手消息，转为普通消息保留；
+                // 无正文但有思考留档时同样保留（挂起前的思考仍可展开查看）。
                 if (bubble.textContent) {
                     row.classList.remove('is-streaming'); row.removeAttribute('id');
                     bubble.classList.remove('is-streaming');
                     row.dataset.transcriptRole = 'assistant';
                     row.dataset.transcriptContent = bubble.textContent;
+                } else if (thinking.body.textContent) {
+                    row.classList.remove('is-streaming'); row.removeAttribute('id');
+                    bubble.classList.remove('is-streaming');
+                    thinking.row.classList.remove('is-running');
+                    thinking.row.open = false;
                 } else row.remove();
                 state.pendingQuestion?.destroy();
                 const cardBox = document.createElement('div');
@@ -693,6 +713,23 @@
                         row.id = 'planning-compact-streaming';
                         row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
                         bubble.classList.add('is-streaming'); box.append(row);
+                        // 恢复后的思考/活动/等待行随之重建：已累计思考保持
+                        // 全量视图，新增量继续实时追加（与完整工作台同型）。
+                        thinking = buildThinkingRow();
+                        thinking.row.classList.add('is-running');
+                        if (thinkingText) {
+                            thinking.row.style.display = '';
+                            const line = firstLineOfLastParagraph(thinkingText);
+                            thinking.preview.textContent = line;
+                            thinking.dot.style.display = line ? '' : 'none';
+                            thinking.body.textContent = thinkingText;
+                        } else thinking.row.style.display = 'none';
+                        ({ row: activityRow, label: activityLabel } = buildActivityRow());
+                        ({ row: waitingRow, label: waitingLabel } = buildWaitingRow());
+                        bubble.before(thinking.row);
+                        bubble.before(activityRow);
+                        bubble.before(waitingRow);
+                        thinkingLastSeenAt = 0;
                         state.setSendBusy?.(true);
                         $('planning-compact-input').disabled = false;
                         $('planning-compact-status').textContent = '正在回复…';
@@ -716,13 +753,27 @@
                 if (!isCurrent()) return;
                 const p = accept(event);
                 if (p && typeof p.text === 'string' && p.text) {
-                    // 与完整工作台一致：流式期间只累计，不把内部思考正文或
-                    // 首行预览直接展示在过程中；终态归档为默认折叠的思考行。
+                    // 与完整工作台一致：运行期实时更新思考行（首帧自动展开，
+                    // 可随时收起）；挂起等答的间隔不计入思考时长。正文限高
+                    // 内滚，贴近底部时跟随最新，用户向上阅读时不打断。
                     clearWaiting();
                     thinkingText += p.text;
                     const now = Date.now();
-                    if (!thinkingFirstAt) thinkingFirstAt = now;
-                    thinkingLastAt = now;
+                    if (thinkingLastSeenAt) thinkingActiveMs += now - thinkingLastSeenAt;
+                    thinkingLastSeenAt = now;
+                    if (thinking.row.style.display === 'none') {
+                        thinking.row.style.display = '';
+                        thinking.row.open = true;
+                    }
+                    const line = firstLineOfLastParagraph(thinkingText);
+                    thinking.preview.textContent = line;
+                    thinking.dot.style.display = line ? '' : 'none';
+                    thinking.body.textContent = thinkingText;
+                    if (thinking.row.open) {
+                        const stick = thinking.body.scrollTop + thinking.body.clientHeight
+                            >= thinking.body.scrollHeight - 24;
+                        if (stick) thinking.body.scrollTop = thinking.body.scrollHeight;
+                    }
                 }
             });
             es.addEventListener('content_delta', (event) => {
@@ -767,7 +818,7 @@
             });
             const settled = () => ({
                 thinkingText,
-                thinkingDurationMs: thinkingFirstAt ? thinkingLastAt - thinkingFirstAt : 0,
+                thinkingDurationMs: thinkingActiveMs,
             });
             // Transport loss is not a Run result: read the authoritative Run
             // status before settling the waiting Promise.
@@ -879,6 +930,16 @@
         }
         return run?.code || null;
     }
+    // 刷新恢复的思考行预览与完整工作台同口径：净活跃时长 + 截断提示。
+    function thinkingRowPreviewText(presentation) {
+        const duration = window.AgentProcess
+            ? window.AgentProcess.duration(presentation?.thinking_duration_ms) : '';
+        const parts = [];
+        if (duration && duration !== '0 秒') parts.push(duration);
+        parts.push('查看思考过程');
+        if (presentation?.thinking_truncated) parts.push('部分内容已省略');
+        return parts.join(' · ');
+    }
     // 持久化过程摘要（与完整工作台同源）：把 provenance.presentation 还原
     // 为可展开的过程行（工具活动/思考/耗时）；失败通知上的摘要排在通知下方。
     function paintCompactPresentation(node, bubble, content, presentation) {
@@ -897,8 +958,7 @@
             const thinking = buildThinkingRow();
             thinking.row.open = false;
             thinking.body.textContent = presentation.thinking;
-            thinking.preview.textContent = presentation.thinking_truncated
-                ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
+            thinking.preview.textContent = thinkingRowPreviewText(presentation);
             process.body.prepend(thinking.row);
         }
         process.finish(presentation.status || 'completed', presentation.elapsed_ms);
@@ -962,8 +1022,7 @@
                             const thinking = buildThinkingRow();
                             thinking.row.open = false;
                             thinking.body.textContent = presentation.thinking;
-                            thinking.preview.textContent = presentation.thinking_truncated
-                                ? '查看思考过程 · 部分内容已省略' : '查看思考过程';
+                            thinking.preview.textContent = thinkingRowPreviewText(presentation);
                             process.body.prepend(thinking.row);
                         }
                         process.finish(presentation.status || 'failed', presentation.elapsed_ms);

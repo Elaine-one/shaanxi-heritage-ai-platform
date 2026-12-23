@@ -57,7 +57,22 @@ def output_presentation(events, content, *, offset=0, length=None, status="compl
             continue
         duration += max(0, int(
             (current.timestamp - previous.timestamp).total_seconds() * 1000))
+    # 思考时长与 elapsed_ms 同口径：思考帧之间的净活跃累计，Ask 挂起
+    # 间隔不计入（挂起前后的思考帧不跨挂起相加）。工具帧不清累计锚点，
+    # 思考与工具交替阶段的间隔照常计入（与前端流式累计一致）。
+    thinking_duration = 0
+    last_thinking_at = None
+    for event in used_events:
+        if event.type is EventType.INTERACTION_REQUEST:
+            last_thinking_at = None
+            continue
+        if event.type is EventType.THINKING_DELTA:
+            if last_thinking_at is not None:
+                thinking_duration += max(0, int(
+                    (event.timestamp - last_thinking_at).total_seconds() * 1000))
+            last_thinking_at = event.timestamp
     text = "".join(thinking)
     return {"version": 1, "commentary": ranges, "tools": list(tools.values()),
             "thinking": text[:32000], "thinking_truncated": len(text) > 32000,
+            "thinking_duration_ms": thinking_duration,
             "elapsed_ms": duration, "status": status}

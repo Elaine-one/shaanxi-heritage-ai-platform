@@ -232,7 +232,7 @@
 @media (prefers-reduced-motion: reduce) {
     .thinking-row.is-running > summary { animation: none; }
 }
-.thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+.thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
 /* 工具活动行：与思考行同高度的进行中提示。 */
 .activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
 
