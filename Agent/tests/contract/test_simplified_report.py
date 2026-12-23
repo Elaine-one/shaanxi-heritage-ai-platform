@@ -1900,7 +1900,7 @@ def test_route_map_labels_stay_inside_viewbox_and_wrap_naturally():
     ])
     import re
     view = re.search(r'viewBox="0 0 (\d+) (\d+)"', svg)
-    width, height = int(view.group(1)), int(view.group(2))
+    height = int(view.group(2))
     ys = [float(y) for y in re.findall(r'<tspan x="[0-9.]+" y="(-?[0-9.]+)">', svg)]
     assert ys and min(ys) >= 14 and max(ys) <= height - 6
     lines2, _ = _svg_label({"day": 2, "theme": "六营村凤翔泥塑手作体验 + 凤翔区博物馆", "items": []})
@@ -3181,9 +3181,10 @@ def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
 
 
 def test_complete_label_and_distance_rounding_do_not_overclaim():
-    from Agent.orchestration.simplified_report import (
-        _ASSESSMENT_LABELS, _format_distance, assessment_label,
+    from Agent.domain.plan_artifacts.report_operation import (
+        _ASSESSMENT_LABELS, assessment_label,
     )
+    from Agent.orchestration.simplified_report import _format_distance
     assert _ASSESSMENT_LABELS["complete"] == "行程攻略 · 内容已保存"
     assert "最终" not in _ASSESSMENT_LABELS["complete"]
     assert assessment_label("complete", "draft") == "意向预览 · 内容已保存"

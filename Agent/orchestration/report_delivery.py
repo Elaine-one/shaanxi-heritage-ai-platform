@@ -13,7 +13,9 @@ from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.itinerary.working_plan import (
     classify_findings, delivery_status, finding_counts, working_snapshot,
 )
-from Agent.domain.plan_artifacts.report_operation import ReportGoal, public_operation
+from Agent.domain.plan_artifacts.report_operation import (
+    ReportGoal, assessment_label, public_operation,
+)
 from Agent.orchestration.magazine_report import (
     MAGAZINE_TEMPLATE_VERSION,
     render_magazine_report_html,
@@ -24,7 +26,6 @@ from Agent.orchestration.professional_report import (
 )
 from Agent.orchestration.simplified_report import (
     point_route_durations,
-    assessment_label,
     commentary_snapshot,
     edit_commentary,
     assess_report as assess_simplified_report,

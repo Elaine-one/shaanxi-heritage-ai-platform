@@ -66,14 +66,38 @@ class ReportGoal(Value):
     edit_outcome: Literal["applied", "already_satisfied"] | None = None
 
 
+_ASSESSMENT_LABELS = {
+    "complete": "行程攻略 · 内容已保存",
+    "partial": "预览 · 部分安排待补齐",
+    "needs_decision": "预览 · 需要先确认",
+}
+
+
+def assessment_label(assessment: str, purpose: str | None = None) -> str:
+    """状态标签同时表达用途（意向/出行）与保存完整性，避免互相矛盾。
+
+    draft 永远是“意向预览”（完整也不叫最终攻略）；executable 仅在
+    complete 时叫“最终攻略”，partial/needs_decision 仍是待补齐/待确认。
+    """
+    assessment = str(assessment or "")
+    if assessment not in {"complete", "partial", "needs_decision"}:
+        return _ASSESSMENT_LABELS.get(assessment, assessment)
+    if purpose == "draft":
+        prefix = "意向预览"
+    elif purpose == "executable":
+        prefix = "最终攻略" if assessment == "complete" else "出行攻略"
+    else:
+        prefix = "行程攻略" if assessment == "complete" else "预览"
+    suffix = {"complete": "内容已保存",
+              "partial": "部分安排待补齐",
+              "needs_decision": "需要先确认"}[assessment]
+    return f"{prefix} · {suffix}"
+
+
 def _public_assessment_label(assessment, purpose) -> str | None:
     if not assessment:
         return None
-    try:
-        from Agent.orchestration.simplified_report import assessment_label
-        return assessment_label(str(assessment), purpose)
-    except Exception:  # noqa: BLE001 — 投影失败时退回原始 assessment，不伪造标签
-        return str(assessment)
+    return assessment_label(str(assessment), purpose)
 
 
 def public_operation(record: dict) -> dict:

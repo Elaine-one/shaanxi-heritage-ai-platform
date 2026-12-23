@@ -25,7 +25,7 @@ from Agent.orchestration.professional_report import (
     _route_summary,
     _supplementary_html,
 )
-from Agent.orchestration.simplified_report import assessment_label
+from Agent.domain.plan_artifacts.report_operation import assessment_label
 
 MAGAZINE_TEMPLATE_VERSION = "travel-magazine-1"
 MAGAZINE_TEMPLATE_PATH = (

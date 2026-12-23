@@ -19,11 +19,11 @@ from Agent.domain.research.fact_credibility import (
     UNVERIFIED_NUMBER_PLACEHOLDER,
     UNVERIFIED_PROTECTION_PLACEHOLDER,
 )
+from Agent.domain.plan_artifacts.report_operation import assessment_label
+from Agent.orchestration.report_html import _markdown_html
 from Agent.orchestration.simplified_report import (
     _human_value,
-    _markdown_html,
     _requirement_value,
-    assessment_label,
     ReportSections,
     route_coverage_summary,
 )

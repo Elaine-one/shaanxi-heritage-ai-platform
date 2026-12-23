@@ -24,6 +24,7 @@ from Agent.core.contracts import (
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
 from Agent.domain.itinerary.activity_plan import ActivityPlan
+from Agent.domain.plan_artifacts.report_operation import assessment_label
 from Agent.orchestration.knowledge_answer import KnowledgeAnswer
 from Agent.orchestration.professional_report import (
     professional_report_script_csp_source,
@@ -788,11 +789,7 @@ def _report_assessment_label(assessment, metadata) -> str | None:
     metadata = metadata or {}
     if metadata.get("assessment_label"):
         return metadata["assessment_label"]
-    try:
-        from Agent.orchestration.simplified_report import assessment_label
-        return assessment_label(str(assessment), metadata.get("purpose"))
-    except Exception:  # noqa: BLE001
-        return str(assessment)
+    return assessment_label(str(assessment), metadata.get("purpose"))
 
 
 def _fallback_issue_counts(deps: CanonicalDeps, actor: str, thread_id: str, plan):
