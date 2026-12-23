@@ -14,14 +14,15 @@ from typing import Literal
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode
-from Agent.domain.research.fact_credibility import sanitize_heritage_evidence_text
+from shared.fact_policy import sanitize_heritage_evidence_text
 from shared.fact_policy import credibility_metadata_for_payload
 from Agent.knowledge.protocols import KnowledgeEvidence, KnowledgeRetrieval
 from Agent.runtime.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryUsage, BoundedAuxiliaryGateway
 from Agent.runtime.context_binding import retrieve_run_knowledge_result
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.model import RuntimeModel
 from Agent.runtime.model_capabilities import model_capabilities, resolve_provider_output_tokens
+from Agent.observability.ops_log import record_ops_run
 from Agent.runtime.profile import heritage_qa_policy
 
 
@@ -158,8 +159,6 @@ def _record_receipt(receipt: dict) -> None:
     _LOG.info("knowledge_answer receipt %s", safe)
     # 追加写运维 JSONL(compose 进程的日志根级别为 WARNING,INFO 会被 handler
     # 丢弃;ops_log 自带落盘且失败自兜底,工程师按日回查文件即可)。
-    from Agent.scripts.ops_log import record_ops_run
-
     record_ops_run("knowledge_answer", safe)
 
 

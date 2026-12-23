@@ -20,7 +20,7 @@ from Agent.orchestration.simplified_report import (
     build_trip_facts,
     parse_commentary,
 )
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     UNVERIFIED_INHERITORS_PLACEHOLDER,
     UNVERIFIED_NUMBER_PLACEHOLDER,
 )

@@ -10,7 +10,7 @@ from Agent.runtime import (ControlledLoop, HarnessRuntimeError, ModelResponse,
                            RuntimeEventProjector, ToolExecutor)
 from Agent.runtime.checkpoint import open_sqlite_checkpointer
 from Agent.runtime.checkpoint_journal import SqliteToolExecutionJournal
-from Agent.tests.e2e.browser_e2e_support import authorized_components, isolated_db_env
+from Agent.tests.support.e2e_support import authorized_components, isolated_db_env
 from Agent.tests.fixtures.completion_recovery_worker import harness as build_harness
 
 

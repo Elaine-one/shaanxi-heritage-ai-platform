@@ -35,7 +35,7 @@ from Agent.orchestration.simplified_report import (
     parse_commentary as parse_simplified_commentary,
     supplementary_conflicts as detect_supplementary_conflicts,
 )
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.events import RuntimeEventProjector
 
 _LOG = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from inspect import signature
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.runtime.tools import AsyncTool
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.research.projection import project_record, encoded, heritage_ids
 
 RESEARCH_TOOL = "read_thread_research"

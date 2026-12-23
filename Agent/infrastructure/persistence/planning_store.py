@@ -26,7 +26,7 @@ from contextlib import contextmanager
 
 from pydantic import ValidationError
 
-from Agent.core.contracts import ErrorCode, utc_now
+from Agent.core.contracts import ErrorCode, StorageDataError, utc_now
 from Agent.domain.planning_draft.planning import (
     FavoritePreference,
     PlanningDraft,
@@ -34,7 +34,7 @@ from Agent.domain.planning_draft.planning import (
     PlanningRequirements,
     validate_status_transition,
 )
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 from .connection import PersistenceConnectionPool
 
@@ -49,16 +49,6 @@ _DRAFT_COLUMNS = (
     "draft_id, thread_id, actor_user_id, status, requirements, "
     "manual_preferences, favorite_snapshot, version, created_at, updated_at"
 )
-
-
-class StorageDataError(HarnessRuntimeError):
-    """仓储存量行数据反序列化失败（存储数据损坏/旧词表残留）。
-
-    这是**存储数据错误**通道，不是请求校验：payload 恒为 500 ``TOOL_ERROR``
-    固定安全文案（见 ``api_v1.errors`` 专属 handler），不得伪装成 422
-    ``VALIDATION_ERROR``。列表读取逐行隔离跳过坏行；单行读取按本错误
-    整读失败。
-    """
 
 
 @contextmanager

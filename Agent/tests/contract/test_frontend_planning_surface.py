@@ -273,7 +273,7 @@ def test_c16_streaming_bubble_markup_and_styles_aligned():
     assert "streaming-hint" in workbench_js and "is-streaming" in workbench_js
     css = _read(FRONTEND / "css" / "pages" / "agent-workbench.css")
     assert ".streaming-hint" in css and ".is-streaming" in css
-    compact_css = _read(FRONTEND / "css" / "agent" / "compact-planning.css")
+    compact_css = _read(FRONTEND / "css" / "pages" / "user" / "compact-planning.css")
     assert "is-streaming" in compact_css
 
 
@@ -525,7 +525,7 @@ def test_c19_workbench_sheets_define_every_bare_custom_property():
 
 # ── 个人中心白框等高（六个 tab 同高）─────────────────────────────────────
 
-COMPACT_CSS = FRONTEND / "css" / "agent" / "compact-planning.css"
+COMPACT_CSS = FRONTEND / "css" / "pages" / "user" / "compact-planning.css"
 
 
 def _strip_comments(source: str) -> str:

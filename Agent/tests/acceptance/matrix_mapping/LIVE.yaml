@@ -66,7 +66,7 @@ entries:
     target: Agent/tests/integration/test_canonical_persistent_e2e.py
     assertion: 真实 MySQL 与临时 SQLite 重建读回：revision/Artifact/业务结果/事件关联持久，只有合成数据被清理
     current: covered
-    evidence: test_restart_rebuild_readback_via_api（test_canonical_persistent_e2e.py:337，隔离 MySQL 重建读回）+ test_mysql_persistence.py 25 项（回放序、版本单调、跨线程隔离）；e2e 层临时 SQLite 重建恢复由 browser_e2e_support fixture + test_first_load_and_explicit_refresh_recovery 承载；隔离门 211 passed/8 skipped 记录（实施记录 2026-10-25 final3）
+    evidence: test_restart_rebuild_readback_via_api（test_canonical_persistent_e2e.py:337，隔离 MySQL 重建读回）+ test_mysql_persistence.py 25 项（回放序、版本单调、跨线程隔离）；e2e 层临时 SQLite 重建恢复由 e2e_support fixture + test_first_load_and_explicit_refresh_recovery 承载；隔离门 211 passed/8 skipped 记录（实施记录 2026-10-25 final3）
     note: LIVE 组内可离线复现项，按 README 归 contract/integration 门（integration 需显式隔离凭据，不进默认门）
   - id: LIVE-10
     carrier: live

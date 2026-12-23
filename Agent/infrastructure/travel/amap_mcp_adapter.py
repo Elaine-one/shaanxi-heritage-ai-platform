@@ -89,7 +89,7 @@ from Agent.domain.itinerary.travel_planning import (
     validate_transport_mode,
 )
 from Agent.infrastructure.travel.amap_mcp_client import AmapMcpClient
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "AmapMcpDistanceAdapter",

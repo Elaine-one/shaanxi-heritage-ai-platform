@@ -35,7 +35,7 @@ WORKBENCH_JS = FRONTEND / "js" / "pages" / "agent-workbench.js"
 COMPACT_JS = FRONTEND / "js" / "pages" / "user" / "compact-planning.js"
 PLANNING_JS = FRONTEND / "js" / "pages" / "planning-draft.js"
 WORKBENCH_CSS = FRONTEND / "css" / "pages" / "agent-workbench.css"
-COMPACT_CSS = FRONTEND / "css" / "agent" / "compact-planning.css"
+COMPACT_CSS = FRONTEND / "css" / "pages" / "user" / "compact-planning.css"
 PROFILE_JS = FRONTEND / "js" / "pages" / "user" / "profile.js"
 ASSISTANT_MD = FRONTEND / "lib" / "assistant-markdown.js"
 

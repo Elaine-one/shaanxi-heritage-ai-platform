@@ -98,7 +98,7 @@ class TestLoadDevTravelGeneration:
     def test_resolves_bundle_with_geocoding(self):
         bundle = dev_server._load_dev_travel_generation({
             "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": (
-                "Agent.tests.e2e.browser_e2e_support:"
+                "Agent.tests.support.e2e_support:"
                 "build_fake_travel_providers"
             ),
         })
@@ -231,7 +231,7 @@ class TestDevHeritageReadToolsWiring:
         app, composition, client = build_dev_composition({
             **_BASE_ENV, **self._FULL,
             "AGENT_DEV_TRAVEL_PROVIDER_FACTORY": (
-                "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers"
+                "Agent.tests.support.e2e_support:build_fake_travel_providers"
             ),
         })
         try:

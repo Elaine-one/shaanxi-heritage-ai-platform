@@ -12,13 +12,13 @@ from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_
 from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
 from Agent.domain.itinerary.travel_planning import rank_by_distance
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     project_graph_people,
     credibility_metadata_for_payload,
     sanitize_heritage_payload,
 )
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 from Agent.tools import ReadToolBundle
 

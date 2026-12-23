@@ -119,7 +119,7 @@ def _planning_snapshot_provider(planning_store, plan_store):
         planning_completion_gap,
         working_snapshot,
     )
-    from Agent.runtime.errors import HarnessRuntimeError
+    from Agent.core.contracts import HarnessRuntimeError
     from Agent.runtime.stage_journal import digest
 
     def snapshot(thread_id, actor_user_id):
@@ -190,7 +190,7 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
         working: list[str] = []
         if plan_store is not None:
             from Agent.domain.itinerary.working_plan import working_snapshot, working_view
-            from Agent.runtime import HarnessRuntimeError
+            from Agent.core.contracts import HarnessRuntimeError
             try:
                 snapshot = working_snapshot(
                     planning_store, plan_store, thread_id, actor_user_id)

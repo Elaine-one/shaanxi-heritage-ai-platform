@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from Agent.scripts import ops_log
+from Agent.observability import ops_log
 from Agent.scripts import prune_graph_legacy_user_nodes as prune
 from Agent.scripts import prune_graph_stale_near_relations as prune_near
 from Agent.scripts import sync_heritage_corpus as corpus

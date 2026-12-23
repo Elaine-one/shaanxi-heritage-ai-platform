@@ -22,7 +22,7 @@ from Agent.runtime.tools import AsyncTool
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.tools.execution_history import build_execution_history_reader
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
-from Agent.tests.e2e import browser_e2e_support as support
+from Agent.tests.support import e2e_support as support
 from Agent.tests.evaluation.harness_context_live import ledger_snapshot
 from Agent.threads.models import ThreadMetadata
 

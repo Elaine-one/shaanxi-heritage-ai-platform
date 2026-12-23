@@ -16,7 +16,7 @@ from Agent.domain.itinerary.activity_plan import (
     lodging_coverage,
 )
 from Agent.domain.planning_draft.planning import compute_readiness, planning_missing_labels
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 
 def _error(code, message):

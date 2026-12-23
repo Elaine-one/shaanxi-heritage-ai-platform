@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     UNVERIFIED_INHERITORS_PLACEHOLDER,
     UNVERIFIED_NUMBER_PLACEHOLDER,
     UNVERIFIED_PROTECTION_PLACEHOLDER,

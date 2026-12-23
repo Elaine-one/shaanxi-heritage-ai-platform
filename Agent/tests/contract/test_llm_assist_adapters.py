@@ -17,7 +17,7 @@ import json
 import pytest
 
 from Agent.domain.itinerary.travel_planning import LocationPrecision, LocationRef, LocationSource
-from Agent.infrastructure.llm import ModelStreamTextCompleter, ModelTextCompleter
+from Agent.runtime.text_completer import ModelStreamTextCompleter, ModelTextCompleter
 from Agent.runtime.model_provider import ModelCallResult
 from _travel_planning_fakes import make_location
 

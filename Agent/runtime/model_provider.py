@@ -46,7 +46,8 @@ from Agent.core.contracts.limits import (
     validate_context_window,
 )
 from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
-from Agent.runtime.errors import HarnessRuntimeError, wall_clock_deadline_error
+from Agent.core.contracts import HarnessRuntimeError
+from Agent.runtime.errors import wall_clock_deadline_error
 from Agent.runtime.loop.model_history import decode_history_messages
 from Agent.runtime.token_estimation import estimate_wire_tokens  # 单一实现，本模块再导出
 from Agent.runtime.model import (

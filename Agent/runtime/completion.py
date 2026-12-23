@@ -3,7 +3,7 @@ import json
 import logging
 
 from Agent.core.contracts import ErrorCode, RunStatus
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 _LOG = logging.getLogger(__name__)
 _FIELDS = frozenset({"operation_id", "business_outcome", "assessment", "resume_kind"})

@@ -21,7 +21,7 @@ from pathlib import Path
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.persistence.config import load_persistence_config
 from Agent.infrastructure.persistence.connection import PersistenceConnectionPool
-from Agent.scripts.ops_log import record_ops_run
+from Agent.observability.ops_log import record_ops_run
 
 COMMAND = "audit-runtime-lifecycle"
 DEFAULT_CHECKPOINT_DB = "Agent/data/runtime/checkpoint.db"

@@ -31,7 +31,7 @@ import sqlite3
 
 from langgraph.store.sqlite.aio import AsyncSqliteStore
 
-from Agent.runtime.checkpoint import CHECKPOINT_DB_ENV
+from Agent.core.contracts.limits import CHECKPOINT_DB_ENV
 
 __all__ = ["ManagedAsyncSqliteStore", "default_user_memory_db"]
 

@@ -28,7 +28,7 @@ from Agent.domain.itinerary.travel_planning import (
     WeatherWindow,
     provider_unavailable_error,
 )
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = ["OpenMeteoWeatherAdapter"]
 

@@ -33,7 +33,8 @@ from .enums import (
     RunStatus,
     ThreadStatus,
 )
-from .errors import HarnessError, HarnessRuntimeError, http_status_for
+from .errors import HarnessError, HarnessRuntimeError, StorageDataError, http_status_for
+from .evidence import EvidenceStatus, KnowledgeEvidence
 from .events import RuntimeEvent, utc_now
 from .identities import (
     ID_PATTERN,
@@ -49,6 +50,7 @@ from .identities import (
     validate_id,
 )
 from .limits import (
+    CHECKPOINT_DB_ENV,
     RUNTIME_LIMIT_ENV_KEYS,
     RuntimeLimitsConfig,
     RuntimeLimitsError,
@@ -56,6 +58,7 @@ from .limits import (
     load_runtime_limits,
     validate_runtime_limits,
 )
+from .memory import UserMemoryFact
 from .memory_impl import InMemoryCheckpointProvider, InMemoryRuntimeEventStore
 from .protocols import (
     CheckpointProvider,
@@ -80,7 +83,12 @@ __all__ = [
     # 错误
     "HarnessError",
     "HarnessRuntimeError",
+    "StorageDataError",
     "http_status_for",
+    "EvidenceStatus",
+    "KnowledgeEvidence",
+    "UserMemoryFact",
+    "CHECKPOINT_DB_ENV",
     # 事件
     "RuntimeEvent",
     "utc_now",

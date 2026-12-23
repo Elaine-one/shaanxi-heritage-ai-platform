@@ -16,7 +16,7 @@ import argparse
 import json
 from pathlib import Path
 
-from Agent.scripts.ops_log import record_ops_run
+from Agent.observability.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
 

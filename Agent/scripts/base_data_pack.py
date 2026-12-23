@@ -60,7 +60,7 @@ from Agent.knowledge.base_data_pack import (
     verify_four_way,
 )
 from Agent.knowledge.heritage_source import open_read_only_heritage_connection
-from Agent.scripts.ops_log import record_ops_run
+from Agent.observability.ops_log import record_ops_run
 from Agent.scripts.sync_heritage_corpus import (
     DEFAULT_CORPUS_DESCRIPTION, DEFAULT_CORPUS_TITLE, DEFAULT_LICENSE,
 )

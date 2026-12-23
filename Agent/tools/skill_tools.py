@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.tool_discovery_index import TOOL_DISCOVERY_TERMS
 from Agent.runtime.tools import AsyncTool
 

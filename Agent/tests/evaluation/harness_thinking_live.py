@@ -17,7 +17,7 @@ from Agent.runtime import StartRunCommand, ToolExecutor
 from Agent.runtime.model_provider import build_canonical_production_model
 from Agent.runtime.tool_catalog import StaticToolCatalog
 from Agent.tests.api._identity_stub import SessionIdentityProviderStub
-from Agent.tests.e2e import browser_e2e_support as support
+from Agent.tests.support import e2e_support as support
 from Agent.tests.evaluation.harness_context_live import ledger_snapshot
 from Agent.tests.evaluation.c71_spend_quota import summarize_receipts
 from Agent.threads.models import ThreadMetadata

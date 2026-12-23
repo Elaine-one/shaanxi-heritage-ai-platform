@@ -39,7 +39,7 @@ import httpx
 from fastapi import Request
 
 from Agent.core.contracts import ErrorCode
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = ["SAFE_METHODS", "FORWARDABLE_HEADERS", "ActorIdentity",
            "IdentityProvider", "DjangoSessionIdentityProvider"]

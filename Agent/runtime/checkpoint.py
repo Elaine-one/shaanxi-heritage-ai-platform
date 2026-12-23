@@ -20,6 +20,7 @@ import asyncio
 import os
 from collections.abc import Mapping
 
+from Agent.core.contracts.limits import CHECKPOINT_DB_ENV
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 __all__ = [
@@ -29,10 +30,6 @@ __all__ = [
     "open_sqlite_checkpointer",
     "resolve_checkpoint_db",
 ]
-
-#: SQLite checkpoint 文件路径的环境变量名（未配置 = 内存 saver，仅测试/本地）
-CHECKPOINT_DB_ENV = "AGENT_CHECKPOINT_DB"
-
 
 def checkpoint_thread_id(run_id: str) -> str:
     """Run 的 checkpoint 线程标识（执行现场唯一键）。

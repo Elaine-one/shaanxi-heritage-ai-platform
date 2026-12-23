@@ -18,7 +18,7 @@ from langgraph.types import interrupt
 
 from Agent.core.contracts import ErrorCode
 
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from ..support import _answer_text
 from .adapter import ASK_USER_TOOL_NAME
 

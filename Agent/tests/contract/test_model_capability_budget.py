@@ -607,7 +607,7 @@ def test_run_summary_budget_includes_reasoning_reserve():
 
 
 def test_text_completers_apply_capability_output_budget():
-    from Agent.infrastructure.llm import ModelStreamTextCompleter, ModelTextCompleter
+    from Agent.runtime.text_completer import ModelStreamTextCompleter, ModelTextCompleter
 
     class Provider:
         capabilities = ModelCapabilities(
@@ -636,7 +636,7 @@ def test_text_completers_apply_capability_output_budget():
 
 @pytest.mark.parametrize("stream", [False, True])
 def test_text_completers_reject_truncated_output(stream):
-    from Agent.infrastructure.llm import ModelStreamTextCompleter, ModelTextCompleter
+    from Agent.runtime.text_completer import ModelStreamTextCompleter, ModelTextCompleter
 
     class TruncatedProvider:
         capabilities = ModelCapabilities(

@@ -14,7 +14,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.core.contracts import (
     ErrorCode,
     new_draft_id,

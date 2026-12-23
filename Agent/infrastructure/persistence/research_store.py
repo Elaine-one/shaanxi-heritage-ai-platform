@@ -6,7 +6,7 @@ from datetime import date
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode, utc_now
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 
 class MySqlThreadResearchStore:

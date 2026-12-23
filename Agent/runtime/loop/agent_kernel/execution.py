@@ -24,7 +24,7 @@ from typing import Any, Mapping, Sequence
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
 from Agent.runtime.auxiliary_model import AuxiliaryUsage
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
 from Agent.runtime.model_accounting import ModelUsageReceipts
 from Agent.runtime.run_context import ExecutionHistoryReader

@@ -1,7 +1,7 @@
 """Bounded model view, separate from immutable full research observations."""
 import json
 from Agent.core.contracts.immutable import unfreeze_json
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     credibility_metadata_for_payload,
     project_graph_people,
     sanitize_heritage_payload,

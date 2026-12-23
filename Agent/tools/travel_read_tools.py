@@ -4,9 +4,7 @@ Providers own credentials, transport and lifecycle. Tools accept place text, not
 invented coordinates, and never create or mutate a planning draft.
 """
 import re
-from dataclasses import asdict, is_dataclass
-from datetime import date, datetime, timedelta
-from enum import Enum
+from datetime import date, timedelta
 
 from Agent.core.contracts import (
     ErrorCode,
@@ -14,6 +12,7 @@ from Agent.core.contracts import (
     ToolDescriptor,
     utc_now,
 )
+from Agent.domain.itinerary.provider_serialization import serialize_provider_result
 from Agent.domain.itinerary.travel_planning import (
     LocationPrecision,
     LocationRef,
@@ -23,25 +22,6 @@ from Agent.domain.itinerary.travel_planning import (
 from Agent.domain.research.usability import coarse_route_endpoint
 from Agent.runtime.tools import AsyncTool
 from Agent.tools import ReadToolBundle
-
-
-def _public(value):
-    if is_dataclass(value):
-        return _public(asdict(value))
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, dict):
-        return {k: _public(v) for k, v in value.items() if k != "detail"}
-    if isinstance(value, (tuple, list)):
-        return [_public(v) for v in value]
-    return value
-
-
-def serialize_provider_result(value):
-    """provider 返回值 → 可持久化/可复核的普通结构（不含 provider detail）。"""
-    return _public(value)
 
 
 def _text(value, field):
@@ -119,7 +99,7 @@ def build_travel_read_tools(bundle):
         return fallback if (fallback.location is not None or fallback.candidates) else hinted
 
     def clarification(text, result):
-        return {"status": "needs_clarification", "resolution": _public(result),
+        return {"status": "needs_clarification", "resolution": serialize_provider_result(result),
                 "next_step": _clarification_step(text)}
 
     async def resolve(text):
@@ -151,7 +131,7 @@ def build_travel_read_tools(bundle):
                     details={"capability": capability}) from None
             except Exception:
                 raise provider_unavailable_error(details={"capability": capability}) from None
-            return {"queried_at": utc_now().isoformat(), "result": _public(result)}
+            return {"queried_at": utc_now().isoformat(), "result": serialize_provider_result(result)}
 
         tools.append(AsyncTool(ToolDescriptor(
             name=name, description=description,

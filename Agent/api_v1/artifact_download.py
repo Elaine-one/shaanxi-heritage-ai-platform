@@ -14,7 +14,7 @@ def artifact_download_filename(artifact) -> str:
         version_int = int(version) if version is not None else None
     except (TypeError, ValueError):
         version_int = None
-    from Agent.infrastructure.object_store import report_display_basename
+    from Agent.domain.plan_artifacts.report_naming import report_display_basename
     return report_display_basename(
         title=str(metadata.get("title") or "非遗旅行攻略"),
         created_at=str(getattr(artifact, "created_at", "") or ""),

@@ -41,7 +41,7 @@ from Agent.domain.itinerary.travel_planning import (
     validate_unavailable_capability,
 )
 from Agent.infrastructure.travel.amap_rate_limit import amap_request_slot
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = [
     "AmapMcpClient",

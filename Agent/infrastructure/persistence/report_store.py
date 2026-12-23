@@ -12,7 +12,7 @@ from Agent.core.contracts.identities import new_report_operation_id
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import (
     ReportGoal, REPORT_TERMINATION_REASONS, terminal_operation_outcome)
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 _LOG = logging.getLogger(__name__)
 

@@ -24,7 +24,7 @@ from Agent.domain.research.usability import (coordinate_for_name, record_evidenc
     route_observation_usable, route_precision_issue, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.tool_names import READ_WORKING_DRAFT
 from Agent.runtime.tools import AsyncTool
 

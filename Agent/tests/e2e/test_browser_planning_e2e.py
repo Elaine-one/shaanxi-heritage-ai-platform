@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from Agent.tests.e2e import browser_e2e_support as support
+from Agent.tests.support import e2e_support as support
 
 pytestmark = [
     pytest.mark.skipif(

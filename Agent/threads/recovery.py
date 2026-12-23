@@ -32,7 +32,7 @@ from pydantic import (
 from Agent.core.contracts import InMemoryCheckpointProvider, utc_now
 from Agent.core.contracts.protocols import CheckpointProvider, freeze_immutable_value
 
-from ._immutable import unfreeze_json
+from Agent.core.contracts.immutable import unfreeze_json
 
 __all__ = [
     "RecoveryState",

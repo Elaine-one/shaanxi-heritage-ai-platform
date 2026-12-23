@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from Agent.tests.e2e import browser_e2e_support as support  # noqa: E402
+from Agent.tests.support import e2e_support as support  # noqa: E402
 
 
 class _FakeCursor:

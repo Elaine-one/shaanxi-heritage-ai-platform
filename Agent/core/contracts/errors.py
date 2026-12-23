@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .enums import ErrorCode
 
-__all__ = ["HarnessError", "HarnessRuntimeError", "http_status_for"]
+__all__ = ["HarnessError", "HarnessRuntimeError", "StorageDataError", "http_status_for"]
 
 
 class HarnessError(BaseModel):
@@ -131,6 +131,16 @@ class HarnessRuntimeError(RuntimeError):
     @property
     def correlation_id(self) -> str | None:
         return self.error.correlation_id
+
+
+class StorageDataError(HarnessRuntimeError):
+    """仓储存量行数据反序列化失败（存储数据损坏/旧词表残留）。
+
+    这是**存储数据错误**通道，不是请求校验：payload 恒为 500 ``TOOL_ERROR``
+    固定安全文案（见 ``api_v1.errors`` 专属 handler），不得伪装成 422
+    ``VALIDATION_ERROR``。列表读取逐行隔离跳过坏行；单行读取按本错误
+    整读失败。
+    """
 
 
 def http_status_for(code: ErrorCode) -> int:

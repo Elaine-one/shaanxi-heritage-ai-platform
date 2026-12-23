@@ -5,7 +5,7 @@ import asyncio
 import json
 from typing import Mapping, Sequence
 
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.domain.itinerary.travel_planning import (
     HeritageProjectLocation, HeritageProjectProfile, HeritageQuerySpec,
     LocationPrecision, LocationSource, validate_heritage_id, validate_media_path,

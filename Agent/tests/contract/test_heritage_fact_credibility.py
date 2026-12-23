@@ -2,7 +2,7 @@
 """非遗名录事实可信度降级：通用规则测试（不绑定具体项目/正确编号）。"""
 from __future__ import annotations
 
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     FACT_CREDIBILITY_NOTE,
     UNVERIFIED_INHERITORS_PLACEHOLDER,
     UNVERIFIED_NUMBER_PLACEHOLDER,
@@ -159,7 +159,7 @@ def test_projection_metadata_detects_conflict_within_same_project():
 
 
 def test_payload_metadata_does_not_treat_different_projects_as_conflict():
-    from Agent.domain.research.fact_credibility import credibility_metadata_for_payload
+    from shared.fact_policy import credibility_metadata_for_payload
 
     meta = credibility_metadata_for_payload([
         {"heritage_id": "heritage-1", "name": "项目甲", "history": "编号VIII-8"},

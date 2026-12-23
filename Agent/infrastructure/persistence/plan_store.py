@@ -19,7 +19,7 @@ import json
 from Agent.core.contracts import RevisionStatus
 from Agent.core.contracts.protocols import unfreeze_json
 from Agent.domain.plan_artifacts.plan import Plan, PlanRevision
-from Agent.runtime import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.core.contracts import ErrorCode
 
 from .connection import PersistenceConnectionPool

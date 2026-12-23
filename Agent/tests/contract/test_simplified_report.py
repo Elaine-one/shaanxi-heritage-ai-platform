@@ -8,7 +8,7 @@ import pytest
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import CoreRequirement, ReportGoal
-from Agent.domain.research.fact_credibility import UNVERIFIED_INHERITORS_PLACEHOLDER
+from shared.fact_policy import UNVERIFIED_INHERITORS_PLACEHOLDER
 from Agent.orchestration.professional_report import (
     PROFESSIONAL_REPORT_SCRIPT,
     PROFESSIONAL_TEMPLATE_PATH,

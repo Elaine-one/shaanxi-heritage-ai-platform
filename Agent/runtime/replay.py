@@ -313,7 +313,7 @@ class ReplayModel:
 
         if self._cursor >= len(self._records):
             from Agent.core.contracts import ErrorCode
-            from Agent.runtime.errors import HarnessRuntimeError
+            from Agent.core.contracts import HarnessRuntimeError
 
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
@@ -402,7 +402,7 @@ class ReplayToolExecutor:
 
     async def execute_one(self, call: Any, **kwargs: Any):
         from Agent.core.contracts import ErrorCode
-        from Agent.runtime.errors import HarnessRuntimeError
+        from Agent.core.contracts import HarnessRuntimeError
         from Agent.runtime.tools import ToolResult
 
         descriptor = self._inner.get_descriptor(getattr(call, "name", ""))

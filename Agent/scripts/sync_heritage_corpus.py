@@ -28,7 +28,7 @@ import json
 import sys
 from pathlib import Path
 
-from Agent.scripts.ops_log import record_ops_run
+from Agent.observability.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.persistence.composition import build_persistence_from_env
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore

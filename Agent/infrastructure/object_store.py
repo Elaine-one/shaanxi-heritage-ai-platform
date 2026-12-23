@@ -2,11 +2,16 @@
 """私有报告对象存储。新报告正文由对象存储提供，数据库保存版本与编辑源。"""
 
 import io
-import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from threading import Lock
 import urllib3
 from typing import Mapping, Protocol, runtime_checkable
+
+from Agent.domain.plan_artifacts.report_naming import (
+    beijing_date_text,
+    report_display_basename,
+    report_title_slug,
+)
 
 __all__ = [
     "DEFAULT_BUCKET",
@@ -27,12 +32,6 @@ DEFAULT_BUCKET = "heritage-reports"
 #: 归档目录名（对象键首段；管理员在 MinIO 控制台按此目录查阅）。
 ARCHIVE_ROOT = "出行报告"
 
-#: 用户下载/归档文件名共用的标题净化：Windows/对象键禁用字符与控制符
-#: 一律替换为 ``_``，空白折叠，首尾装饰符去除，超长截断（保持简洁可读）。
-_TITLE_FORBIDDEN = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
-_TITLE_LIMIT = 60
-
-
 class ObjectStoreError(RuntimeError):
     """对象存储不可用（网络、鉴权或服务故障）。"""
 
@@ -46,42 +45,6 @@ class ReportObjectStore(Protocol):
     def put(self, key: str, data: bytes, *, content_type: str) -> None: ...
     def exists(self, key: str) -> bool: ...
     def get(self, key: str) -> bytes: ...
-
-
-def beijing_date_text(created_at: str) -> str:
-    """保存时刻的北京日期（``YYYY-MM-DD``；解析失败回退 UTC 当天）。
-
-    用户下载名与归档键共用同一归日口径（北京时间），保证"下载看到的
-    日期"与"控制台里的日期目录"一致。
-    """
-    try:
-        moment = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        moment = datetime.utcnow()
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
-
-
-def report_title_slug(title: str) -> str:
-    """报告标题 → 文件名安全片段（净化规则与下载名同源单一实现）。"""
-    clean = _TITLE_FORBIDDEN.sub("_", str(title or ""))
-    clean = " ".join(clean.split()).strip(" ._")[:_TITLE_LIMIT]
-    return clean or "非遗旅行攻略"
-
-
-def report_display_basename(*, title: str, created_at: str,
-                            report_version: int | None) -> str:
-    """统一显示文件名：``标题_YYYY-MM-DD_V版本.html``（归档与下载同源）。
-
-    历史无版本的报告（``report_version`` 为空）不带版本段。此前下载名
-    含精确到秒的时间戳前缀，冗长且与归档名不一致，已统一为本格式。
-    """
-    date_text = beijing_date_text(created_at)
-    stem = f"{report_title_slug(title)}_{date_text}"
-    if report_version is not None:
-        stem = f"{stem}_V{int(report_version)}"
-    return f"{stem}.html"
 
 
 def report_archive_object_key(

@@ -18,8 +18,7 @@ Owner 边界：
 
 依赖方向：本模块只依赖 ``pydantic`` 与同包 ``identities``/``immutable``，不
 import ``Agent.context``、旧业务模块或 HTTP/API 层。``memory_facts`` /
-``knowledge_evidence`` 的类型校验在 validator 内延迟 import，避免与
-personalization/knowledge 的循环依赖。
+``knowledge_evidence`` 的值模型归属同包 ``memory``/``evidence``，校验无包级环。
 """
 
 from __future__ import annotations
@@ -37,8 +36,10 @@ from pydantic import (
     model_validator,
 )
 
+from .evidence import KnowledgeEvidence
 from .identities import validate_id
 from .immutable import freeze_immutable_value, unfreeze_json
+from .memory import UserMemoryFact
 
 __all__ = [
     "ContextSource",
@@ -237,8 +238,7 @@ class ContextRequest(BaseModel):
     # 供其选择技能。技能**正文不在这里**——模型经 ``load_skill`` 取回后由工具
     # 结果承载（渐进披露：未选中的技能正文不进入模型输入）。
     skill_catalogue: str = Field(default="")
-    # 元素在 validator 内延迟校验为 UserMemoryFact / KnowledgeEvidence；
-    # 声明为 list[Any] 仅为避免 import 循环，运行时严格 isinstance 收窄。
+    # 元素运行时严格 isinstance 校验为 UserMemoryFact / KnowledgeEvidence。
     memory_facts: list[Any] = Field(default_factory=list)
     knowledge_evidence: list[Any] = Field(default_factory=list)
     budget: AssemblyBudget
@@ -294,7 +294,6 @@ class ContextRequest(BaseModel):
 
     @model_validator(mode="after")
     def _guard_memory_facts(self) -> "ContextRequest":
-        from Agent.personalization import UserMemoryFact
         for fact in self.memory_facts:
             if not isinstance(fact, UserMemoryFact):
                 raise ValueError(
@@ -304,7 +303,6 @@ class ContextRequest(BaseModel):
 
     @model_validator(mode="after")
     def _guard_knowledge_evidence(self) -> "ContextRequest":
-        from Agent.knowledge import KnowledgeEvidence
         for evidence in self.knowledge_evidence:
             if not isinstance(evidence, KnowledgeEvidence):
                 raise ValueError(

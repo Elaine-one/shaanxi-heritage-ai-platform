@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from Agent.core.contracts import ErrorCode
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 #: 预扣不足以覆盖本次请求时的固定说明。执行循环据此把"这一步发不出去"
 #: 收束为可继续的说明，而不是把整个 Run 标成失败（预算不足则 incomplete，

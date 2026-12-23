@@ -28,7 +28,7 @@ from pydantic import (
 from Agent.core.contracts import ThreadStatus, utc_now
 from Agent.core.contracts.protocols import freeze_immutable_value
 
-from ._immutable import unfreeze_json
+from Agent.core.contracts.immutable import unfreeze_json
 
 __all__ = ["MessageRole", "ThreadMetadata", "TranscriptMessage", "ThreadTranscript"]
 

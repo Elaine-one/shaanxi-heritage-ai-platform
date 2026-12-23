@@ -42,7 +42,7 @@ async def LastEventId(request: Request) -> int:
     - 合法 0 与合法正数保持 replay 语义（仅返回 event_id > cursor）。
     """
     from Agent.core.contracts import ErrorCode
-    from Agent.runtime import HarnessRuntimeError
+    from Agent.core.contracts import HarnessRuntimeError
 
     def _parse(raw: str, source: str) -> int:
         text = raw.strip()

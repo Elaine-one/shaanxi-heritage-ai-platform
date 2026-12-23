@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     UNVERIFIED_INHERITORS_PLACEHOLDER,
     UNVERIFIED_NUMBER_PLACEHOLDER,
     UNVERIFIED_PROTECTION_PLACEHOLDER,

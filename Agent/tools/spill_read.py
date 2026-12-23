@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Callable
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.tools import AsyncTool
 
 __all__ = ["build_read_spill_descriptor", "build_read_spill_tool"]

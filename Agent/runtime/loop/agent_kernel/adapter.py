@@ -21,7 +21,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from Agent.core.contracts import ErrorCode
 
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 
 __all__ = ["ASK_USER_TOOL_NAME", "RuntimeModelChatAdapter"]
 

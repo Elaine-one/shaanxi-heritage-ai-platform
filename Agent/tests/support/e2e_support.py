@@ -12,7 +12,7 @@
  thread 及其子行（先子后父），绝不 TRUNCATE/DROP/ALTER；
 - 浏览器运行依赖显式 opt-in（环境变量 ``HERITAGE_E2E_BROWSER=1``）：
  Playwright 未安装、系统浏览器不可用、或授权库环境未配置时一律 **skip**
- 而非失败；默认回归门（unit/component/api/contract 四目录）不收集本目录，
+ 而非失败；默认回归门（unit/api/contract 三目录）不收集本目录，
  且本模块在任何测试进程中被导入也零副作用（无顶层 Django/浏览器初始化）；
 - 不自动下载浏览器内核、不自动安装包、不修改用户环境；channel 默认
  ``msedge``（可用 ``HERITAGE_E2E_BROWSER_CHANNEL`` 覆盖），仅尝试启动
@@ -643,7 +643,7 @@ def build_fake_travel_providers():
 
 
 _FAKE_TRAVEL_FACTORY = (
-    "Agent.tests.e2e.browser_e2e_support:build_fake_travel_providers")
+    "Agent.tests.support.e2e_support:build_fake_travel_providers")
 
 
 def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
@@ -686,7 +686,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
         env["AGENT_DEV_MODEL_FACTORY"] = model_factory
     elif os.environ.get("AGENT_E2E_REAL_MODEL") != "1":
         env["AGENT_DEV_MODEL_FACTORY"] = (
-            "Agent.tests.e2e.browser_e2e_support:build_fake_model"
+            "Agent.tests.support.e2e_support:build_fake_model"
         )
     if travel_provider_factory is not None:
         env["AGENT_DEV_TRAVEL_PROVIDER_FACTORY"] = travel_provider_factory

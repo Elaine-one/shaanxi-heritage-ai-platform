@@ -24,7 +24,7 @@ _LOG = logging.getLogger(__name__)
 
 from Agent.core.contracts import ErrorCode, EventType, utc_now
 
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.model import ModelRequest, ToolCallRequest
 from Agent.runtime.model_capabilities import resolve_provider_output_tokens
 from Agent.runtime.model_accounting import (

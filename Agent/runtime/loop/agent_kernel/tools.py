@@ -29,7 +29,7 @@ from langchain_core.messages import ToolMessage
 
 from Agent.core.contracts import ErrorCode
 
-from Agent.runtime.errors import HarnessRuntimeError
+from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.model import ToolCallRequest
 from ..support import _deadline, _tool_result_from_dict, _tool_result_to_dict
 from .adapter import ASK_USER_TOOL_NAME

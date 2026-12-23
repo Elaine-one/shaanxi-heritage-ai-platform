@@ -40,7 +40,7 @@ from Agent.domain.research.usability import (
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
-from Agent.domain.research.fact_credibility import (
+from shared.fact_policy import (
     UNVERIFIED_PROTECTION_PLACEHOLDER,
     sanitize_heritage_payload,
     sanitize_heritage_record,

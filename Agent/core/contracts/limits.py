@@ -23,6 +23,7 @@ from typing import Final, Mapping
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 __all__ = [
+    "CHECKPOINT_DB_ENV",
     "RUNTIME_LIMIT_ENV_KEYS",
     "RUNTIME_LIMIT_STRING_ENV_KEYS",
     "RuntimeLimitsConfig",
@@ -32,6 +33,9 @@ __all__ = [
     "validate_runtime_limits",
     "for_testing",
 ]
+
+#: SQLite checkpoint 文件路径环境变量名（未配置=内存 saver，仅测试/本地）。
+CHECKPOINT_DB_ENV = "AGENT_CHECKPOINT_DB"
 
 # 环境变量键名 → 字段名的唯一映射（配置归属的唯一事实表）。
 RUNTIME_LIMIT_ENV_KEYS: Final[dict[str, str]] = {

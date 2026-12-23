@@ -15,6 +15,7 @@ from time import monotonic
 
 from Agent.core.contracts import utc_now
 from Agent.domain.itinerary.activity_plan import ActivityPlan, Place
+from Agent.domain.itinerary.provider_serialization import serialize_provider_result
 from Agent.domain.itinerary.return_facts import PlaceRegion, PlaceScope
 from Agent.domain.itinerary.location_disambiguation import city_of, is_province_name, province_of
 
@@ -255,7 +256,6 @@ async def verify_plan_places(research_store, geocoder, *, thread_id, actor_user_
     """
     if geocoder is None:
         return {"state": "unavailable", "resolved": 0, "skipped": 0, "failed": 0}
-    from Agent.tools.travel_read_tools import serialize_provider_result
     existing = build_place_scope(research_store, thread_id=thread_id,
         actor_user_id=actor_user_id, plan=plan).regions
     resolved = skipped = failed = 0

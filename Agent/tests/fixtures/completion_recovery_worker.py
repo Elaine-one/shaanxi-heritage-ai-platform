@@ -9,7 +9,7 @@ from Agent.core.contracts import EventType, HarnessDependencies, RunStatus, for_
 from Agent.runtime import PersistentHeritageHarness, ToolExecutor
 from Agent.runtime.context_binding import default_context_assembler, default_transcript_resolver
 from Agent.runtime.tool_catalog import StaticToolCatalog
-from Agent.tests.e2e.browser_e2e_support import authorized_components, isolated_db_env
+from Agent.tests.support.e2e_support import authorized_components, isolated_db_env
 
 
 PAYLOAD = {"operation_id": "synthetic-original-operation", "business_outcome": "saved", "assessment": "partial"}
