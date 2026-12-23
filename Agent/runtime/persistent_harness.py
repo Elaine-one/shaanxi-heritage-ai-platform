@@ -49,16 +49,9 @@ from Agent.threads.models import ThreadMetadata, TranscriptMessage
 from Agent.core.contracts.immutable import freeze_immutable_value
 from Agent.runtime.research_digest import build_research_digest
 
-from .context_binding import (
-    assemble_run_context,
-    build_context_request,
-    load_user_memory_facts,
-    resolve_allowed_tools,
-    retrieve_run_knowledge,
-)
+from .context_binding import prepare_run_binding
 from .checkpoint import open_sqlite_checkpointer
 from .interaction_batch import answer_hash, render_answer_for_model
-from .model_capabilities import context_reserved_output_tokens
 from .transcript_output import persist_failure_notice, persist_visible_output
 from .errors import HarnessRuntimeError
 from .events import RuntimeEventProjector
@@ -718,51 +711,13 @@ class PersistentHeritageHarness:
     async def _prepare_binding(
         self, *, thread_id: str, actor_user_id: str, user_input: str
     ) -> tuple[Any, tuple[str, ...], tuple]:
-        """模型调用前必经的上下文组装与能力筛选。
-
-        先执行 Run 期知识检索（失败三态：可用/降级/失败），再组装 Context
-        与筛选工具。组装/检索/筛选的任何失败（依赖缺失/异常/非法结果）抛
-        ``HarnessRuntimeError``，由调用方既有 except 路径统一落为 Run
-        FAILED，不产生部分写入。``plan_repo`` 为 structural 协议（需
-        ``list_plans_by_thread``）；None=该装配无 Plan 引用能力。
-
-        返回 ``(context, allowed_tools, knowledge_evidence)``——evidence
-        供调用方在组装全部成功后投影 ``sources`` 来源引用事件
-        （emit 失败沿既有异常路径 FAILED，不吞）。
-        """
-        knowledge_evidence = await retrieve_run_knowledge(
-            knowledge_retrieval=self._deps.knowledge_retrieval,
-            profile_policy=self._deps.profile_policy,
-            user_input=user_input,
-            thread_id=thread_id,
-            actor_user_id=actor_user_id,
+        """模型调用前组织上下文、知识证据与允许工具集。"""
+        return await prepare_run_binding(
+            deps=self._deps, transcript_repo=self._transcript_repo,
+            plan_repo=self._plan_repo, permission_provider=self._permission_provider,
+            model=self._model, thread_id=thread_id,
+            actor_user_id=actor_user_id, user_input=user_input,
         )
-        memory_facts = await load_user_memory_facts(
-            user_memory=self._deps.user_memory, actor_user_id=actor_user_id,
-        )
-        request = build_context_request(
-            thread_id=thread_id,
-            actor_user_id=actor_user_id,
-            user_input=user_input,
-            transcript_repo=self._transcript_repo,
-            plan_repo=self._plan_repo,
-            limits=self._deps.require("limits"),
-            knowledge_evidence=knowledge_evidence,
-            skill_loader=self._deps.skill_loader,
-            memory_facts=memory_facts,
-            reserved_output_tokens=context_reserved_output_tokens(self._model),
-        )
-        context = assemble_run_context(
-            context_assembler=self._deps.require("context_assembler"),
-            request=request,
-        )
-        allowed_tools = resolve_allowed_tools(
-            tool_catalog=self._deps.require("tool_catalog"),
-            permission_provider=self._permission_provider,
-            actor_user_id=actor_user_id,
-            profile_policy=self._deps.profile_policy,
-        )
-        return context, allowed_tools, knowledge_evidence
 
     async def _execute_loop(
         self, run_id: str, user_input: str, *, execution_token: str | None,
@@ -1678,7 +1633,7 @@ class PersistentHeritageHarness:
 
     # ── 执行现场退休 ────────────────────────────────────────────────────
     def _retirement_coordinator(self, checkpointer):
-        from .retirement import RunRetirementCoordinator, retirement_error
+        from .retirement import RunRetirementCoordinator
         if (self._retirement_ledger is None or self._execution_archive is None
                 or not getattr(self._tool_journal, "durable", False)):
             return None

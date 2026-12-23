@@ -26,7 +26,6 @@ from typing import (
     Any,
     AsyncIterator,
     Callable,
-    Mapping,
     Protocol,
     runtime_checkable,
 )
@@ -1412,6 +1411,22 @@ def serialize_chat_payload(request: ModelCallRequest) -> dict[str, Any]:
     return payload
 
 
+def _transport_headers(base_url: str, api_key: str,
+                       payload: Any = None) -> dict[str, str]:
+    """Chat/Responses 传输共用的认证头与 opencode.ai 会话头闸门。"""
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    if urlsplit(base_url).hostname == "opencode.ai":
+        session = getattr(payload, "session_id", None)
+        if not isinstance(session, str) or not session:
+            raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
+        headers["x-opencode-session"] = session
+        headers["User-Agent"] = "heritage-travel-agent/1.0"
+    return headers
+
+
 class OpenAICompatibleTransport:
     """通用 OpenAI-compatible HTTP transport（第一版 provider seam）。
 
@@ -1444,24 +1459,7 @@ class OpenAICompatibleTransport:
         self._url = f"{self._base_url}/chat/completions"
 
     def _headers(self, payload: Mapping[str, Any] | None = None) -> dict[str, str]:
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
-        endpoint = urlsplit(self._base_url)
-        if endpoint.hostname == "opencode.ai":
-            # 与 ResponsesTransport 同一闸门：opencode.ai 全部网关路径
-            # （/zen/go/v1、/inference/go/openai/v1 等）都强制路由会话头——
-            # /inference/go/openai/v1/chat/completions 缺头
-            # 即 400 MissingSessionID。payload 是 OpenAICompatibleProvider
-            # 包好的 _ModelHttpPayload（按 thread_id 派生 64 位哈希）；缺
-            # session 必须 fail-closed、不发网络请求。
-            session = getattr(payload, "session_id", None)
-            if not isinstance(session, str) or not session:
-                raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
-            headers["x-opencode-session"] = session
-            headers["User-Agent"] = "heritage-travel-agent/1.0"
-        return headers
+        return _transport_headers(self._base_url, self._api_key, payload)
 
     def build_chat_payload(self, request: ModelCallRequest) -> dict[str, Any]:
         return serialize_chat_payload(request)
@@ -1605,18 +1603,7 @@ class ResponsesTransport:
         )
 
     def _headers(self, payload: Mapping[str, Any] | None = None) -> dict[str, str]:
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
-        endpoint = urlsplit(self._base_url)
-        if endpoint.hostname == "opencode.ai":
-            session = getattr(payload, "session_id", None)
-            if not isinstance(session, str) or not session:
-                raise ModelProviderFailureError(ModelProviderFailureKind.REQUEST_REJECTED)
-            headers["x-opencode-session"] = session
-            headers["User-Agent"] = "heritage-travel-agent/1.0"
-        return headers
+        return _transport_headers(self._base_url, self._api_key, payload)
 
     def build_chat_payload(self, request: ModelCallRequest) -> dict[str, Any]:
         items: list[dict[str, Any]] = []

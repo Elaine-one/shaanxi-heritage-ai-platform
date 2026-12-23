@@ -14,8 +14,9 @@
   不放宽）；被过滤工具不会到达模型，也不会到达 ``ToolExecutor``。
 
 依赖方向（单向）：本模块只 import ``Agent.core.contracts``、
-``Agent.knowledge`` 与本包内 errors/tools/profile；不加载用户记忆（未注入
-时显式留空，不伪造）。
+``Agent.knowledge`` 与本包内 model_capabilities/token_estimation/errors/
+tools/profile；用户记忆只经 ``load_user_memory_facts`` 读取，未注入或读取
+异常时返回空（增强项降级，不伪造）。
 
 失败语义：组装或筛选的缺失/异常/非法结果统一归一化为
 ``HarnessRuntimeError``（上下文/工具为 ``VALIDATION_ERROR``、知识检索为
@@ -50,6 +51,7 @@ from Agent.knowledge import (
 
 from .errors import HarnessRuntimeError
 from .profile import AgentProfilePolicy
+from .model_capabilities import context_reserved_output_tokens
 from .token_estimation import resolve_context_budgets
 from .tools import PermissionProvider
 
@@ -61,6 +63,7 @@ __all__ = [
     "retrieve_run_knowledge",
     "retrieve_run_knowledge_result",
     "resolve_allowed_tools",
+    "prepare_run_binding",
     "default_transcript_resolver",
     "default_context_assembler",
 ]
@@ -248,6 +251,55 @@ def build_context_request(
         # 引用经上方构造已保证合法；此处防御请求级 owner 不一致、
         # knowledge_evidence 契约收窄拒绝等（纵深防御）。
         raise _assembly_error() from exc
+
+
+async def prepare_run_binding(
+    *, deps, transcript_repo, plan_repo, permission_provider, model,
+    thread_id: str, actor_user_id: str, user_input: str,
+) -> tuple[Any, tuple[str, ...], tuple]:
+    """模型调用前必经的上下文组装与能力筛选（内存/持久 harness 共用）。
+
+    依次完成知识检索、用户记忆读取、ContextRequest 构造/上下文组装与
+    工具白名单筛选。检索/组装/筛选的失败沿用既有归一化语义：上下文/
+    工具异常为 ``VALIDATION_ERROR``、知识检索为 ``KNOWLEDGE_DEGRADED``
+    （固定文案、不携带内部异常细节），由 harness 落为 Run FAILED，不产生
+    部分 assistant Transcript/Recovery/Plan 写入。
+    返回 ``(context, allowed_tools, knowledge_evidence)``，evidence 供调用方
+    在组装全部成功后投影 ``sources`` 事件。
+    """
+    knowledge_evidence = await retrieve_run_knowledge(
+        knowledge_retrieval=deps.knowledge_retrieval,
+        profile_policy=deps.profile_policy,
+        user_input=user_input,
+        thread_id=thread_id,
+        actor_user_id=actor_user_id,
+    )
+    memory_facts = await load_user_memory_facts(
+        user_memory=deps.user_memory, actor_user_id=actor_user_id,
+    )
+    request = build_context_request(
+        thread_id=thread_id,
+        actor_user_id=actor_user_id,
+        user_input=user_input,
+        transcript_repo=transcript_repo,
+        plan_repo=plan_repo,
+        limits=deps.require("limits"),
+        knowledge_evidence=knowledge_evidence,
+        skill_loader=deps.skill_loader,
+        memory_facts=memory_facts,
+        reserved_output_tokens=context_reserved_output_tokens(model),
+    )
+    context = assemble_run_context(
+        context_assembler=deps.require("context_assembler"),
+        request=request,
+    )
+    allowed_tools = resolve_allowed_tools(
+        tool_catalog=deps.require("tool_catalog"),
+        permission_provider=permission_provider,
+        actor_user_id=actor_user_id,
+        profile_policy=deps.profile_policy,
+    )
+    return context, allowed_tools, knowledge_evidence
 
 
 async def load_user_memory_facts(
