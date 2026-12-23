@@ -15,7 +15,14 @@ from __future__ import annotations
 
 from collections import Counter
 
+import pytest
+
 from Agent.tests.acceptance import build_matrix_map as bmm
+
+pytestmark = pytest.mark.skipif(
+    not bmm.MATRIX_DOC.exists(),
+    reason="历史测试矩阵源文档不随公开仓库提供（见 Agent/tests/acceptance/README.md）",
+)
 
 #: 源文档 §1–§10 各分组条目数（核对基准，）。
 EXPECTED_GROUPS = {

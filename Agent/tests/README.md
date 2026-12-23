@@ -38,10 +38,10 @@ python -m pytest Agent/tests/contract/test_heritage_tools.py Agent/tests/contrac
 
 ## MySQL 集成
 
-只接受显式隔离实例，不读取开发库配置。通过 `python scripts/harness_test_mysql.py start --help` 查看创建命令，使用新实例目录。将 PowerShell 环境变量 `TEST_DB_ENV_FILE` 设为该实例的 `test.env` 绝对路径，再运行：
+只接受显式隔离实例，不读取开发库配置。通过 `python scripts/harness_test_mysql.py start --help` 查看创建命令，使用新实例目录。将 PowerShell 环境变量 `AGENT_DB_ENV_FILE` 设为该实例的 `test.env` 绝对路径，再运行：
 
 ```powershell
-python -m pytest Agent/tests/integration --db-env-file "$env:TEST_DB_ENV_FILE" -q -o log_cli=false
+python -m pytest Agent/tests/integration --db-env-file "$env:AGENT_DB_ENV_FILE" -q -o log_cli=false
 ```
 
 fixture 在迁移或写入前核对 server_uuid、专用 marker 与库名。不可把 `Agent/.env` 用作测试配置；停止实例后保留数据供回查。

@@ -1,4 +1,4 @@
-"""Crash/resume worker for execution-site retirement ().
+"""Crash/resume worker for execution-site retirement.
 
 Modes:
 - ``crash-before-site``: durable ledger intent exists, site not deleted, then hang.

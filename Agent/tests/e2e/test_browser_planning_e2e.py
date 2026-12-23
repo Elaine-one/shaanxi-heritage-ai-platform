@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""受控浏览器 E2E（ 对话优先与权威规划状态）。
+"""受控浏览器 E2E：覆盖对话优先与权威规划状态。
 
 显式 opt-in：HERITAGE_E2E_BROWSER=1 python -m pytest Agent/tests/e2e -q。
 临时 Django sqlite + 授权库唯一合成 owner + fake 模型/旅行能力；

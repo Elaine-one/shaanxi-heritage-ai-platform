@@ -704,7 +704,7 @@ def _function_body(source: str, name: str) -> str:
 def test_c19_captcha_loader_checks_response_ok_before_json():
     """验证码加载必须先判 response.ok，再解析 JSON。
 
- 缺陷形态（ 缺陷②）：限流（20/min → 429）与缓存不可用
+ 缺陷形态：限流（20/min → 429）与缓存不可用
  （503）返回的**仍是 JSON 错误体**，直接 ``response.json()`` 会把它
  当成功数据——``captcha_key`` 取到 undefined、图片 src 变成
  ``data:image/png;base64,undefined`` 的空图，且不进入 catch，页面既
@@ -736,12 +736,10 @@ NGINX_LOCATIONS_CONF = REPO_ROOT / "docker" / "nginx" / "locations.conf"
 def test_c19_error_page_target_exists_under_prefix():
     """compose nginx 配置中 error_page 指向的错误页必须真实存在。
 
- 缺陷形态（ 缺陷①）：``error_page 500 502 503 504 /50x.html;``
- 配合 ``location = /50x.html { root html; }``，而 prefix（= 仓库根）下
- 从无 ``html/`` 目录——错误页自身 404，于是上游宕机产生的 502 被伪装成
- 404 送到浏览器。前端会据此走「资源不存在」分支（如 planning-draft.js
- 在 404 时静默不提示），真故障被掩盖成正常。这条断言把「配置里的路径
- 是否真的存在」钉死，靠人眼读配置是拦不住的。
+ 缺陷形态：``error_page 500 502 503 504 /50x.html;`` 的 root 必须指向
+ 真实包含 ``50x.html`` 的目录（镜像内 ``/srv/errors``，dev 挂载
+ ``docker/nginx/html``）。路径不一致时错误页自身 404，上游故障会被伪装成
+ 404；这条断言锁定配置路径与仓库文件一致。
 
  compose 配置以 docker/nginx/*.conf 为准（根 nginx.conf 是已退役宿主机残留，
  不在版本库中；旧测试直接读根 nginx.conf 会在干净 clone 上 FileNotFoundError）。
@@ -768,7 +766,7 @@ def test_c19_error_page_target_exists_under_prefix():
     target = REPO_ROOT / "docker" / "nginx" / "html" / uri.lstrip("/")
     assert target.is_file(), (
         f"error_page 目标不存在：{target}——错误页自身会 404，"
-        "把 5xx 伪装成 404（本批次缺陷①）"
+        "把 5xx 伪装成 404"
     )
 
 # ── 工作稿明细归右栏 + 头部右栏开关 ──────────────────────────────

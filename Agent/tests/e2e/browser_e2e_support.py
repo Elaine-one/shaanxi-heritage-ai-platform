@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-""" 浏览器 E2E 支撑设施（显式 opt-in；脱敏、无凭据、可重复运行）。
+"""浏览器 E2E 支撑设施（显式 opt-in；脱敏、无凭据、可重复运行）。
 
-设计边界（ 指令第二部分）：
+设计边界：
 - **不依赖**真实用户、真实 Cookie、真实 API Key、真实 ``heritage_db`` 数据或
  生产服务：Django 侧使用 ``heritage_project.test_settings`` + 临时文件
  sqlite + 本测试自建 fixtures（1 个测试用户 / 3 个 Heritage / 2 条收藏）；

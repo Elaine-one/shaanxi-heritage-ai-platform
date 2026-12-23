@@ -106,7 +106,6 @@ class CanonicalProxyTests(TestCase):
         self.assertNotIn("canonical.test", text)
 
     @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
-    @override_settings(CANONICAL_AGENT_SERVICE_URL="http://canonical.test")
     def test_sse_is_streamed_and_preserves_cursor_header(self):
         observed = {}
 
