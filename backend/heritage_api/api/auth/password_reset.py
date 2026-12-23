@@ -20,6 +20,12 @@ from .common import _rate_limit_response, _trusted_frontend_origin, validate_pas
 
 logger = logging.getLogger(__name__)
 
+#: 已消费令牌的"墓碑"哨兵。合法缓存值是含 ``user_id`` 的 dict，令牌本身
+#: 是 ``get_random_string`` 产出的纯字母数字串；哨兵为带下划线的字符串，
+#: 与两者形态均不同——消费时先写哨兵再删除，即使删除失败（Redis 抖动），
+#: TTL 内的重放也会被校验路径的严格类型比对拒绝，保证令牌一次性。
+CONSUMED_TOKEN_SENTINEL = '__password_reset_consumed__'
+
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -132,7 +138,9 @@ def reset_password(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    if not reset_data:
+    # 严格类型比对：合法缓存值是含 user_id 的 dict；None（不存在/过期）与
+    # 消费墓碑哨兵（字符串）都拒绝，不进入重置流程。
+    if not isinstance(reset_data, dict) or 'user_id' not in reset_data:
         return Response({'message': '重置令牌无效或已过期'}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
@@ -149,11 +157,17 @@ def reset_password(request):
         user.set_password(new_password)
         user.save()
 
-        # 删除重置令牌；删除失败不影响已完成的密码更新，但记录告警。
+        # 墓碑消费：先写哨兵再删除。删除失败不影响已完成的密码更新；
+        # 只要哨兵写入成功，即使删除失败，TTL 内的重放也会被上方严格
+        # 类型比对拦截，令牌保持一次性语义。
+        try:
+            cache.set(reset_key, CONSUMED_TOKEN_SENTINEL, 900)
+        except Exception:
+            logger.warning('密码重置令牌墓碑写入失败（退回直接删除）')
         try:
             cache.delete(reset_key)
         except Exception:
-            logger.warning('密码重置令牌删除失败（令牌将按 TTL 过期）')
+            logger.warning('密码重置令牌删除失败（重放将由墓碑拦截）')
 
         # 记录密码重置日志
         logger.info(f'密码重置成功: {user.username}', extra={

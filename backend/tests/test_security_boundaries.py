@@ -417,3 +417,58 @@ class PasswordResetConsumeTests(TestCase):
             format="json",
         )
         self.assertEqual(replay.status_code, 400)
+
+    def _request_reset_token(self):
+        """签发一枚真实重置令牌（走请求流程，mock 邮件投递）。"""
+        with mock.patch.object(auth_password_reset, "send_mail") as send:
+            response = self.client.post(
+                "/api/auth/request-password-reset/",
+                {"email": self.user.email}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        token = send.call_args[0][1].split("token=", 1)[1].split()[0]
+        return token, f"password_reset:{token}"
+
+    def test_reset_replay_rejected_by_tombstone_when_delete_fails(self):
+        """删除失败时缓存残留墓碑哨兵，TTL 内重放被严格比对拒绝。"""
+        sentinel = auth_password_reset.CONSUMED_TOKEN_SENTINEL
+        token, key = self._request_reset_token()
+        with mock.patch.object(cache, "delete", side_effect=RuntimeError("redis down")):
+            response = self.client.post(
+                "/api/auth/reset-password/",
+                {"token": token, "new_password": "NewStrongPass1!"},
+                format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertNotIn(sentinel, response.content.decode())
+        # 删除失败 → 缓存里是墓碑哨兵而不是原令牌负载。
+        self.assertEqual(cache.get(key), sentinel)
+        replay = self.client.post(
+            "/api/auth/reset-password/",
+            {"token": token, "new_password": "AnotherPass1!"},
+            format="json")
+        self.assertEqual(replay.status_code, 400, replay.content)
+        self.assertNotIn(sentinel, replay.content.decode())
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewStrongPass1!"))
+
+    def test_reset_rejects_unknown_and_expired_tokens(self):
+        """错误/过期令牌一律 400，响应不回显缓存内容或哨兵。"""
+        sentinel = auth_password_reset.CONSUMED_TOKEN_SENTINEL
+        _, key = self._request_reset_token()
+        # 过期：令牌条目按 TTL 消失（get 为 None）。
+        cache.set(key, {"user_id": self.user.id}, -1)
+        self.assertIsNone(cache.get(key))
+        for token in ("totally-wrong-token", "a" * 32):
+            response = self.client.post(
+                "/api/auth/reset-password/",
+                {"token": token, "new_password": "NewStrongPass1!"},
+                format="json")
+            self.assertEqual(response.status_code, 400, response.content)
+            self.assertNotIn(sentinel, response.content.decode())
+        # 已消费（条目消失）的令牌同样拒绝。
+        token, key = self._request_reset_token()
+        cache.delete(key)
+        response = self.client.post(
+            "/api/auth/reset-password/",
+            {"token": token, "new_password": "NewStrongPass1!"},
+            format="json")
+        self.assertEqual(response.status_code, 400, response.content)
