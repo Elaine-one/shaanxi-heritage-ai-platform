@@ -1,10 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from rest_framework.permissions import AllowAny
 from .api.heritage import HeritageViewSet, UserFavoriteViewSet, NewsViewSet, PolicyViewSet
 from .api.heritage import UserCreationViewSet, CreationLikeViewSet, CreationCommentViewSet
 from .api.heritage import CreationViewHistoryViewSet, CreationFavoriteViewSet
-from django.conf import settings
 from django.http import HttpResponseNotFound
 from .map_config import get_map_config
 from .api.auth import register_user, login_user, logout_user, get_user_info, get_csrf_token, request_password_reset, reset_password, get_security_status, generate_captcha_view, verify_captcha

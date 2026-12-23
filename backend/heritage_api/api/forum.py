@@ -1,30 +1,27 @@
-from rest_framework import generics, status, permissions, serializers
+from rest_framework import generics, status, permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.contrib.auth.models import User
-from django.db.models import Q, F, Count, Case, When, IntegerField
+from django.db.models import Q, F, Count
 from django.db import transaction
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
-from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
-import json
 import uuid
 import mimetypes
 
 from ..forum_models import (
     ForumPost, ForumComment, ForumTag, ForumPostLike, ForumCommentLike,
-    ForumPostFavorite, ForumUserFollow, ForumReport,
+    ForumPostFavorite, ForumUserFollow,
     ForumUserStats, ForumAnnouncement, ForumRule
 )
 from ..serializers.forum import (
     ForumPostListSerializer, ForumPostDetailSerializer, ForumPostCreateSerializer,
     ForumCommentSerializer, ForumTagSerializer,
-    ForumReportSerializer, ForumUserStatsSerializer, ForumLikeSerializer,
-    ForumFavoriteSerializer, ForumFollowSerializer, ForumSearchSerializer,
+    ForumReportSerializer, ForumUserStatsSerializer,
     ForumAnnouncementSerializer, ForumRuleSerializer
 )
 
@@ -41,26 +38,7 @@ class ForumPostListView(generics.ListCreateAPIView):
     serializer_class = ForumPostListSerializer
     pagination_class = ForumPagination
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
-    
-    def post(self, request, *args, **kwargs):
-        import logging
-        logger = logging.getLogger('heritage_api')
-        
-        logger.debug(f'POST请求到达ForumPostListView')
-        logger.debug(f'请求数据: {request.data}')
-        logger.debug(f'用户认证状态: {request.user.is_authenticated}')
-        logger.debug(f'当前用户: {request.user}')
-        logger.debug(f'Content-Type: {request.content_type}')
-        
-        # 检查序列化器
-        serializer = self.get_serializer(data=request.data)
-        logger.debug(f'序列化器类: {type(serializer)}')
-        logger.debug(f'序列化器验证结果: {serializer.is_valid()}')
-        if not serializer.is_valid():
-            logger.error(f'序列化器验证错误: {serializer.errors}')
-        
-        return super().post(request, *args, **kwargs)
-    
+
     def get_queryset(self):
         queryset = ForumPost.objects.filter(
             status='published'
@@ -108,29 +86,6 @@ class ForumPostListView(generics.ListCreateAPIView):
         if self.request.method == 'POST':
             return ForumPostCreateSerializer
         return ForumPostListSerializer
-    
-    def perform_create(self, serializer):
-        import logging
-        logger = logging.getLogger('heritage_api')
-        
-        try:
-            logger.debug(f'创建帖子请求数据: {self.request.data}')
-            logger.debug(f'用户认证状态: {self.request.user.is_authenticated}')
-            logger.debug(f'当前用户: {self.request.user}')
-            logger.debug(f'用户类型: {type(self.request.user)}')
-            
-            # 检查用户认证
-            if not self.request.user.is_authenticated:
-                logger.error('用户未认证')
-                raise serializers.ValidationError({'detail': '用户未认证'})
-            
-            # 保存帖子，序列化器会自动设置author
-            post = serializer.save()
-            logger.info(f'帖子创建成功: {post.id} - {post.title}')
-            
-        except Exception as e:
-            logger.error(f'创建帖子时发生错误: {str(e)}')
-            raise
 
 
 class ForumPostDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -627,7 +582,7 @@ def active_users(request):
         try:
             profile = user.profile
             avatar_url = profile.avatar.url if profile.avatar else None
-        except:
+        except Exception:
             avatar_url = None
             
         user_data.append({
@@ -880,8 +835,6 @@ def forum_rules(request):
 @permission_classes([permissions.AllowAny])
 def forum_hot_tags(request):
     """获取热门标签列表"""
-    from django.db.models import Count
-    
     tags = ForumTag.objects.annotate(
         post_count_calc=Count('posts', distinct=True)
     ).filter(

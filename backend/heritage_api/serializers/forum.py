@@ -3,11 +3,9 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 from ..forum_models import (
-    ForumPost, ForumComment, ForumTag, ForumPostLike, ForumCommentLike,
-    ForumPostFavorite, ForumUserFollow, ForumReport,
+    ForumPost, ForumComment, ForumTag, ForumUserFollow, ForumReport,
     ForumUserStats, ForumAnnouncement, ForumRule
 )
-from ..user_models import UserProfile
 
 
 class UserBasicSerializer(serializers.ModelSerializer):

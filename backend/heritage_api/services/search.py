@@ -1,7 +1,6 @@
 import re
-from typing import List, Dict, Any, Tuple
-from django.db.models import Q, Case, When, IntegerField, F
-from django.db.models.functions import Length
+from typing import List, Dict, Any
+from django.db.models import Q, Case, When, IntegerField
 from ..models import News, Policy
 
 class SearchService:

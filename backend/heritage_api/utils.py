@@ -1,7 +1,6 @@
 """
 通用工具函数模块
 """
-from django.utils import timezone
 import logging
 
 logger = logging.getLogger(__name__)
@@ -43,22 +42,6 @@ def get_client_ip(request):
     else:
         ip = request.META.get('REMOTE_ADDR')
     return ip
-
-
-def validate_file_size(file, max_size_mb=10):
-    """
-    验证文件大小
-    
-    Args:
-        file: 文件对象
-        max_size_mb: 最大文件大小（MB）
-    
-    Returns:
-        (is_valid, error_message) 元组
-    """
-    if file.size > max_size_mb * 1024 * 1024:
-        return False, f"文件大小不能超过 {max_size_mb}MB"
-    return True, None
 
 
 def sanitize_html_content(content):

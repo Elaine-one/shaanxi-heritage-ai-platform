@@ -1,8 +1,8 @@
 from django.db import models
 from django.contrib.auth.models import User
 
-from .user_models import UserProfile
-from .forum_models import *
+from .user_models import UserProfile  # noqa: F401 - 注册 UserProfile 模型
+from .forum_models import *  # noqa: F401,F403 - 注册论坛模型
 
 class AdminOperationLog(models.Model):
     ACTION_CHOICES = [

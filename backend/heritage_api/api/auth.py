@@ -12,10 +12,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from django.views.decorators.csrf import ensure_csrf_cookie
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
 import base64
-from io import BytesIO
 
 from ..utils import generate_captcha, get_client_ip
 from ..redis_utils import redis_client
@@ -397,8 +396,6 @@ def request_password_reset(request):
             
         except Exception as e:
             logger.error(f'发送密码重置邮件失败: {str(e)}')
-            if getattr(settings, 'DEBUG', False):
-                logger.debug(f'密码重置令牌（仅开发环境）: {reset_token}')
             return Response({
                 'message': '邮件发送失败，请稍后重试'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -407,9 +404,6 @@ def request_password_reset(request):
             'user_id': user.id,
             'ip_address': get_client_ip(request) or 'unknown'
         })
-        
-        if getattr(settings, 'DEBUG', False):
-            logger.debug(f'密码重置令牌（仅开发环境）: {reset_token}')
         
         return Response({
             'message': '密码重置链接已发送到您的邮箱'
@@ -473,10 +467,7 @@ def get_security_status(request):
     """
     user = request.user
     
-    # 检查最近登录活动
-    recent_logins = []  # 这里可以添加最近登录记录查询
-    
-    # 检查密码强度
+    recent_logins = []
     password_strength = '未知'
     
     return Response({

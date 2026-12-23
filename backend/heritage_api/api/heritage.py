@@ -1,6 +1,4 @@
-from django.shortcuts import get_object_or_404
-from rest_framework import viewsets, status, generics, mixins
-from rest_framework.views import APIView
+from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
@@ -21,7 +19,6 @@ from ..serializers.heritage import (
     CreationViewHistorySerializer, CreationFavoriteSerializer
 )
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from ..redis_utils import redis_client
 from ..services.search import SearchService
 
 logger = logging.getLogger(__name__)
@@ -93,7 +90,7 @@ class HeritageViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def categories(self, request):
         """获取所有类别"""
-        all_categories_qs = Heritage.objects.values_list('category', flat=True) # Get all, not distinct yet
+        all_categories_qs = Heritage.objects.values_list('category', flat=True)
         
         seen_categories = set()
         formatted_categories = []
@@ -104,7 +101,7 @@ class HeritageViewSet(viewsets.ModelViewSet):
                     formatted_categories.append({'id': cat_name_stripped, 'name': cat_name_stripped})
                     seen_categories.add(cat_name_stripped)
         
-        formatted_categories.sort(key=lambda x: x['name']) # Sort for consistency
+        formatted_categories.sort(key=lambda x: x['name'])
         return Response(formatted_categories)
     
     @action(detail=False, methods=['get'])
@@ -115,7 +112,7 @@ class HeritageViewSet(viewsets.ModelViewSet):
         for lvl in levels_qs:
             if lvl is not None:
                 s_lvl = str(lvl).strip()
-                if s_lvl: # Ensure not empty after stripping
+                if s_lvl:
                     valid_levels.add(s_lvl)
         return Response(sorted(list(valid_levels)))
     
@@ -247,7 +244,7 @@ class NewsViewSet(viewsets.ModelViewSet):
             if is_featured.lower() in ['true', '1', 'yes']:
                 queryset = queryset.filter(is_featured=True)
         
-        # 搜索功能 - 使用新的搜索服务
+        # 搜索功能
         search = self.request.query_params.get('search')
         if search:
             try:
@@ -313,7 +310,7 @@ class NewsViewSet(viewsets.ModelViewSet):
             suggestions = search_service.get_search_suggestions(query, 'news')
             return Response(suggestions)
         except Exception as e:
-            logger.error(f"获取政策搜索建议失败: {e}")
+            logger.error(f"获取新闻搜索建议失败: {e}")
             return Response([])
     
     @action(detail=False, methods=['get'])

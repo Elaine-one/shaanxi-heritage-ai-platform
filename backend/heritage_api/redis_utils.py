@@ -52,7 +52,7 @@ class RedisClient:
         """增加浏览量
         
         Args:
-            content_type: 内容类型 ('news' 或 'policy')
+            content_type: 内容类型标识（如 'creation'）
             content_id: 内容ID
             
         Returns:
@@ -75,7 +75,7 @@ class RedisClient:
         """获取浏览量
         
         Args:
-            content_type: 内容类型 ('news' 或 'policy')
+            content_type: 内容类型标识（如 'creation'）
             content_id: 内容ID
             
         Returns:
@@ -91,60 +91,6 @@ class RedisClient:
         except Exception as e:
             logger.error(f"Redis获取浏览量失败: {e}")
             return None
-    
-    def get_all_view_counts(self, content_type: str) -> Dict[int, int]:
-        """获取所有浏览量数据
-        
-        Args:
-            content_type: 内容类型 ('news' 或 'policy')
-            
-        Returns:
-            {content_id: view_count} 字典
-        """
-        if not self.is_available():
-            return {}
-            
-        try:
-            pattern = f"{content_type}:view_count:*"
-            result = {}
-            cursor = 0
-            while True:
-                cursor, keys = self.redis_client.scan(cursor, match=pattern, count=100)
-                for key in keys:
-                    try:
-                        content_id = int(key.split(':')[-1])
-                        count = self.redis_client.get(key)
-                        if count:
-                            result[content_id] = int(count)
-                    except (ValueError, IndexError):
-                        continue
-                if cursor == 0:
-                    break
-            return result
-        except Exception as e:
-            logger.error(f"Redis获取所有浏览量失败: {e}")
-            return {}
-    
-    def delete_view_count(self, content_type: str, content_id: int) -> bool:
-        """删除浏览量缓存
-        
-        Args:
-            content_type: 内容类型 ('news' 或 'policy')
-            content_id: 内容ID
-            
-        Returns:
-            是否删除成功
-        """
-        if not self.is_available():
-            return False
-            
-        try:
-            key = f"{content_type}:view_count:{content_id}"
-            self.redis_client.delete(key)
-            return True
-        except Exception as e:
-            logger.error(f"Redis删除浏览量失败: {e}")
-            return False
     
     def set_captcha(self, captcha_id: str, captcha_text: str, expire: int = 300) -> bool:
         """存储验证码到Redis

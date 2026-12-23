@@ -4,14 +4,14 @@ from rest_framework.permissions import IsAdminUser, AllowAny
 from rest_framework.response import Response
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.models import User
-from django.db.models import Q, Count
+from django.db.models import Q
 from rest_framework.pagination import PageNumberPagination
 from django.utils import timezone
 import logging
 
 from ..models import AdminOperationLog
 from ..forum_models import (
-    ForumPost, ForumComment, ForumTag, ForumReport,
+    ForumPost, ForumTag, ForumReport,
     ForumAnnouncement, ForumRule
 )
 from ..creation_models import UserCreation
@@ -313,9 +313,7 @@ def admin_user_detail(request, pk):
         if user.is_staff and user.pk != request.user.pk and not request.user.is_superuser:
             return Response({'message': '仅超级管理员可管理其他管理员账号'}, status=status.HTTP_403_FORBIDDEN)
         allowed_fields = ['is_active', 'is_staff']
-        if request.user.is_superuser and 'is_staff' in request.data:
-            pass
-        elif not request.user.is_superuser and 'is_staff' in request.data:
+        if not request.user.is_superuser and 'is_staff' in request.data:
             return Response({'message': '仅超级管理员可修改员工状态'}, status=status.HTTP_403_FORBIDDEN)
 
         changed_fields = {}
@@ -384,7 +382,7 @@ def admin_forum_tag_list(request):
                 'color': t.color,
                 'description': t.description,
                 'post_count': t.post_count if hasattr(t, 'post_count') else t.posts.count(),
-                'created_at': t.created_at.isoformat() if hasattr(t, 'created_at') and t.created_at else None,
+                'created_at': t.created_at.isoformat() if t.created_at else None,
             })
         return Response(data)
 
@@ -455,7 +453,7 @@ def admin_forum_announcement_list(request):
                 'content': a.content,
                 'is_active': a.is_active,
                 'is_pinned': a.is_pinned,
-                'order': a.order if hasattr(a, 'order') else 0,
+                'order': a.order,
                 'publish_date': a.publish_date.isoformat() if a.publish_date else None,
             })
         return Response(data)
@@ -522,7 +520,7 @@ def admin_forum_rule_list(request):
                 'id': r.id,
                 'content': r.content,
                 'is_active': r.is_active,
-                'order': r.order if hasattr(r, 'order') else 0,
+                'order': r.order,
             })
         return Response(data)
 
@@ -553,7 +551,7 @@ def admin_forum_rule_detail(request, pk):
             'id': rule.id,
             'content': rule.content,
             'is_active': rule.is_active,
-            'order': rule.order if hasattr(rule, 'order') else 0,
+            'order': rule.order,
         })
 
     if request.method in ('PUT', 'PATCH'):

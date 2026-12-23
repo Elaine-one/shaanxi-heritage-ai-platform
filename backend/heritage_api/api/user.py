@@ -6,8 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
-from django.db.models import Count, Sum
-from ..user_models import UserProfile
+from django.db.models import Count
 from ..serializers.user import UserSerializer, UserProfileSerializer
 from ..creation_models import UserCreation, CreationLike, CreationComment, CreationViewHistory
 from ..models import UserFavorite, UserHistory
@@ -114,9 +113,8 @@ class UserAnalyticsView(APIView):
         """获取用户创作分析数据"""
         try:
             user = request.user
-            range_param = request.query_params.get('range', '7')  # 现在前端传递的是数字天数
+            range_param = request.query_params.get('range', '7')
             
-            # 将range_param转换为整数
             try:
                 days = int(range_param)
             except ValueError:
@@ -330,7 +328,7 @@ class UserAnalyticsView(APIView):
                 try:
                     user.profile.avatar.delete(save=False)
                 except Exception as e:
-                    print(f"Error deleting user avatar: {e}")
+                    logger.warning("删除用户头像失败 id=%s: %s", user.id, e)
             
             # 删除用户数据（这将级联删除所有相关数据）
             user.delete()
@@ -341,17 +339,11 @@ class UserAnalyticsView(APIView):
             return Response({'error': f'删除账户失败: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-# 添加用户统计数据视图
 class UserStatsView(APIView):
     """
     用户统计数据视图
 
-    获取用户的各项统计数据，包括：
-    - 创作数量
-    - 点赞数量
-    - 评论数量
-    - 收藏数量
-    - 浏览历史数量
+    获取用户的收藏、浏览历史、评论、关注和粉丝数量。
 
     需要用户登录才能访问。
     """
@@ -361,20 +353,10 @@ class UserStatsView(APIView):
         """获取用户统计数据"""
         user = request.user
         
-        # 计算收藏数量
         favorites_count = UserFavorite.objects.filter(user=user).count()
-        
-        # 计算访问历史数量
         visits_count = UserHistory.objects.filter(user=user).count()
-        
-        # 计算评论数量
         comments_count = CreationComment.objects.filter(user=user).count()
         
-        # 计算关注数量（需要实现关注模型）
-        following_count = 0
-        followers_count = 0
-        
-        # 关注统计来自论坛关注关系
         from ..forum_models import ForumUserFollow
         following_count = ForumUserFollow.objects.filter(follower=user).count()
         followers_count = ForumUserFollow.objects.filter(following=user).count()

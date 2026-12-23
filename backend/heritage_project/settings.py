@@ -24,11 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 # Django 与同源代理共用后端配置文件，避免重复加载覆盖上游地址。
 env_path = BASE_DIR / '.env'
 if env_path.exists():
-    loaded = load_dotenv(env_path, override=False)
-    if loaded:
-        print(f"✅ 已加载环境变量文件: {env_path}")
-else:
-    print(f"⚠️  未找到环境变量文件: {env_path}")
+    load_dotenv(env_path, override=False)
 
 
 # Quick-start development settings - unsuitable for production
@@ -57,18 +53,10 @@ CORS_ALLOWED_ORIGINS = os.getenv('CORS_ALLOWED_ORIGINS').split(',') if os.getenv
 # CSRF信任的来源列表，用于跨域POST请求
 CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS').split(',') if os.getenv('CSRF_TRUSTED_ORIGINS') else []
 
-# canonical 同源开发网关的唯一上游。空值表示能力未装配，网关安全
-# 返回 503；不得回退旧 AGENT_SERVICE_URL。生产 Nginx 直连/切流另行决策。
+# canonical 同源开发网关的唯一上游。空值表示能力未装配，网关安全返回 503。
 CANONICAL_AGENT_SERVICE_URL = os.getenv('CANONICAL_AGENT_SERVICE_URL', '').strip()
 
-# IP限制配置 - 允许局域网内其他IP访问
-# 如果你只想允许特定IP段访问，可以取消注释并修改下面的配置
-# ALLOWED_HOSTS = ['localhost', '127.0.0.1', '192.168.183.232', '192.168.183.*']
-# 或者使用IP段表示法
-# ALLOWED_HOSTS = ['localhost', '127.0.0.1', '192.168.183.0/24']
-
-# 百度地图API配置
-# 注意：这是浏览器端AK，用于前端JavaScript API调用
+# 百度地图API配置（浏览器端 AK，用于前端 JavaScript API 调用）
 # 百度地图API密钥
 BAIDU_MAP_AK = os.getenv('BAIDU_MAP_AK')
 if not BAIDU_MAP_AK:
@@ -98,7 +86,6 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',  # 必须放在最前
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
-    # "corsheaders.middleware.CorsMiddleware",  # CORS中间件 - 已移除重复项
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -331,5 +318,3 @@ LOGGING = {
         },
     },
 }
-
-# 上述CORS_ALLOW_ALL_ORIGINS = True 已包含此配置，此处移除
