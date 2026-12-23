@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "comment": "248 业务矩阵源文档摘要（仅纯元数据与 sha256，不含文档内容）；本地存在源文档时用 python -m Agent.tests.acceptance.matrix_digest 刷新。",
+  "source_doc": "Agent/docs/v1.0/06-实施执行/攻略交付与工具可靠性-测试矩阵.md",
+  "entry_total": 248,
+  "history_rows_excluded": 4,
+  "group_counts": {
+    "API": 12,
+    "ARCH": 16,
+    "BUD": 10,
+    "CONS": 16,
+    "CORE": 12,
+    "EDIT": 8,
+    "ERR": 8,
+    "EVID": 8,
+    "FETCH": 8,
+    "FLOW": 12,
+    "LIVE": 10,
+    "OBS": 8,
+    "OUT": 8,
+    "QUALITY": 8,
+    "REG": 7,
+    "REPORT": 10,
+    "SAVE": 18,
+    "SEARCH": 12,
+    "STAGE": 8,
+    "TOOL": 29,
+    "UI": 20
+  },
+  "status_counts": {
+    "covered": 16,
+    "gap": 13,
+    "needs_review": 219
+  },
+  "sorted_entry_ids_sha256": "c81f761ecd0a410967e86b4daf1c869ae817917fa64f42ffb3993ff2706b8826",
+  "out_yaml_sha256": "93cd74e1539c8ecc6e2a0497e27b3eba128dbc8df50bf5fcc0312e145edc07ff",
+  "out_gaps_sha256": "66c08c531e00b98242d7c6d5337470610629c5bc3eb68f87159a9385f7e899f4"
+}

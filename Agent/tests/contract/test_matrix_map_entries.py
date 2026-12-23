@@ -9,20 +9,27 @@
 - 21 个分组全部出现，且各组条目数与源文档一致；
 - 编号唯一；三态之和 = 总数；
 - 生成物与源文档同步（``--check`` 同源逻辑）。
+
+源文档不随公开仓库提供（见 Agent/tests/acceptance/README.md），检查分两层：
+
+- **无条件层**（公开 CI 必跑）：跟踪生成物 ``matrix_map.yaml`` /
+  ``MATRIX_GAPS.md`` 必须与摘要夹具 ``matrix_map_digest.json``（纯元数据
+  与 sha256，由 ``python -m Agent.tests.acceptance.matrix_digest`` 在本地
+  有源文档时生成）同源；
+- **本地深层**（源文档在场才跑）：文档 ↔ 生成物逐条比对。
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
+import yaml
 
 from Agent.tests.acceptance import build_matrix_map as bmm
-
-pytestmark = pytest.mark.skipif(
-    not bmm.MATRIX_DOC.exists(),
-    reason="历史测试矩阵源文档不随公开仓库提供（见 Agent/tests/acceptance/README.md）",
-)
 
 #: 源文档 §1–§10 各分组条目数（核对基准，）。
 EXPECTED_GROUPS = {
@@ -32,7 +39,56 @@ EXPECTED_GROUPS = {
     "UI": 20, "FLOW": 12, "LIVE": 10, "REG": 7,
 }
 
+#: 公开摘要夹具（随仓库跟踪；只含计数元数据与 sha256，不含文档内容）。
+DIGEST = json.loads(
+    Path(__file__).with_name("matrix_map_digest.json").read_text(
+        encoding="utf-8"))
 
+#: 本地深层：仅当源文档在本机存在时执行，不阻塞公开 CI。
+_requires_matrix_doc = pytest.mark.skipif(
+    not bmm.MATRIX_DOC.exists(),
+    reason="历史测试矩阵源文档不随公开仓库提供（见 Agent/tests/acceptance/README.md）",
+)
+
+
+def _sha256(path) -> str:
+    # 换行归一化后取哈希（与 matrix_digest.py 一致）：Windows 工作树可能
+    # 被检出为 CRLF，而 git blob 恒为 LF，两种形态必须锁定同一摘要。
+    return hashlib.sha256(
+        path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _generated_items() -> list[dict]:
+    """解析跟踪生成物 matrix_map.yaml（不依赖源文档）。"""
+    data = yaml.safe_load(bmm.OUT_YAML.read_text(encoding="utf-8"))
+    return data["items"]
+
+
+def test_tracked_artifacts_match_public_digest():
+    """无条件层：生成物与公开摘要夹具同源（无私有文档的 CI 必跑）。"""
+    items = _generated_items()
+    ids = [item["id"] for item in items]
+    assert bmm.OUT_YAML.exists() and bmm.OUT_GAPS.exists()
+    assert len(ids) == DIGEST["entry_total"] == 248
+    # 编号唯一；分组计数与既有核对基准、摘要夹具三方一致。
+    assert len(ids) == len(set(ids))
+    group_counts = Counter(entry_id.split("-")[0] for entry_id in ids)
+    assert dict(group_counts) == DIGEST["group_counts"] == EXPECTED_GROUPS
+    # 三态全部落在合法集合内，且之和 = 总数（无静默并表/丢行）。
+    statuses = Counter(item["status"] for item in items)
+    assert set(statuses) <= {"covered", "gap", "needs_review", "no_scenario"}
+    assert statuses == DIGEST["status_counts"]
+    assert sum(statuses.values()) == DIGEST["entry_total"]
+    assert DIGEST["history_rows_excluded"] == 4
+    # 排序编号列表与两份生成物全文哈希同源（防无私有文档时的口径漂移）。
+    sorted_ids_digest = hashlib.sha256(
+        "\n".join(sorted(ids)).encode("utf-8")).hexdigest()
+    assert sorted_ids_digest == DIGEST["sorted_entry_ids_sha256"]
+    assert _sha256(bmm.OUT_YAML) == DIGEST["out_yaml_sha256"]
+    assert _sha256(bmm.OUT_GAPS) == DIGEST["out_gaps_sha256"]
+
+
+@_requires_matrix_doc
 def test_matrix_entries_match_spec_sections():
     entries, stats = bmm.build_map_with_stats()
     assert len(entries) == 248
@@ -42,6 +98,7 @@ def test_matrix_entries_match_spec_sections():
     assert stats["history_rows_excluded"] == 4
 
 
+@_requires_matrix_doc
 def test_matrix_ids_unique_and_status_partitioned():
     entries = bmm.build_map()
     ids = [entry.entry_id for entry in entries]
@@ -62,6 +119,7 @@ def test_matrix_ids_unique_and_status_partitioned():
                            for item in entry.test_files)), entry.entry_id
 
 
+@_requires_matrix_doc
 def test_generated_files_are_in_sync_with_source():
     entries, stats = bmm.build_map_with_stats()
     assert bmm.OUT_YAML.read_text(encoding="utf-8") == bmm.render_yaml(entries)
