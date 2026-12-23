@@ -64,7 +64,7 @@
     left: 0;
     right: 0;
     height: 4px;
-    background: linear-gradient(90deg, #bc2e24, #d4b054, #bc2e24);
+    background: linear-gradient(90deg, #BC2E24, #d4b054, #BC2E24);
     border-radius: 16px 16px 0 0;
 }
 
@@ -148,7 +148,7 @@
 .auth-form input[type="email"]:focus,
 .auth-form input[type="password"]:focus,
 .auth-form input[type="text"]:focus {
-    border-color: #bc2e24;
+    border-color: #BC2E24;
     background: #fff;
     box-shadow: 0 0 0 4px rgba(188, 46, 36, 0.08);
 }
@@ -162,7 +162,7 @@
 }
 
 .btn-primary {
-    background: linear-gradient(135deg, #bc2e24 0%, #9a1f17 100%);
+    background: linear-gradient(135deg, #BC2E24 0%, #9a1f17 100%);
     color: white;
     border: none;
     border-radius: 10px;
@@ -203,7 +203,7 @@
 }
 
 .auth-button {
-    background: linear-gradient(135deg, #bc2e24 0%, #9a1f17 100%);
+    background: linear-gradient(135deg, #BC2E24 0%, #9a1f17 100%);
     color: white;
     border: none;
     border-radius: 10px;
@@ -249,7 +249,7 @@
 }
 
 .forgot-password-link {
-    color: #bc2e24;
+    color: #BC2E24;
     text-decoration: none;
     font-weight: 500;
     transition: color 0.2s ease;
@@ -268,7 +268,7 @@
 }
 
 .form-footer a {
-    color: #bc2e24;
+    color: #BC2E24;
     text-decoration: none;
     font-weight: 600;
     transition: color 0.2s ease;
@@ -307,12 +307,12 @@
 }
 
 .checkbox-label:hover .checkmark {
-    border-color: #bc2e24;
+    border-color: #BC2E24;
 }
 
 .checkbox-label input[type="checkbox"]:checked + .checkmark {
-    background-color: #bc2e24;
-    border-color: #bc2e24;
+    background-color: #BC2E24;
+    border-color: #BC2E24;
 }
 
 .checkbox-label input[type="checkbox"]:checked + .checkmark::after {
@@ -441,7 +441,7 @@
 }
 
 .toggle-password:hover {
-    color: #bc2e24;
+    color: #BC2E24;
 }
 
 .toggle-password.show-password::after {

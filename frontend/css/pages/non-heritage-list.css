@@ -1,6 +1,6 @@
 /* 全局变量定义 - 非遗特色配色 */
 :root {
-    --shaanxi-red: #bc2e24;
+    --shaanxi-red: #BC2E24;
     --shaanxi-dark-red: #9a1f17;
     --shaanxi-gold: #d4b054;
     --shaanxi-earth: #c9a063;
@@ -9,7 +9,7 @@
     --shaanxi-gray: #8c7a6b;
     --card-shadow: 0 3px 10px rgba(58, 42, 29, 0.1);
     --card-hover-shadow: 0 8px 20px rgba(58, 42, 29, 0.18);
-    --gradient-red: linear-gradient(135deg, #bc2e24 0%, #d4483a 100%);
+    --gradient-red: linear-gradient(135deg, #BC2E24 0%, #d4483a 100%);
     --gradient-gold: linear-gradient(135deg, #d4b054 0%, #e8c97a 100%);
     --transition-smooth: all 0.3s ease;
 }

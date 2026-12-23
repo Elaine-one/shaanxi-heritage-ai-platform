@@ -424,11 +424,11 @@
     border: 1px solid var(--border-medium, #d8ccb8);
     border-radius: 999px;
     background: #fff;
-    color: var(--primary-color, #bc2e24);
+    color: var(--primary-color, #BC2E24);
     cursor: pointer;
     font-size: 0.9rem;
 }
-.heritage-favorite-btn.is-favorited { background: var(--primary-color, #bc2e24); color: #fff; }
+.heritage-favorite-btn.is-favorited { background: var(--primary-color, #BC2E24); color: #fff; }
 
 
 .heritage-credibility-note {
