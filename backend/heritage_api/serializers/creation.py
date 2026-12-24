@@ -2,7 +2,10 @@
 """用户创作与互动序列化器（作品/点赞/评论/浏览历史/收藏）。
 
 自 ``serializers/heritage.py`` 拆出；字段、输出与校验行为保持不变。
-计数类副作用统一由 ``services.counters`` 承担。
+like_count/comment_count 在本文件与 ``api.creation`` 内以 ``F()`` 原子
+更新；view_count 经 ``utils.handle_view_count_increase``（Redis 计数，失败
+回退 ``F()``）；favorite/share 计数当前无自动维护路径；``services.counters``
+仅承担论坛域计数。
 """
 from rest_framework import serializers
 from django.db.models import F

@@ -13,7 +13,8 @@ from .common import AdminUserPagination
 @api_view(['GET'])
 @permission_classes([IsAdminUser])
 def admin_operation_log_list(request):
-    """合并两类管理日志并分页；按页有界读取，避免全表载入内存。"""
+    """合并两类管理日志并分页；按页号前缀读取（窗口=页号×页大小），
+避免固定全表加载；深页的读取窗口随页号增长。"""
     from django.contrib.admin.models import LogEntry
 
     action_map = {1: 'create', 2: 'update', 3: 'delete'}

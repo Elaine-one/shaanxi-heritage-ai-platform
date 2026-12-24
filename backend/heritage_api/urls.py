@@ -115,8 +115,9 @@ def retired_agent_endpoint(request, path=""):
 
 
 urlpatterns = [
-    # canonical 同源开发网关必须在 DRF router 之前匹配，避免 /api/v1/... 被
-    # 旧 API 路由误处理。认证/CSRF 仍由 canonical → Django verify 链完成。
+    # canonical 同源开发网关匹配 /api/v1/...；未匹配的 /api/ 请求会由
+    # heritage_project.urls 的 API 404 兜底返回 JSON 404。
+    # 认证/CSRF 仍由 canonical → Django verify 链完成。
     path('v1/<path:path>', proxy_canonical_request, name='canonical-agent-proxy'),
     path('agent/<path:path>', retired_agent_endpoint, name='retired-agent-api'),
     path('', include(router.urls)),
