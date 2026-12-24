@@ -144,19 +144,6 @@
         }
     });
 
-    /** 获取地图统计数据（后端暂无对应端点：可达时返回 JSON 404 并原样传给 callback；仅网络或解析异常时回调 null）。 */
-    function loadMapStatistics(callback) {
-        fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/statistics/`)
-            .then(response => response.json())
-            .then(data => {
-                if (typeof callback === 'function') callback(data);
-            })
-            .catch(error => {
-                console.error('获取地图统计数据失败:', error);
-                if (typeof callback === 'function') callback(null);
-            });
-    }
-
     // 图片资源管理
     const heritageImages = {
         defaultImage: '/static/common/default-heritage.jpg',
@@ -177,14 +164,12 @@
         }
     };
 
-    window.loadMapStatistics = loadMapStatistics;
     window.heritageImages = heritageImages;
 
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
             getMapConfig,
             loadHeritageData,
-            loadMapStatistics,
             heritageImages,
             isUserLoggedIn,
             getCurrentUserId,

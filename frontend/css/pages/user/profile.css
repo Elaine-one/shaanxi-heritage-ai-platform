@@ -63,8 +63,6 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
     padding: 25px;
     margin-right: 40px;
-    /* position: sticky; */ /* Temporarily removed for diagnosis */
-    /* top: 30px; */ /* Temporarily removed for diagnosis */
     /* 随内容框一起被拉伸到行高（height: auto 是拉伸生效的前提；
        fit-content 会把高度钉死在内容高度上，与内容框脱钩）。
        视口矮到装不下侧栏自身内容（约 969px 视口高以下）时，多出的部分
@@ -298,7 +296,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    /* position: static;  (Removed to test flexbox layout) */
 }
 
 .content-section {
