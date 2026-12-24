@@ -16,7 +16,7 @@ uv run --project Agent --no-sync python -m pytest Agent/tests/unit Agent/tests/a
 默认回归使用替身或临时存储，不调用收费模型或写真实业务库。部分 BGE 测试需要本地模型，跳过原因以实际输出为准。契约测试通过不代表外部服务、真实模型规划质量或跨存储恢复全部验收。
 
 ```powershell
-python -m pytest Agent/tests/contract/test_heritage_tools.py Agent/tests/contract/test_heritage_query_source.py Agent/tests/contract/test_graph_current_reconciliation.py -q
+python -m pytest Agent/tests/contract/knowledge/test_heritage_tools.py Agent/tests/contract/knowledge/test_heritage_query_source.py Agent/tests/contract/knowledge/test_graph_current_reconciliation.py -q
 ```
 
 两个 `heritage_*` 文件承接图谱项目查询与事实读取，历史证据兼容与在线工具注册分别验证。
@@ -34,6 +34,8 @@ python -m pytest Agent/tests/contract/test_heritage_tools.py Agent/tests/contrac
 | `fixtures` | 合成数据、固定题集与进程 worker |
 
 新增测试按上面的分层选择目录。行为变更需更新对应断言；失败要定位原因，不能通过删除断言或跳过测试掩盖。移动旧测试时，先确认等价覆盖、可收集并实际运行。
+
+`contract` 内部按被测生产模块域分子目录：`runtime`（循环/内核/状态/工具晋升/错误恢复/事件/导出面）、`models`（模型供应方）、`checkpointing`（检查点/回放/恢复/journal/spill）、`threads`、`lifecycle`（退役与操作员命令）、`persistence`（存储组合/对象存储）、`context`（上下文装配/研究投影/记忆）、`knowledge`（语料/图谱/传承证据/Chroma 隔离）、`tools`（工具边界与发现/搜索供给）、`planning`（规划域/行程/高德 MCP）、`report`（报告渲染与结算）、`surface`（前端表面守卫）。共享替身 `_runtime_fakes.py`、`_travel_planning_fakes.py`、`matrix_map_digest.json` 与 5 个元测试（acceptance 脚本编译、matrix 条目、perf 基线、MySQL/e2e 库隔离）保留在 `contract` 根；新增契约测试先选子域，无匹配域再放根目录并与对应生产模块域对齐。
 
 ## MySQL 集成
 
