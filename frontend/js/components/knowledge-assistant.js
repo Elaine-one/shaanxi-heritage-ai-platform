@@ -5,7 +5,7 @@
     const host = document.createElement('knowledge-assistant');
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
-        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261212-responsive">
+        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261212">
         <button class="launcher" type="button" aria-label="非遗问答" title="非遗问答"
                 aria-expanded="false" aria-controls="assistant-panel">
             <span class="character" aria-hidden="true"><span class="character-art"></span></span>
@@ -200,7 +200,7 @@
         const dependencies = [
             ['marked', '/lib/vendor/marked.min.js'],
             ['Sanitizer', '/js/core/sanitizer.js'],
-            ['AssistantMarkdown', '/lib/assistant-markdown.js?v=20261212-stream'],
+            ['AssistantMarkdown', '/lib/assistant-markdown.js?v=20261212'],
         ];
         for (const [name, url] of dependencies) {
             if (window[name]) continue;

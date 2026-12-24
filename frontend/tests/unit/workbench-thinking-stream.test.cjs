@@ -34,10 +34,10 @@ test('两入口均接入共享思考行控制器，且不再各自复制实现',
 
 test('HTML 按序加载共享模块并同步版本参数', () => {
   for (const [html, entry] of [
-    [awHtml, 'agent-workbench.js?v=20261224-think3'],
-    [profileHtml, 'compact-planning.js?v=20261224-think3'],
+    [awHtml, 'agent-workbench.js?v=20261224'],
+    [profileHtml, 'compact-planning.js?v=20261224'],
   ]) {
-    const sharedAt = html.indexOf('thinking-row.js?v=20261224-think3');
+    const sharedAt = html.indexOf('thinking-row.js?v=20261224');
     assert.ok(sharedAt >= 0, 'thinking-row.js 已引入');
     assert.ok(html.indexOf(entry) > sharedAt, '入口脚本在共享模块之后加载');
   }

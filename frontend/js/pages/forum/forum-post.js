@@ -1190,7 +1190,7 @@ class ForumPostManager {
     }
 
     updatePageTitle(title) {
-        document.title = `${title} - 非遗传承网`;
+        document.title = `${title} - 陕西非物质文化遗产展示平台`;
     }
 
     updatePageMeta(post) {
