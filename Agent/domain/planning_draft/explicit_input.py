@@ -63,6 +63,10 @@ _COMPANION_GROUP_PATTERNS: Mapping[str, re.Pattern[str]] = {
 #: 人数单位必须是「人/位/名/个人」：不能把「3个非遗项目」误当 3 人。
 _COMPANION_COUNT_PATTERN = re.compile(
     r"(\d{1,2}|[一二两三四五六七八九十]+)\s*(?:个人|人|位|名)")
+#: Ask 渲染的「题干 + 回答：N」问答对（`interaction_batch` 统一格式）：
+#: 人数问题的裸数字回答只在相邻题干明确问人数时成立，不做全局解读。
+_PAIRED_ANSWER_LINE = re.compile(r"^回答[:：]\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
+_PAIRED_PEOPLE_QUESTION = re.compile(r"(?:几|多少)\s*个?\s*(?:人|位|名)")
 
 _TRAVEL_MODE_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "self_driving": re.compile(r"(自驾|开车|驾车|自己开|租车)"),
@@ -113,8 +117,25 @@ def companion_group_supported(value: str, user_text: str) -> bool:
     return bool(pattern and _match_state(pattern, _normalize_text(user_text)) == "positive")
 
 
+def _paired_people_count(user_text: str) -> int | None:
+    """问答对中人数问题的裸数字回答（只认相邻题干的「回答：N」行）。"""
+    lines = [line.strip() for line in str(user_text or "").splitlines() if line.strip()]
+    for index in range(len(lines) - 1, 0, -1):
+        match = _PAIRED_ANSWER_LINE.match(lines[index])
+        if match is None or not _PAIRED_PEOPLE_QUESTION.search(lines[index - 1]):
+            continue
+        raw = match.group(1)
+        number = int(raw) if raw.isdecimal() else _CN_NUMBERS.get(raw)
+        if number is not None:
+            return number
+    return None
+
+
 def companion_count_supported(value: int, user_text: str) -> bool:
-    """原话明确给出同行人数（「两个人」「2位」）且未被否定。"""
+    """原话明确给出同行人数（「两个人」「2位」或问答对回答）且未被否定。"""
+    paired = _paired_people_count(user_text)
+    if paired is not None:
+        return paired == int(value)
     text = _normalize_text(user_text)
     for match in _COMPANION_COUNT_PATTERN.finditer(text):
         prefix = text[max(0, match.start() - 5):match.start()]
@@ -556,7 +577,7 @@ def field_evidence_state(
     if field == "companion_count":
         if isinstance(value, bool) or not isinstance(value, int):
             return "unsupported"
-        if companion_count_supported(value, text):
+        if companion_count_supported(value, user_text):
             return "explicit"
         return "unsupported"
 
