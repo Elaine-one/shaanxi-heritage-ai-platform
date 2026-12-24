@@ -51,7 +51,7 @@ from Agent.runtime.session.research_digest import build_research_digest
 
 from Agent.runtime.session.context_binding import prepare_run_binding
 from Agent.runtime.checkpointing.checkpoint import open_sqlite_checkpointer
-from Agent.runtime.execution.interaction_batch import answer_hash, format_answers_for_model
+from Agent.runtime.execution.interaction_batch import answer_hash, format_answers_for_model, question_specs
 from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
 from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.execution.events import RuntimeEventProjector
@@ -1349,14 +1349,18 @@ class PersistentHeritageHarness:
             # 执行循环未启动：显式释放租约（finalize 只推进业务状态）。
             self._release_execution_lease(run.run_id, execution_token)
             raise
+        try:
+            questions = question_specs(run.interaction)
+        except Exception:  # noqa: BLE001 — 无题干旧现场按原答案渲染
+            questions = ()
         self._spawn(
             run.run_id,
             self._resume_loop(
-                run.run_id, format_answers_for_model(answer_pairs),
+                run.run_id, format_answers_for_model(answer_pairs, questions=questions),
                 execution_token=execution_token,
                 execution_context=command.execution_context,
-                # 旧单题现场（interaction 无 questions）→ 走 answer 单值
-                # 通道（既有语义不变）；批量现场 → 传配对载荷由门面校验渲染。
+                # 旧单题现场（interaction 无 questions）→ 仍提供题干问答对
+                # 供模型与证据判定；交互载荷只在批量现场传配对答案。
                 answers=(tuple({"id": question_id, "answer": text}
                                for question_id, text in answer_pairs)
                          if getattr(run.interaction, "questions", ())

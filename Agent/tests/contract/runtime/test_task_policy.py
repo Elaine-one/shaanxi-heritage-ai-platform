@@ -484,6 +484,8 @@ def test_task_terminal_content_preserves_model_explanation():
         "报告阶段不能改工作稿。\n\n报告任务已激活；尚未保存。")
     assert task_terminal_content(pending, "") == "报告任务已激活；尚未保存。"
     assert task_terminal_content(pending, "已经保存好了") == "报告任务已激活；尚未保存。"
+    assert task_terminal_content(pending, "已经完成初稿但尚未保存。") == (
+        "已经完成初稿但尚未保存。\n\n报告任务已激活；尚未保存。")
     saved = TaskContract(
         key="report", token_budget=1, model_steps=1, tool_rounds=1,
         wall_seconds=1, reserve_tokens=0, reserve_steps=0,
@@ -512,8 +514,10 @@ def test_visible_claim_guard_handles_context_words_and_failed_receipts():
     # 回执优先：模型如实说明失败时同样能看到权威状态说明。
     honest = visible_claim_correction("无法保存，缺少活动编号。", receipts)
     assert honest is not None and "未成功保存" in honest
-    # 没有回执时，仅对明确的成功宣言追加未保存说明。
+    # 没有回执时，仅对明确的成功宣言追加未保存说明；带“尚未保存”等
+    # 免责限定的诚实混合句不重复追加。
     assert visible_claim_correction("无法保存，缺少活动编号。", {}) is None
+    assert visible_claim_correction("已经完成初稿但尚未保存。", {}) is None
     # 诚实的否定/提问与“建议/方案”名词不追加。
     assert visible_claim_correction("尚未保存，需要先确认日期。", {}) is None
     assert visible_claim_correction("第2天改好了吗？", {}) is None

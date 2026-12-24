@@ -926,6 +926,25 @@ class TestPersistentHarnessInteraction:
         assert messages[-1].role.value == "assistant"
         assert messages[-1].content == "已确认"
 
+    def test_legacy_single_answer_keeps_question_prompt_for_model(self):
+        seen_inputs = []
+        model = FakeModel(
+            _interaction_script(prompt="同行几个人？", options=("2", "3")),
+            on_step=lambda request: seen_inputs.append(request.user_input),
+        )
+        harness, store, trepo, transcript, _ = _build_harness(model=model)
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id, answer="3",
+            actor_user_id="u1", run_id=handle.run_id)))
+        assert seen_inputs[-1] == "同行几个人？\n回答：3"
+        # Transcript 落库仍是用户原始答案文本。
+        assert "3" in [m.content for m in transcript.list_messages(tid)]
+
     def test_batch_answer_message_ids_fit_column(self):
         """批量卡的 question_id 由模型自报、长度不可控：答案行 ``message_id``
         必须定长 ≤ 64（VARCHAR(64)）。

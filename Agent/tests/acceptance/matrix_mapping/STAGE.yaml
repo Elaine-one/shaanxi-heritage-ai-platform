@@ -36,6 +36,7 @@ entries:
     target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 写作/审阅阶段模型异常、截断 JSON、provider 失败、取消都映射为 unavailable/取消而非致命：主 Run 以真实业务结果收尾、不伪造完成，旧报告不变，费用保留。
     current: partial
+    evidence: "Agent/tests/contract/report/test_report_settlement.py::test_cancelled_parked_report_uses_owner_reconciliation_without_a_fake_token"
     note: "原指向的 fact_policy 验证用例随 5B 运行时事实补偿机制退役；取消/挂起报告结算由 test_report_settlement.py::test_cancelled_parked_report_uses_owner_reconciliation_without_a_fake_token 部分承接；模型异常/截断 JSON 映射、旧报告不变与费用保留尚无同源用例"
 
   - id: STAGE-06

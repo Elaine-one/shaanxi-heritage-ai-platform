@@ -40,6 +40,15 @@ _UNSAFE_SUCCESS_CLAIM = re.compile(
     r"(?:帮你|为你|替你|把|将)[^，。！？\n]{0,12}"
     r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|处理好了|搞定|落稿)了(?![吗么？?])|"
     r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|搞定|落稿)了(?![吗么？?])")
+#: 明确否定/保留语气：诚实混合句（如“已经完成初稿但尚未保存”）不得被当成
+#: 纯成功宣言而整段替换为固定摘要。
+_REFUSAL_MARKER = re.compile(
+    r"(?:尚未|未|没有|没|暂未|暂不)(?:成功)?(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
+    r"(?:无法|不能|未能|没能)(?:直接|自动|立即|一次性)?"
+    r"(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
+    r"保存失败|修改失败|更新失败|生成失败|改稿失败|未生效|没有生效|"
+    r"还没(?:有)?(?:保存|修改|更新|完成|生成)|"
+    r"改好了吗|保存了吗|完成了吗")
 SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
 
 
@@ -95,7 +104,7 @@ def task_terminal_content(task: TaskContract, model_content: str) -> str:
         if summary and summary not in visible:
             return f"{visible}\n\n{summary}"
         return visible
-    if _UNSAFE_SUCCESS_CLAIM.search(visible):
+    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
         return summary
     if summary and summary not in visible:
         return f"{visible}\n\n{summary}"
@@ -125,7 +134,7 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
                 "当前行程仍以最近一次成功保存的版本为准。）")
     if data.get("write_status") == "ok" and isinstance(data.get("write"), Mapping):
         return None
-    if _UNSAFE_SUCCESS_CLAIM.search(visible):
+    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
         return "（系统核对：本轮没有成功保存的行程修改，当前行程未发生变化。）"
     return None
 

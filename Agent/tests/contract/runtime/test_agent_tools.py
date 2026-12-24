@@ -964,14 +964,28 @@ class TestBatchAskAnswerEvidence:
                          "basis": "model_assumption"}
 
     def test_people_question_bare_number_answer_is_user_input(self):
-        """人数题答案（兼容旧版带单位「3人」或裸数字问答对）→ companion_count
+        """人数题答案（问答对裸数字或带单位「3人」）→ companion_count
         按用户明确人数落库。"""
         store = FakeDraftStore(_make_draft())
-        self._update(store, "1. 同行几个人？\n回答：3人",
+        self._update(store, "同行几个人？\n回答：3",
                      fields={"companion_count": 3})
         req = store._draft.requirements
         assert req.value_of("companion_count") == 3
         assert req.source_of("companion_count") == "user_input"
+
+    def test_people_question_negation_and_later_change(self):
+        """问答对后的明确否定/改口按最新语义判定，裸数字不跨题干解读。"""
+        from Agent.domain.planning_draft.explicit_input import companion_count_supported
+
+        assert companion_count_supported(3, "同行几个人？\n回答：3") is True
+        assert companion_count_supported(
+            3, "1. 同行几个人？\n回答：3\n不要3个人了") is False
+        assert companion_count_supported(3, "同行几个人？\n回答：0") is False
+        assert companion_count_supported(
+            4, "1. 同行几个人？\n回答：3\n还是4个人吧") is True
+        assert companion_count_supported(
+            3, "1. 同行几个人？\n回答：3\n不要4个人了") is True
+        assert companion_count_supported(3, "预算多少？\n回答：3") is False
 
 
 class TestPlanningToolReadiness:

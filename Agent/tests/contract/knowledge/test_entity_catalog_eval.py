@@ -57,6 +57,23 @@ def test_region_only_query_is_generic_not_subject():
     assert analysis.region_terms == ("西安市",)
 
 
+def test_structured_filter_uses_explicit_category_without_magic_region_words():
+    catalog = EntityCatalog([
+        EntityEntry(entity_id="p-1", name="甲项目", region="西安市",
+                    category="传统技艺", level="国家级"),
+        EntityEntry(entity_id="p-2", name="乙项目", region="西安市",
+                    category="传统音乐", level="国家级"),
+    ])
+    retriever = CorpusKnowledgeRetriever(
+        embedding_provider=SimpleNamespace(), index=SimpleNamespace(),
+        catalog=catalog,
+    )
+    analysis = catalog.analyze("陕西国家级传统技艺")
+    assert retriever._structured_entity_ids(analysis, "陕西国家级传统技艺") == ("p-1",)
+    # 不再对“民俗”做单点词豁免：仍按查询显式给出的类别/级别/区域筛选。
+    assert retriever._structured_entity_ids(analysis, "陕西民俗国家级传统技艺") == ("p-1",)
+
+
 def test_runtime_does_not_load_private_catalog_from_environment(tmp_path, monkeypatch):
     path = tmp_path / "entity_catalog.json"
     path.write_text(json.dumps({"entities": [

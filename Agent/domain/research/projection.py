@@ -146,12 +146,10 @@ def project_record(row, *, character_limit=2000, text_offset=0, view="summary",
     """
     raw = unfreeze_json(row)
     omitted = set()
-    source_name = str(raw.get("source") or raw.get("tool_name") or "")
     raw_result = raw.get("result")
     raw_full = (raw_result.get("full_result")
                 if isinstance(raw_result, dict) and isinstance(raw_result.get("full_result"), (dict, list))
                 else None)
-    heritage_source = source_name in _HERITAGE_SOURCE_NAMES
     # 超限结果在持久化处被替换为截断标记（不是原文）。标记当原文用会让
     # view="text" 返回一段标记 JSON，且引用匹配把它当"完整原文"。
     source_truncated = (isinstance(raw_full, dict)
