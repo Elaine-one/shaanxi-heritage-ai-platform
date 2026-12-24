@@ -10,17 +10,51 @@ import pytest
 AGENT = Path(__file__).resolve().parents[2]
 
 
+def _package_of(path: Path) -> str:
+    """由文件路径推导其所属包的绝对名（Agent 包内，供相对导入解析）。"""
+    rel = path.relative_to(AGENT.parent)
+    parts = list(rel.parts[:-1])
+    if parts[-1] == "__pycache__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
 def _imports(path: Path) -> set[str]:
+    """收集文件的全部绝对导入目标（含相对导入解析为绝对名）。
+
+    相对导入按文件所在包解析：``from .errors import X`` 于
+    ``Agent/runtime/execution/`` 下解析为 ``Agent.runtime.execution.errors``；
+    上跳超过 Agent 包根或解析失败时保守跳过（不做猜测性判定）。
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    package = _package_of(path)
     found: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            found.add(node.module)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.level == 0:
+                base = node.module
+            else:
+                base = _resolve_relative(package, node.level, node.module)
+                if base is None:
+                    continue
+            found.add(base)
             for alias in node.names:
-                found.add(f"{node.module}.{alias.name}")
+                found.add(f"{base}.{alias.name}")
     return found
+
+
+def _resolve_relative(package: str, level: int, module: str | None) -> str | None:
+    """解析 ``level`` 个上跳的相对导入为绝对模块名；越界返回 None。"""
+    parts = package.split(".") if package else []
+    if level > len(parts):
+        return None
+    base_parts = parts[: len(parts) - (level - 1)] if level > 1 else parts
+    if module:
+        base_parts = base_parts + module.split(".")
+    resolved = ".".join(base_parts)
+    return resolved or None
 
 
 def _modules(*relative: str):
@@ -63,13 +97,19 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("name,roots,forbidden", CASES)
-def test_layer_imports_follow_target_boundaries(name, roots, forbidden):
+def _layer_violations(roots, forbidden):
+    """收集 roots 下对 forbidden 层/模块的违规（含相对导入解析后的绝对名）。"""
     violations = []
     for path in _modules(*roots):
         for imported in _imports(path):
             if any(imported == bad or imported.startswith(bad + ".") for bad in forbidden):
                 violations.append(f"{path.relative_to(AGENT)} -> {imported}")
+    return violations
+
+
+@pytest.mark.parametrize("name,roots,forbidden", CASES)
+def test_layer_imports_follow_target_boundaries(name, roots, forbidden):
+    violations = _layer_violations(roots, forbidden)
     assert not violations, f"{name} 边界违例: {violations}"
 
 
@@ -80,17 +120,25 @@ def _rel_posix(path: Path) -> str:
 
 
 def _importfrom_targets(path: Path, prefix: str) -> set[str]:
-    """收集以 ``prefix`` 开头的绝对导入目标（ImportFrom 与 import X 两种形态）。"""
+    """收集以 ``prefix`` 开头的**模块级**导入目标。
+
+    与 ``_imports`` 同口径：覆盖 ``from X import ...``、``import X`` 与
+    相对导入（按文件所在包解析为绝对名）；只返回模块名本身，
+    不含 ``X.y`` 符号级引用（避免符号误计为新增边）。
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    found = set()
+    package = _package_of(path)
+    found: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0 \
-                and node.module.startswith(prefix):
-            found.add(node.module)
-        elif isinstance(node, ast.Import):
+        if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.startswith(prefix):
                     found.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            base = node.module if node.level == 0 \
+                else _resolve_relative(package, node.level, node.module)
+            if base and base.startswith(prefix):
+                found.add(base)
     return found
 
 
@@ -110,18 +158,42 @@ INFRA_RUNTIME_EXCEPTIONS = {
 }
 
 
-def test_infrastructure_runtime_edges_match_registered_allowlist():
-    """infrastructure→runtime 仅允许白名单登记的 ImportFrom 目标。"""
-    violations = []
+def _actual_infra_runtime_edges() -> dict[str, set[str]]:
+    actual: dict[str, set[str]] = {}
     for path in _modules("infrastructure"):
-        rel = _rel_posix(path)
         targets = _importfrom_targets(path, "Agent.runtime")
-        extra = targets - INFRA_RUNTIME_EXCEPTIONS.get(rel, set())
-        if extra:
-            violations.append(f"{rel} -> {sorted(extra)}")
-    assert not violations, (
-        "infrastructure→runtime 出现白名单之外的新增边（请先登记例外或"
-        f"下沉，再引入依赖）: {violations}")
+        if targets:
+            actual[_rel_posix(path)] = targets
+    return actual
+
+
+def test_infrastructure_runtime_edges_match_registered_allowlist():
+    """infrastructure→runtime 实际边与白名单**精确相等**（双向校验）。
+
+    超出白名单的新增边 → 未登记违规；白名单登记而实际边已消失 → 过期
+    登记必须收缩。两向都拦，防止以扩大/遗留白名单掩盖真实依赖。
+    """
+    actual = _actual_infra_runtime_edges()
+    unregistered = {
+        rel: sorted(targets - INFRA_RUNTIME_EXCEPTIONS.get(rel, set()))
+        for rel, targets in actual.items()
+        if targets - INFRA_RUNTIME_EXCEPTIONS.get(rel, set())
+    }
+    stale = sorted(set(INFRA_RUNTIME_EXCEPTIONS) - set(actual))
+    shrunk = {
+        rel: sorted(INFRA_RUNTIME_EXCEPTIONS[rel] - targets)
+        for rel, targets in actual.items()
+        if INFRA_RUNTIME_EXCEPTIONS.get(rel, set()) - targets
+    }
+    problems = []
+    if unregistered:
+        problems.append(f"未登记的新增边: {unregistered}")
+    if stale:
+        problems.append(f"白名单过期条目（实际边已清零，请收缩）: {stale}")
+    if shrunk:
+        problems.append(f"白名单多登记的目标（请收缩）: {shrunk}")
+    assert not problems, (
+        "infrastructure→runtime 例外登记与实际边不一致: " + "; ".join(problems))
 
 
 #: context↔runtime 双向边为已登记偏差（审计 13 号 D2）：目标契约为
@@ -144,18 +216,34 @@ CONTEXT_RUNTIME_EXCEPTIONS = {
 
 
 def test_context_runtime_bidirectional_edges_are_locked():
-    """context↔runtime 双向边仅允许登记在案的 ImportFrom 目标。"""
-    violations = []
+    """context↔runtime 双向边与登记**精确相等**（双向校验，同 infra 白名单）。"""
+    actual: dict[str, set[str]] = {}
     for root, counterpart in (("context", "Agent.runtime"),
                               ("runtime", "Agent.context")):
         for path in _modules(root):
-            rel = _rel_posix(path)
             targets = _importfrom_targets(path, counterpart)
-            extra = targets - CONTEXT_RUNTIME_EXCEPTIONS.get(rel, set())
-            if extra:
-                violations.append(f"{rel} -> {sorted(extra)}")
-    assert not violations, (
-        f"context↔runtime 出现登记之外的新增边: {violations}")
+            if targets:
+                actual[_rel_posix(path)] = targets
+    unregistered = {
+        rel: sorted(targets - CONTEXT_RUNTIME_EXCEPTIONS.get(rel, set()))
+        for rel, targets in actual.items()
+        if targets - CONTEXT_RUNTIME_EXCEPTIONS.get(rel, set())
+    }
+    stale = sorted(set(CONTEXT_RUNTIME_EXCEPTIONS) - set(actual))
+    shrunk = {
+        rel: sorted(CONTEXT_RUNTIME_EXCEPTIONS[rel] - targets)
+        for rel, targets in actual.items()
+        if CONTEXT_RUNTIME_EXCEPTIONS.get(rel, set()) - targets
+    }
+    problems = []
+    if unregistered:
+        problems.append(f"未登记的新增边: {unregistered}")
+    if stale:
+        problems.append(f"白名单过期条目（实际边已清零，请收缩）: {stale}")
+    if shrunk:
+        problems.append(f"白名单多登记的目标（请收缩）: {shrunk}")
+    assert not problems, (
+        "context↔runtime 例外登记与实际边不一致: " + "; ".join(problems))
 
 
 #: 共享规则层禁入框架/传输依赖（denylist 口径：以下顶层包名不得出现；
@@ -251,3 +339,54 @@ def test_layer_graph_has_no_new_cycles():
     assert not cycles, (
         "层间出现新的 import 环（context↔runtime 是唯一登记例外）: "
         f"{[sorted(c) for c in cycles]}")
+
+
+# ===== 对抗测试：验证守卫本身能抓到违规（含相对导入与形态绕过） =====
+
+import test_architecture_boundaries as _guard
+
+
+def _make_pkg(tmp_path, rel: str, text: str) -> Path:
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="\n")
+    return p
+
+
+def test_resolve_relative_levels():
+    """相对导入解析：按文件所在包与上跳层级推导绝对名，越界返回 None。"""
+    pkg = "Agent.runtime.execution"
+    assert _resolve_relative(pkg, 1, "errors") == "Agent.runtime.execution.errors"
+    assert _resolve_relative(pkg, 2, "tools") == "Agent.runtime.tools"
+    assert _resolve_relative(pkg, 3, "core.contracts") == "Agent.core.contracts"
+    assert _resolve_relative(pkg, 1, None) == "Agent.runtime.execution"
+    assert _resolve_relative(pkg, 5, "x") is None
+
+
+def test_adversarial_relative_import_violation_is_caught(tmp_path, monkeypatch):
+    """反向依赖对抗：core 内相对导入上跳引 runtime，必须被抓。"""
+    agent = tmp_path / "Agent"
+    _make_pkg(tmp_path, "Agent/core/probe.py",
+              "from ..runtime.tools import ToolResult\n")
+    monkeypatch.setattr(_guard, "AGENT", agent)
+    violations = _guard._layer_violations(("core",), ("Agent.runtime",))
+    assert violations and "Agent.runtime.tools" in violations[0], violations
+
+
+def test_adversarial_plain_import_form_is_caught_by_allowlist(tmp_path, monkeypatch):
+    """形态绕过对抗：``import Agent.runtime.harness``（非 ImportFrom）也计入白名单比对。"""
+    agent = tmp_path / "Agent"
+    _make_pkg(tmp_path, "Agent/infrastructure/persistence/probe.py",
+              "import Agent.runtime.harness\n")
+    monkeypatch.setattr(_guard, "AGENT", agent)
+    actual = _guard._actual_infra_runtime_edges()
+    assert actual == {
+        "infrastructure/persistence/probe.py": {"Agent.runtime.harness"}
+    }, actual
+
+
+def test_adversarial_stale_allowlist_entries_fail(monkeypatch):
+    """过期登记对抗：实际边清零而白名单未收缩时必须红（防白名单腐化）。"""
+    monkeypatch.setattr(_guard, "_actual_infra_runtime_edges", dict)
+    with pytest.raises(AssertionError, match="过期"):
+        _guard.test_infrastructure_runtime_edges_match_registered_allowlist()
