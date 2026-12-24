@@ -107,7 +107,7 @@ class TestFixedMessages:
         assert r.status_code == 404
         body = r.json()
         assert body["code"] == ErrorCode.THREAD_NOT_FOUND.value
-        assert body["message"] == "Thread 不存在"
+        assert body["message"] == "会话不存在"
 
     def test_thread_busy_message_is_fixed(self, client):
         """同 Thread 并发第二个 Run → 409，message 不含 thread_id/run_id

@@ -101,7 +101,7 @@ async def get_working_plan(thread_id: str, actor: str = Depends(require_actor),
 def _report_service(deps):
     if deps.report_service is None:
         raise HarnessRuntimeError.from_error(code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                                             message="报告交付能力未装配", retryable=True)
+                                             message="报告功能未配置", retryable=True)
     return deps.report_service
 
 

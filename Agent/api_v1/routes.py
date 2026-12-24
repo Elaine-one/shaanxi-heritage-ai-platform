@@ -112,7 +112,7 @@ async def require_actor(
     if _REMOVED_ACTOR_HEADER in request.headers:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
-            message="X-Actor-User-Id 已退出 canonical 生产契约；身份由 Django Session 认证提供",
+            message="请求头 X-Actor-User-Id 已不再被接受；身份由上游会话认证提供",
         )
     identity = await deps.identity_provider.resolve(request)
     # 请求级显示名快照（仅供审计归档键等可读场景）：planning_execution_context
@@ -128,11 +128,11 @@ def _require_thread_owner_including_deleted(
     if meta is None:
         raise HarnessRuntimeError.from_error(
             # message 固定文案：不回显请求 path 原文
-            code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在",
+            code=ErrorCode.THREAD_NOT_FOUND, message="会话不存在",
         )
     if meta.user_id != actor:
         raise HarnessRuntimeError.from_error(
-            code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该 Thread",
+            code=ErrorCode.THREAD_FORBIDDEN, message="无权访问该会话",
         )
     return meta
 
@@ -142,7 +142,7 @@ def _require_thread_owner(deps: CanonicalDeps, thread_id: str, actor: str) -> Th
     meta = _require_thread_owner_including_deleted(deps, thread_id, actor)
     if meta.status is ThreadStatus.DELETED:
         raise HarnessRuntimeError.from_error(
-            code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除",
+            code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除",
         )
     return meta
 
@@ -461,7 +461,7 @@ def _report_action_context(deps: CanonicalDeps, thread_id: str, actor: str,
     if deps.report_service is None or deps.planning_repo is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="报告交付能力未装配", retryable=True,
+            message="报告功能未配置", retryable=True,
         )
     from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
 
@@ -775,7 +775,7 @@ async def list_saved_plans(
     if service is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="报告交付能力未装配", retryable=True,
+            message="报告功能未配置", retryable=True,
         )
     rows, next_cursor = service.operations.list_latest_reports(
         actor, limit=limit, cursor=cursor,
@@ -869,7 +869,7 @@ async def list_plan_reports(
     if service is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="报告交付能力未装配", retryable=True,
+            message="报告功能未配置", retryable=True,
         )
     rows, next_cursor = service.operations.list_report_versions(
         plan_id, actor, limit=limit, cursor=cursor,
@@ -1061,15 +1061,3 @@ async def health_diagnostics(
     仅用于认证门控，不写入响应（诊断内容与请求者无关）。
     """
     return build_diagnostics(deps).model_dump(mode="json")
-
-
-def _find_plan_by_thread(deps: CanonicalDeps, thread_id: str, actor: str):
-    """按 thread+owner 查找 plan（当前实现为遍历 actor 的 Plan 列表）。"""
-    for plan in _plan_repo(deps).list_plans(actor):
-        if plan.thread_id == thread_id:
-            return plan
-    raise HarnessRuntimeError.from_error(
-        code=ErrorCode.PLAN_REVISION_NOT_FOUND,
-        # message 固定文案：不回显请求标识原文
-        message="该 Thread 无 Plan",
-    )
