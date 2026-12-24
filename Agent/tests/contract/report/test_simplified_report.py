@@ -1023,15 +1023,13 @@ def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
                               "heritage": []}, {}) == "临夏"
 
 
-def test_report_title_strips_status_markers_anywhere():
+def test_report_title_normalizes_whitespace_without_rewriting_content():
     from Agent.orchestration.report.report_delivery import _clean_report_title
-    assert _clean_report_title("延安两日（意向预览）") == "延安两日"
-    assert _clean_report_title("（意向预览）延安两日") == "延安两日"
-    assert _clean_report_title("意向预览：延安两日") == "延安两日"
-    assert _clean_report_title("延安两日 · 意向预览") == "延安两日"
-    assert _clean_report_title("最终攻略 延安两日") == "延安两日"
+    assert _clean_report_title("  延安两日  ") == "延安两日"
+    assert _clean_report_title("延安两日\n（意向预览）") == "延安两日 （意向预览）"
     assert _clean_report_title("延安两日") == "延安两日"
-    assert _clean_report_title("（已保存）") == "旅行攻略"
+    assert _clean_report_title("   ") == "旅行攻略"
+    assert len(_clean_report_title("长" * 200)) == 120
 
 
 def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():

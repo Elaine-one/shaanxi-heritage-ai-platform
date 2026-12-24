@@ -45,9 +45,6 @@ def _error(code, message, *, details=None):
     return HarnessRuntimeError.from_error(code=code, message=message, details=details)
 
 
-_TITLE_STATUS_MARKERS = r"(?:意向预览|最终攻略|完整攻略|行程攻略|预览版|预览|已保存)"
-
-
 def _report_issue_counts(plan: ActivityPlan, facts, days,
                          supplementary_conflicts=()) -> dict:
     """报告卡/工作台统一的待确认、未测量交通、待核实数量。"""
@@ -128,17 +125,10 @@ def _report_issue_counts(plan: ActivityPlan, facts, days,
 
 
 def _clean_report_title(title) -> str:
-    """标题只保留行程主题；保存状态/用途由状态标签统一表达。
-
-    无论模型把状态词写在标题开头、结尾、括号里还是用分隔符连接，都清除，
-    避免正文标题与状态标签再次冲突。
-    """
+    """清洗显示字符与长度边界；标题内容按模型原样保留。"""
     value = "".join(char for char in str(title or "").strip()
                     if char.isprintable())[:160]
-    value = re.sub(rf"[（(]\s*{_TITLE_STATUS_MARKERS}\s*[）)]", "", value)
-    value = re.sub(rf"^\s*{_TITLE_STATUS_MARKERS}\s*(?:[:：·\-—|]\s*|\s+)", "", value)
-    value = re.sub(rf"\s*(?:[:：·\-—|]\s*|\s+){_TITLE_STATUS_MARKERS}\s*$", "", value)
-    value = re.sub(r"\s+", " ", value).strip(" ·-—:：|")
+    value = re.sub(r"\s+", " ", value).strip()
     return value[:120].strip() or "旅行攻略"
 
 def unresolved_edit_failures(working_receipts) -> list:
