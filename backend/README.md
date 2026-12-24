@@ -46,7 +46,7 @@ uv run --locked python manage.py migrate
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-通过 [健康检查](http://127.0.0.1:8000/health) 确认服务响应。迁移负责建立表结构。[历史导入脚本](heritage_api/management/commands/import_heritage_data.py)依赖未随仓库提供的前端 JS 数据和图片目录，不能用于全新检出的初始化。名录字段的对外展示由[共享核验规则](../shared/fact_policy.py)约束。
+通过 [健康检查](http://127.0.0.1:8000/health) 确认服务响应。迁移负责建立表结构。[历史导入脚本](heritage_api/management/commands/import_heritage_data.py)依赖未随仓库提供的前端 JS 数据和图片目录，不能用于全新检出的初始化。
 
 ## 测试
 

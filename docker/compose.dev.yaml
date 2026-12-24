@@ -43,10 +43,8 @@ services:
       - ./Agent/threads:/app/Agent/threads
       - ./Agent/tools:/app/Agent/tools
       - ./Agent/skills:/app/Agent/skills:ro
-      - ./shared:/app/shared
       - ./Agent/data:/app/Agent/data
       - ./Agent/logs:/app/Agent/logs
-      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
       - ${HERITAGE_PRIVATE_DIR:-./private-data}/eval:/private/eval:ro
     ports:
       - "127.0.0.1:8011:8010"  # direct agent access for debugging
@@ -61,11 +59,9 @@ services:
       - ./backend/heritage_project:/app/backend/heritage_project
       - ./backend/heritage_api:/app/backend/heritage_api
       - ./backend/static:/app/backend/static:ro
-      - ./shared:/app/shared
       - ./backend/media:/app/backend/media
       - ./backend/logs:/app/backend/logs
       - backend-staticfiles:/app/backend/staticfiles
-      - ${HERITAGE_PRIVATE_DIR:-./private-data}/governance/fact-verification:/private/governance/fact-verification:ro
     ports:
       - "127.0.0.1:8001:8000"  # direct backend access for debugging
     command: >

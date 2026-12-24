@@ -431,12 +431,3 @@
 .heritage-favorite-btn.is-favorited { background: var(--primary-color, #BC2E24); color: #fff; }
 
 
-.heritage-credibility-note {
-    margin: 12px 0 0;
-    padding: 8px 12px;
-    border-left: 3px solid #c9a227;
-    background: rgba(201, 162, 39, 0.08);
-    color: #6b5a1e;
-    font-size: 13px;
-    line-height: 1.6;
-}

@@ -20,11 +20,11 @@ entries:
     note: "原指向的 contract/test_report_renderer.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；渲染转义由 report/test_simplified_report.py::test_render_escapes_model_html_and_fills_template 承接，非法稿拒绝由 report/test_report_settlement.py::test_draft_invalid_settlement_maps_to_invalid_report 承接"
   - id: REPORT-03
     carrier: contract
-    target: Agent/tests/contract/report/test_fact_policy_verification.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: 演出/开放类 claim 需原文含日期+名称+时刻、票价需价格、天气需记录；证据不足保留线索/needs_confirmation，不表述已预约或当天确定有演出，POI 页不代替场次证据。
     current: partial
-    evidence: "Agent/tests/contract/report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes；test_conflict_uses_canonical_official_value_and_marks_metadata"
-    note: "原指向的 contract/test_report_claim_proof.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；核实政策由 report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes、test_conflict_uses_canonical_official_value_and_marks_metadata 承接；quote 对象绑定（日期/标题/时间）矩阵无同源用例；「资料依据」章节展示判定按原 note 改查数据库证据"
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_performance_schedule_kind_distinguishes_evidence_states；test_matching_date_in_search_snippet_is_performance_schedule_evidence；test_optional_performance_without_showtime_moves_to_alternatives"
+    note: "原指向的 fact_policy 验证用例随 5B 运行时事实补偿机制退役；当前由 test_simplified_report.py 的场次证据状态用例部分承接（日期+名称+时刻、证据不足仅建议/备选）；票价需价格、天气需记录、quote 对象绑定仍无同源用例"
 
   - id: REPORT-04
     carrier: contract

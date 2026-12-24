@@ -33,11 +33,10 @@ entries:
 
   - id: STAGE-05
     carrier: contract
-    target: Agent/tests/contract/report/test_fact_policy_verification.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 写作/审阅阶段模型异常、截断 JSON、provider 失败、取消都映射为 unavailable/取消而非致命：主 Run 以真实业务结果收尾、不伪造完成，旧报告不变，费用保留。
     current: partial
-    evidence: "Agent/tests/contract/report/test_fact_policy_verification.py::test_unverified_inheritor_section_is_fail_closed_even_for_unparsed_names"
-    note: "原指向的 contract/test_report_review.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；fail-closed 政策由 report/test_fact_policy_verification.py::test_unverified_inheritor_section_is_fail_closed_even_for_unparsed_names 承接；网关无效输出/叙述侧异常兜底无同源用例"
+    note: "原指向的 fact_policy 验证用例随 5B 运行时事实补偿机制退役；取消/挂起报告结算由 test_report_settlement.py::test_cancelled_parked_report_uses_owner_reconciliation_without_a_fake_token 部分承接；模型异常/截断 JSON 映射、旧报告不变与费用保留尚无同源用例"
 
   - id: STAGE-06
     carrier: contract

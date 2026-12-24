@@ -1,7 +1,6 @@
 # 两个服务从仓库根构建。只传递运行源码、锁文件和运行时读取的资源。
 # Dockerfile 由构建器单独读取；站点、媒体、私有数据和日志通过卷提供。
 **
-!shared/**/*.py
 !Agent/pyproject.toml
 !Agent/uv.lock
 !Agent/*.py

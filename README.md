@@ -84,7 +84,7 @@ flowchart TB
 
 ### 一项非遗资料如何到达用户
 
-- **网站展示**。管理人员通过后台维护项目，Django 读取业务库并应用[字段核验规则](shared/fact_policy.py)。名录、地图和详情页通过业务 API 展示资料，图片由媒体路径提供。
+- **网站展示**。管理人员通过后台维护项目，Django 读取业务库并通过业务 API 返回资料。名录、地图和详情页展示这些资料，图片由媒体路径提供。
 - **知识查询**。维护人员将资料同步到语料索引和关系图。问答从已发布语料取证，规划可按需查询项目关系。编辑项目后，网站与检索结果可能暂时处于不同版本。
 - **计划保存**。规划服务向 Django 校验登录会话，按用户保存工作稿和攻略版本。检查点用于恢复执行，报告元数据和结构化编辑内容由 Agent 库提供，MinIO 保存报告正文。
 
@@ -138,7 +138,7 @@ docker compose --project-directory . -f docker/compose.yaml -f docker/compose.de
 
 [访客端测试](frontend/tests/README.md) · [后端测试](backend/README.md#测试) · [管理端测试](admin-frontend/README.md#测试与构建) · [Agent 测试](Agent/tests/README.md)
 
-[Docker 环境说明](docker/README.md) · [Nginx 路由](docker/nginx/locations.conf) · [共享数据核验规则](shared/fact_policy.py) · [持续集成与测试](.github/workflows/ci.yml)
+[Docker 环境说明](docker/README.md) · [Nginx 路由](docker/nginx/locations.conf) · [持续集成与测试](.github/workflows/ci.yml)
 
 ## 授权声明
 

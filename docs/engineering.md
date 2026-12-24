@@ -68,7 +68,7 @@ flowchart TB
     online["在线查询<br/>时刻 · 交通 · 预约条件"] --> plan
 ```
 
-更新名录时，先检查业务字段和[字段核验策略](../shared/fact_policy.py)。核验信息缺失时，页面可能对具体值作保守展示。语料和图谱由独立维护命令同步，网站保存操作不会触发整库重建。
+更新名录时，通过后台表单修改业务字段，保存后页面按业务数据展示。语料和图谱由独立维护命令同步，网站保存操作不会触发整库重建。
 
 | 问题 | 优先核对 | 不应据此推断 |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ flowchart TB
 
 | 修改范围 | 先验证 | 还需要检查 |
 | --- | --- | --- |
-| 名录字段、查询或展示规则 | [字段展示测试](../backend/tests/test_heritage_display_policy.py) | 名录与详情一致性、检索来源、管理端表单 |
+| 名录字段、查询或展示规则 | [字段展示测试](../backend/tests/test_heritage_serialization.py) | 名录与详情一致性、检索来源、管理端表单 |
 | 登录与会话 | [身份验证](../backend/tests/test_agent_auth_verify.py) | [跨服务测试](../backend/README.md#跨服务测试)、不同用户之间的资源隔离 |
 | 对话、工具或恢复 | [Agent 测试分层](../Agent/tests/README.md#测试分层) | 断开订阅后恢复、用户取消、重复提交及失败后的回执 |
 | 访客页面或管理后台 | [访客单测](../frontend/tests/README.md)、[管理端测试与构建](../admin-frontend/README.md#测试与构建) | 浏览器中的路由、刷新、登录和窄屏展示 |

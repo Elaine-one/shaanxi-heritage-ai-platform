@@ -14,19 +14,6 @@ from conftest import requires_mysql
 pytestmark = [pytest.mark.integration, requires_mysql]
 
 
-@pytest.fixture(autouse=True)
-def _isolate_verification_registry(monkeypatch):
-    """Keep synthetic heritage IDs deterministic and independent of local registry."""
-    from shared.fact_policy import clear_registry_cache
-
-    monkeypatch.delenv("HERITAGE_VERIFICATION_REGISTRY", raising=False)
-    clear_registry_cache()
-    try:
-        yield
-    finally:
-        clear_registry_cache()
-
-
 def add(state, tool, query, result):
     return state.persistence.research_store.record(thread_id=state.thread_id, actor_user_id=state.actor,
         run_id=state.run_id, tool_name=tool, query=query, result=result)

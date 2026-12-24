@@ -271,29 +271,6 @@ def test_context_runtime_bidirectional_edges_are_locked():
         "context↔runtime 例外登记与实际边不一致: " + "; ".join(problems))
 
 
-#: 共享规则层禁入框架/传输依赖（denylist 口径：以下顶层包名不得出现；
-#: 其余第三方依赖的引入仍需人工评审，本守卫不做白名单式强约束），
-#: 供 Agent 与 Django 后端双端安全复用。
-SHARED_FORBIDDEN_TOP_LEVEL = (
-    "django", "rest_framework", "fastapi", "pydantic", "uvicorn",
-    "langchain", "langgraph", "requests", "httpx",
-)
-
-
-def test_shared_fact_policy_stays_framework_free():
-    """shared/ 纯度守卫：禁止任何框架/传输依赖渗入共享规则层。"""
-    shared_root = AGENT.parent / "shared"
-    violations = []
-    for path in sorted(shared_root.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        for imported in _imports(path):
-            top = imported.split(".")[0]
-            if top in SHARED_FORBIDDEN_TOP_LEVEL:
-                violations.append(f"{path.name} -> {imported}")
-    assert not violations, f"shared/ 出现框架依赖: {violations}"
-
-
 _LAYER_NAMES = (
     "core", "domain", "context", "runtime", "knowledge", "tools",
     "infrastructure", "observability", "personalization", "threads",

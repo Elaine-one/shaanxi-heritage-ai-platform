@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 from Agent.orchestration.report.professional_report import (
     _destination_label,
-    _naturalize_placeholders,
     render_professional_report_html,
 )
 from Agent.orchestration.report.simplified_report import (
@@ -19,10 +18,6 @@ from Agent.orchestration.report.simplified_report import (
     build_report_meta,
     build_trip_facts,
     parse_commentary,
-)
-from shared.fact_policy import (
-    UNVERIFIED_INHERITORS_PLACEHOLDER,
-    UNVERIFIED_NUMBER_PLACEHOLDER,
 )
 
 
@@ -153,32 +148,11 @@ def re_ordinal_tail(text):
     return bool(re.search(r"\d+\.\s*…$", text))
 
 
-def test_report_note_placeholder_display_is_natural_not_bracket_text():
-    facts = {"heritage": [{
-        "name": "陕北信天游", "category": "传统音乐", "level": "国家级",
-        "batch": "国家级第二批（2008年）", "region": "榆林市",
-        "notes": [
-            {"label": "保护与传承",
-             "text": "名录保护：2008年列入第二批国家级名录("
-                     + UNVERIFIED_NUMBER_PLACEHOLDER + ")，申报地区榆林、延安。"},
-            {"label": "历史渊源",
-             "text": "传承谱系：" + UNVERIFIED_INHERITORS_PLACEHOLDER + "。"},
-        ],
-    }]}
-    html = _naturalize_placeholders("".join(n["text"] for n in facts["heritage"][0]["notes"]))
-    assert UNVERIFIED_NUMBER_PLACEHOLDER not in html
-    assert "项目编号待官方名录核实" in html
-    assert "代表性传承人名单待官方核实" in html
-    # 模型正文若复述占位，也统一转成自然表达。
-    sections = parse_commentary(
-        "## 总览\n资料显示" + UNVERIFIED_NUMBER_PLACEHOLDER + "。\n### 第 1 天\n解说\n"
-        "## 住宿\n住宿\n## 预算\n预算\n## 出发前清单\n- 证件\n## 出发前确认\n- 班次\n",
-        required_days=1)
-    rendered = render_professional_report_html(
-        [{"day": 1, "date": "2026-12-26", "items": [], "inactive_items": []}],
-        sections, title="标题", meta="", assessment="complete", facts={})
-    assert UNVERIFIED_NUMBER_PLACEHOLDER not in rendered
-    assert "项目编号待官方名录核实" in rendered
+def test_report_note_text_is_rendered_unchanged():
+    from Agent.orchestration.report.professional_report import _public_text
+
+    text = "名录保护：2008年列入第二批国家级名录，编号Ⅷ-3；传承谱系：张三、李四。"
+    assert _public_text(text) == text
 
 
 def test_open_hours_with_monday_closed_does_not_mark_sunday_closed():

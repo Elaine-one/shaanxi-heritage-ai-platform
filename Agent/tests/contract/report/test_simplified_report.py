@@ -8,7 +8,6 @@ import pytest
 
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.plan_artifacts.report_operation import CoreRequirement, ReportGoal
-from shared.fact_policy import UNVERIFIED_INHERITORS_PLACEHOLDER
 from Agent.orchestration.report.professional_report import (
     PROFESSIONAL_REPORT_SCRIPT,
     PROFESSIONAL_TEMPLATE_PATH,
@@ -1076,8 +1075,7 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     ]
     facts = build_trip_facts(payload, records)
     row = facts["heritage"][0]
-    # 保护单位属整值名录断言：旧记录裸值按字段名降级，不当真实单位展示。
-    assert row["name"] == "陕北说书" and row["protection_unit"] == ""
+    assert row["name"] == "陕北说书" and row["protection_unit"] == "延安市曲艺馆"
     assert row["batch"] == "第一批"
     labels = [note["label"] for note in row["notes"]]
     assert "项目简介" not in labels  # 没有简介字段时不编造
@@ -1085,7 +1083,7 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     assert "文化价值" in labels and "保护与传承" in labels
     inheritors = next(note for note in row["notes"]
                       if note["label"] == "代表性传承人")
-    assert UNVERIFIED_INHERITORS_PLACEHOLDER in inheritors["text"]
+    assert "有国家级代表性传承人" in inheritors["text"]
     assert "短摘要" not in [note["text"] for note in row["notes"]]
     assert len(row["notes"]) <= 6
     assert "knowledge_graph" in row["source"] and "rag_evidence" in row["source"]
@@ -1094,10 +1092,8 @@ def test_heritage_facts_merge_all_thread_records_and_prefer_full_result():
     html = render_professional_report_html(
         days, sections, title="标题", meta="", assessment="complete",
         purpose="draft", facts=facts)
-    assert "延安市曲艺馆" not in html
     for snippet in ("陕北说书是流行于陕北的说唱艺术", "表演以三弦伴奏"):
         assert any(snippet in note["text"] for note in row["notes"])
-        assert snippet not in html
     assert "heritage-caveat" not in html
 
 
@@ -1126,8 +1122,7 @@ def test_heritage_facts_include_projects_mentioned_in_poi_activities():
     ]
     facts = build_trip_facts(payload, records)
     assert [row["name"] for row in facts["heritage"]] == ["陕北说书"]
-    # 整值名录断言字段按字段名降级：旧记录裸值不当真实单位展示。
-    assert facts["heritage"][0]["protection_unit"] == ""
+    assert facts["heritage"][0]["protection_unit"] == "延安市曲艺馆"
 
 
 def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():

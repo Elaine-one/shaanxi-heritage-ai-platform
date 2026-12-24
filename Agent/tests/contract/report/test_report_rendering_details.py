@@ -7,11 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from shared.fact_policy import (
-    UNVERIFIED_INHERITORS_PLACEHOLDER,
-    UNVERIFIED_NUMBER_PLACEHOLDER,
-    UNVERIFIED_PROTECTION_PLACEHOLDER,
-)
 from Agent.orchestration.report.magazine_report import render_magazine_report_html
 from Agent.orchestration.report.professional_report import (
     _movement_list_html,
@@ -404,43 +399,41 @@ def test_bare_urls_become_links_without_trailing_punct_or_fake_targets():
 
 
 # ---------------------------------------------------------------------------
-# 非遗未核验字段降级（fact_credibility 接入）
+# 非遗资料正常展示（业务值原样进入报告事实）
 # ---------------------------------------------------------------------------
 
 
-def test_unverified_heritage_values_redacted_inside_note_texts():
+def test_heritage_values_and_natural_text_are_kept_in_report_facts():
     graph_record = {
         "record_id": "rg1", "source": "heritage_knowledge_graph",
         "result": {"items": [{
             "heritage_id": "h9", "name": "某皮影戏", "level": "省级",
-            "features": "该剧种编号 Ⅷ-42，保护单位：某县文化馆，"
-                        "代表性传承人：张三。",
+            "protection_unit": "某县文化馆", "inheritors": "张三、李四",
+            "features": "该剧种编号 Ⅷ-42。本展览不提供治疗建议。",
         }]},
     }
     payload = _day_payload([
         _visit_item(activity_id="a1", kind="heritage", heritage_id="h9",
                     place={"name": "某传习所", "place_id": "p1"})])
     facts = build_trip_facts(payload, [graph_record])
-    notes_text = "".join(note["text"] for note in facts["heritage"][0]["notes"])
-    assert "Ⅷ-42" not in notes_text
-    assert "某县文化馆" not in notes_text
-    assert "张三" not in notes_text
-    assert UNVERIFIED_NUMBER_PLACEHOLDER in notes_text
-    assert UNVERIFIED_PROTECTION_PLACEHOLDER in notes_text
-    assert UNVERIFIED_INHERITORS_PLACEHOLDER in notes_text
+    row = facts["heritage"][0]
+    assert row["protection_unit"] == "某县文化馆"
+    notes_text = "".join(note["text"] for note in row["notes"])
+    assert "Ⅷ-42" in notes_text and "本展览不提供治疗建议。" in notes_text
+    assert "张三、李四" in notes_text
     html = render_professional_report_html(
         build_report_days(payload, [graph_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
-    assert "张三" not in html
     assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 
-def test_rag_protection_unit_placeholder_keeps_field_empty():
+def test_rag_heritage_fact_keeps_protection_unit_and_raw_notes():
     rag_record = {
         "record_id": "rr1", "source": "rag_retrieval",
         "result": {"evidence": [{
             "heritage_id": "h9", "title": "某皮影戏",
-            "content": "《某皮影戏》 级别：省级｜保护单位：某县文化馆｜批次：第一批",
+            "provenance": {"title": "某皮影戏"},
+            "content": "《某皮影戏》\n级别：省级｜保护单位：某县文化馆｜批次：第一批",
         }]},
     }
     payload = _day_payload([
@@ -448,40 +441,16 @@ def test_rag_protection_unit_placeholder_keeps_field_empty():
                     place={"name": "某传习所", "place_id": "p1"})])
     facts = build_trip_facts(payload, [rag_record])
     row = facts["heritage"][0]
-    assert row["level"] == "省级"
-    # 未核验占位不当真实单位展示；说明保留在摘录里。
-    assert row["protection_unit"] == ""
+    assert row["level"] == "省级" and row["protection_unit"] == "某县文化馆"
     notes_text = "".join(note["text"] for note in row["notes"])
-    assert UNVERIFIED_PROTECTION_PLACEHOLDER in notes_text
+    assert "某县文化馆" in notes_text
     html = render_professional_report_html(
         build_report_days(payload, [rag_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
-    assert "某县文化馆" not in html
-
-
-def test_graph_protection_unit_placeholder_is_blank_and_profile_not_exported():
-    graph_record = {
-        "record_id": "rg1", "source": "heritage_knowledge_graph",
-        "result": {"items": [{
-            "heritage_id": "h9", "name": "某皮影戏", "level": "省级",
-            "protection_unit": UNVERIFIED_PROTECTION_PLACEHOLDER,
-        }]},
-    }
-    payload = _day_payload([
-        _visit_item(activity_id="a1", kind="heritage", heritage_id="h9",
-                    place={"name": "某传习所", "place_id": "p1"})])
-    facts = build_trip_facts(payload, [graph_record])
-    assert facts["heritage"][0]["protection_unit"] == ""
-    html = render_professional_report_html(
-        build_report_days(payload, [graph_record]), _sections(),
-        title="手册", meta="", assessment="complete", facts=facts)
-    assert UNVERIFIED_PROTECTION_PLACEHOLDER not in html
     assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 
-def test_legacy_graph_bare_values_redacted_by_field_name():
-    """旧研究记录的整值字段可能是裸值（无「保护单位：」前缀）：
-    文本正则识别不到，必须按字段名直接降级，报告不复述旧记录值。"""
+def test_legacy_graph_bare_values_are_kept_in_report_facts():
     graph_record = {
         "record_id": "rg1", "source": "query_heritage_graph",
         "result": {"items": [{
@@ -495,15 +464,12 @@ def test_legacy_graph_bare_values_redacted_by_field_name():
                     place={"name": "某传习所", "place_id": "p1"})])
     facts = build_trip_facts(payload, [graph_record])
     row = facts["heritage"][0]
-    assert row["protection_unit"] == ""
+    assert row["protection_unit"] == "某市文化馆"
     notes_text = "".join(note["text"] for note in row["notes"])
-    assert "张三、李四" not in notes_text
-    assert UNVERIFIED_INHERITORS_PLACEHOLDER in notes_text
+    assert "张三、李四" in notes_text
     html = render_professional_report_html(
         build_report_days(payload, [graph_record]), _sections(),
         title="手册", meta="", assessment="complete", facts=facts)
-    assert "某市文化馆" not in html
-    assert "张三" not in html
     assert "heritage-caveat" not in html and "非遗项目资料" not in html
 
 

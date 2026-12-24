@@ -40,12 +40,6 @@ from Agent.domain.research.usability import (
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
-from shared.fact_policy import (
-    UNVERIFIED_PROTECTION_PLACEHOLDER,
-    sanitize_heritage_payload,
-    sanitize_heritage_record,
-    sanitize_heritage_text,
-)
 from Agent.orchestration.place_scope import place_scope_from_records
 
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
@@ -488,13 +482,9 @@ def _smart_excerpt(text, limit: int = 140) -> str:
     return window.rstrip() + "…"
 
 
-def _rag_heritage_notes(content: str, heritage_id: str | None = None) -> list[dict]:
-    """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。
-
-    未核验的编号/保护单位/传承人先降级为占位，报告不复述旧记录里的
-    错误具体值；已核验字段按注册表正常展示。
-    """
-    content = sanitize_heritage_text(str(content or ""), heritage_id=heritage_id)
+def _rag_heritage_notes(content: str) -> list[dict]:
+    """把 RAG 资料按【小节】转成可读摘录；无小节时保留一段摘要。"""
+    content = str(content or "")
     normalized = re.sub(r"(?m)(^|\n)\s*([^【】\n]{1,14})】", r"\1【\2】", content)
     notes: list[dict] = []
     for match in re.finditer(r"【([^】]{1,14})】\s*([^【]+)", normalized):
@@ -512,18 +502,9 @@ def _rag_heritage_notes(content: str, heritage_id: str | None = None) -> list[di
 
 
 def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
-    """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。
-
-    正文先做可信度降级：未核验编号/保护单位/传承人不再当作真实值
-    抽取或展示；protection_unit 只剩未核验占位时保持空。
-    """
+    """从 RAG evidence 提取结构化身份事实；字段缺失保持空，不补猜。"""
     provenance = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
-    # 续块可能缺少表头。正文和结构化身份均由工具使用的同一策略生成。
-    evidence = sanitize_heritage_payload({
-        "heritage_id": heritage_id, "content": str(row.get("content") or ""),
-        "provenance": provenance,
-    })
-    content = evidence["content"]
+    content = str(row.get("content") or "")
     title = str(provenance.get("title") or "").strip()
     if not title:
         match = re.search(r"《([^》]{1,80})》", content[:200])
@@ -533,17 +514,9 @@ def _rag_heritage_fact(row: Mapping, heritage_id: str) -> dict | None:
     facts = {"heritage_id": heritage_id, "name": title}
     for key, label in _HERITAGE_FIELD_LABELS.items():
         match = re.search(rf"{label}[:：]\s*([^｜|\s\n]{{1,80}})", content[:500])
-        value = evidence.get(key) or (match.group(1).strip() if match else "")
-        if key == "protection_unit" and UNVERIFIED_PROTECTION_PLACEHOLDER in value:
-            value = ""
-        facts[key] = value
-    if not facts.get("protection_unit"):
-        meta = evidence["fact_credibility"]
-        canonical = (meta.get("verified_values") or {}).get("protection_unit")
-        if isinstance(canonical, str) and canonical.strip():
-            facts["protection_unit"] = canonical.strip()
+        facts[key] = match.group(1).strip() if match else ""
     facts["source"] = "rag_evidence"
-    notes = _rag_heritage_notes(content, heritage_id=heritage_id)
+    notes = _rag_heritage_notes(content)
     if notes:
         facts["notes"] = notes
     return facts
@@ -564,21 +537,12 @@ def _graph_heritage_rows(payload: Mapping) -> list:
 
 
 def _graph_heritage_fact(match: Mapping, heritage_id: str) -> dict:
-    sanitized = sanitize_heritage_record(dict(match), heritage_id=heritage_id)
-    meta = sanitized.get("fact_credibility") or {}
-
     def clean(key: str) -> str:
-        return str(sanitized.get(key) or "").strip()
+        return str(match.get(key) or "").strip()
 
     info = {key: clean(key) for key in
             ("name", "level", "batch", "category", "region")}
     info["protection_unit"] = clean("protection_unit")
-    if UNVERIFIED_PROTECTION_PLACEHOLDER in info["protection_unit"]:
-        info["protection_unit"] = ""
-    if not info["protection_unit"]:
-        canonical = (meta.get("verified_values") or {}).get("protection_unit")
-        if isinstance(canonical, str) and canonical.strip():
-            info["protection_unit"] = canonical.strip()
     info["heritage_id"] = heritage_id
     notes = []
     for field, label in _GRAPH_HERITAGE_NOTE_FIELDS:

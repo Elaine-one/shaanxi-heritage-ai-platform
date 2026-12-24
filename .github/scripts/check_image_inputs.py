@@ -8,7 +8,7 @@ import sys
 def expected_inputs():
     # Keep this independent of .dockerignore: a new module must not disappear silently.
     tracked = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "Agent", "backend", "shared"]
+        ["git", "ls-files", "-z", "--", "Agent", "backend"]
     ).decode("utf-8")
     excluded = (
         "Agent/docs/", "Agent/tests/", "Agent/data/",

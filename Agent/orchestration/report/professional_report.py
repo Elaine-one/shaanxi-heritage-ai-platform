@@ -14,11 +14,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
-from shared.fact_policy import (
-    UNVERIFIED_INHERITORS_PLACEHOLDER,
-    UNVERIFIED_NUMBER_PLACEHOLDER,
-    UNVERIFIED_PROTECTION_PLACEHOLDER,
-)
 from Agent.domain.plan_artifacts.report_operation import assessment_label
 from Agent.orchestration.report.report_html import _markdown_html
 from Agent.orchestration.report.simplified_report import (
@@ -43,29 +38,8 @@ _INTERNAL_TERMS = (
 )
 
 
-_DISPLAY_PLACEHOLDER_PATTERNS = (
-    (re.compile(r"(?:项目)?编号\s*[:：]?\s*" + re.escape(UNVERIFIED_NUMBER_PLACEHOLDER)),
-     "项目编号待官方名录核实"),
-    (re.compile(r"保护单位\s*[:：]?\s*" + re.escape(UNVERIFIED_PROTECTION_PLACEHOLDER)),
-     "保护单位待官方名录核实"),
-    (re.compile(r"(?:代表性传承人|项目传承人|传承人名单)\s*(?:包括|有|为|是)?\s*[:：]?\s*"
-                + re.escape(UNVERIFIED_INHERITORS_PLACEHOLDER)),
-     "代表性传承人名单待官方核实"),
-)
-
-
-def _naturalize_placeholders(text) -> str:
-    """把未核验占位转成自然表达，报告里不暴露方括号内部占位文本。"""
-    value = str(text or "")
-    for pattern, replacement in _DISPLAY_PLACEHOLDER_PATTERNS:
-        value = pattern.sub(replacement, value)
-    return (value.replace(UNVERIFIED_NUMBER_PLACEHOLDER, "项目编号待官方名录核实")
-            .replace(UNVERIFIED_PROTECTION_PLACEHOLDER, "保护单位待官方名录核实")
-            .replace(UNVERIFIED_INHERITORS_PLACEHOLDER, "代表性传承人名单待官方核实"))
-
-
 def _public_text(text) -> str:
-    value = _naturalize_placeholders(str(text or ""))
+    value = str(text or "")
     for internal, public in _INTERNAL_TERMS:
         value = value.replace(internal, public)
     return value

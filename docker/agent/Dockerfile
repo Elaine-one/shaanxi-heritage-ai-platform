@@ -23,7 +23,6 @@ RUN cd /app/Agent && \
 
 # 精确边界由仓库根 .dockerignore 控制：.env*/.venv/data/logs 不进镜像，
 # 运行配置由 compose env_file 注入，data/logs 由 bind mount 提供。
-COPY shared /app/shared
 COPY Agent /app/Agent
 # 非 root 运行(uid 10001): data/logs 由 bind mount 提供（compose 的
 # init-permissions 服务负责宿主机目录/旧卷属主化）；镜像内建好兜底目录并属主化。

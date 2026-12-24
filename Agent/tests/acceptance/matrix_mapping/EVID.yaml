@@ -46,11 +46,11 @@ entries:
     note: "原指向的 integration/test_mysql_report_contract_recovery.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；研究注入受控面由 report/test_report_stage_tools.py::test_research_digest_lists_terms_and_count、test_research_digest_empty_store_means_no_injection 承接，cutoff 边界由 test_simplified_report.py::test_report_records_exclude_post_freeze_research、test_report_records_cutoff_fails_closed_on_missing_timestamps 承接；MySQL 跨 Run 复用级无用例"
   - id: EVID-07
     carrier: contract
-    target: Agent/tests/contract/report/test_fact_policy_verification.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: "引用不存在或他人的记录不认作真实证据，保存被拒并给可执行指引；持久化结果不自动等于事实已核实"
     current: partial
-    evidence: "Agent/tests/contract/report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes"
-    note: "原指向的 contract/test_report_evidence.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；核实政策（未核实脱敏/已核实放行）由 report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes 承接；quote 对象绑定矩阵无同源用例"
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_plain_run_id_without_execution_evidence_is_not_provider；Agent/tests/contract/planning/test_working_activity_research.py::test_read_tool_result_persists_and_is_available_in_later_run_by_owner"
+    note: "原指向 fact_policy 验证用例随 5B 运行时事实补偿机制退役；持久化结果不自动等于 provider 核验由 test_plain_run_id_without_execution_evidence_is_not_provider、执行事件来源核验由 test_execution_events_can_verify_research_provider_source 承接，owner 隔离由 test_working_activity_research 承接；引用不存在记录保存被拒并给可执行指引无同源用例"
   - id: EVID-08
     carrier: contract
     target: Agent/tests/contract/context/test_context_assembly.py
