@@ -179,10 +179,12 @@ class ControlledLoop:
     def _kernel_context(
         self, runtime: LoopRuntimeContext, *, run_id: str, thread_id: str,
         resume_answer: str | None = None,
+        resume_answer_records: tuple[dict[str, Any], ...] = (),
     ):
         KernelContext, _build = _kernel()
         return KernelContext(rt=runtime, run_id=run_id, thread_id=thread_id,
-                             resume_answer=resume_answer)
+                             resume_answer=resume_answer,
+                             resume_answer_records=resume_answer_records)
 
     def _config(
         self,
@@ -210,10 +212,11 @@ class ControlledLoop:
 
     def _resolve_batch_answers(self, state: Mapping[str, Any],
                                answers: "tuple[Mapping[str, Any], ...]",
-                               *, run_id: str) -> str:
-        """校验批量答案并渲染为下一模型步文本（fail-closed）。"""
+                               *, run_id: str):
+        """校验批量答案，返回（下一模型步文本，结构化证据记录）。"""
         from Agent.runtime.execution.interaction_batch import (
             InteractionAnswersInvalid,
+            answer_records,
             answers_from_payload,
             format_answers_for_model,
             question_specs,
@@ -225,9 +228,10 @@ class ControlledLoop:
                 code=ErrorCode.CHECKPOINT_FAILURE,
                 message="挂起现场缺少交互载荷，无法校验批量答案",
                 run_id=run_id)
+        interaction = interaction_from_value(payload)
         try:
             pairs = answers_from_payload(
-                interaction_from_value(payload), answers=answers,
+                interaction, answers=answers,
                 max_questions=self._limits.interaction_max_questions_per_batch)
         except InteractionAnswersInvalid as error:
             raise HarnessRuntimeError.from_error(
@@ -236,9 +240,32 @@ class ControlledLoop:
                 run_id=run_id,
                 details={"reason": error.reason},
             ) from None
-        return format_answers_for_model(pairs, questions=question_specs(
-            interaction_from_value(payload),
-            max_questions=self._limits.interaction_max_questions_per_batch))
+        questions = question_specs(
+            interaction,
+            max_questions=self._limits.interaction_max_questions_per_batch)
+        return (format_answers_for_model(pairs, questions=questions),
+                answer_records(pairs, questions=questions))
+
+    def _single_answer_records(self, state: Mapping[str, Any],
+                               answer: str) -> tuple[dict[str, Any], ...]:
+        """旧单题恢复的结构化证据记录（从挂起现场题目取 field/prompt）。"""
+        from Agent.runtime.execution.interaction_batch import (
+            answer_records, question_specs,
+        )
+
+        payload = state.get("interaction")
+        if not isinstance(payload, Mapping):
+            return ({"kind": "message", "text": str(answer)},)
+        try:
+            interaction = interaction_from_value(payload)
+            specs = question_specs(
+                interaction,
+                max_questions=self._limits.interaction_max_questions_per_batch)
+        except Exception:  # noqa: BLE001 — 现场题目异常时保留最小原话证据
+            return ({"kind": "message", "text": str(answer)},)
+        if len(specs) == 1:
+            return answer_records(((specs[0].id, str(answer)),), questions=specs)
+        return ({"kind": "message", "text": str(answer)},)
 
     def _snapshot_interrupted(self, snapshot) -> bool:
         tasks = getattr(snapshot, "tasks", None) or ()
@@ -484,9 +511,13 @@ class ControlledLoop:
             # 以渲染文本进入 Command(resume=...)，中间件与答案消费路径不变。
             resume_value: Any = resume_answer
             if resume_answers is not None:
-                resume_value = self._resolve_batch_answers(
+                resume_value, resume_records = self._resolve_batch_answers(
                     await self._safe_state(config), resume_answers, run_id=run_id)
                 kernel_ctx.resume_answer = resume_value
+                kernel_ctx.resume_answer_records = resume_records
+            elif resume_answer is not None:
+                kernel_ctx.resume_answer_records = self._single_answer_records(
+                    await self._safe_state(config), resume_answer)
             graph_input = Command(resume=resume_value)
 
         try:

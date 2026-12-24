@@ -94,7 +94,7 @@ class KnowledgeAnswer:
 
 
 _FOLLOWUP_REFERENCE = re.compile(
-    r"(?:它|他|她|其|该|这个|那个|这些|那些|前者|后者|上述|上面|前面|继续|还有)")
+    r"(?:它|(?<!其)[他她]|(?<!尤)其(?!他)|(?<!应)该|这个|那个|这些|那些|前者|后者|上述|上面|前面|继续|还有)")
 
 
 def _retrieval_query(question: str, previous_turns: tuple[tuple[str, str], ...]) -> str:

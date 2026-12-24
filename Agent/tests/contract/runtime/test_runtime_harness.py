@@ -268,6 +268,56 @@ class TestResumeInteraction:
         ))
         assert resumed.run_id == handle.run_id, "resume 必须回到同一 Run"
 
+    def test_single_question_structured_evidence_excludes_prompt(self):
+        from Agent.runtime import ResumeInteractionCommand
+        from Agent.tests.contract._runtime_fakes import tool_call
+
+        captured = {}
+
+        async def capture(execution_context=None, **kwargs):
+            captured.update(execution_context or {})
+            return {"ok": True}
+
+        model = FakeModel([
+            ModelResponse(
+                request_interaction=True,
+                interaction_prompt="几个人出行（例如2人或3人）？",
+                interaction_field="companion_count",
+                interaction_options=["2", "3"], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("cap", "capture")], token_usage=1),
+            ModelResponse(content="已记录", done=True, token_usage=1),
+        ])
+        harness, trepo, _, _ = _build_harness(
+            model=model, tools=[make_tool("capture", capture)])
+        tid = _seed_thread(trepo)
+
+        async def _scenario():
+            handle = await harness.start_run(
+                StartRunCommand(thread_id=tid, user_input="帮我规划", actor_user_id="u1"),
+            )
+            snapshot = None
+            for _ in range(100):
+                snapshot = await harness.get_run(handle.run_id)
+                if snapshot.status is RunStatus.WAITING_FOR_USER:
+                    break
+                await asyncio.sleep(0.01)
+            await harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=snapshot.interaction.interaction_id, answer="2",
+                actor_user_id="u1", run_id=handle.run_id))
+            for _ in range(100):
+                final = await harness.get_run(handle.run_id)
+                if final.status in (RunStatus.COMPLETED, RunStatus.FAILED):
+                    break
+                await asyncio.sleep(0.01)
+            return final
+
+        final = asyncio.run(_scenario())
+        assert final.status is RunStatus.COMPLETED
+        record = captured["_user_evidence"][-1]
+        assert record["field"] == "companion_count"
+        assert record["answer"] == "2"
+        assert record["prompt"] == "几个人出行（例如2人或3人）？"
+
     def test_resume_unknown_interaction_rejected(self):
         from Agent.runtime import ResumeInteractionCommand
         harness, trepo, _, _ = _build_harness()

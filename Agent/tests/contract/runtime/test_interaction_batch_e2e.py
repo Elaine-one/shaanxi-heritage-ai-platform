@@ -241,3 +241,68 @@ class TestToolRoundRecoveryGuard:
                 restore_tool_round=True, restore_execution=True))
         assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
         assert "不能同时恢复交互和工具轮" in exc.value.error.message
+
+
+class TestAskEvidenceToDraftChain:
+    """批量 Ask 答案经结构化证据 → 模型提交 → 需求草稿最终状态。"""
+
+    @pytest.mark.parametrize("submitted,expected_source", [
+        (2, "user_input"),
+        (3, "inferred"),
+    ])
+    def test_answers_scope_to_question_and_reach_final_draft(self, submitted, expected_source):
+        from datetime import date
+
+        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
+        from Agent.runtime.loop.loop import ControlledLoop
+        from Agent.tools.agent_tools import build_update_draft_tool
+        from Agent.tests.contract._runtime_fakes import tool_call
+
+        class Store:
+            def __init__(self, draft):
+                self.draft = draft
+
+            def get(self, draft_id, actor_user_id):
+                assert draft_id == self.draft.draft_id
+                assert actor_user_id == self.draft.actor_user_id
+                return self.draft
+
+            def update(self, draft, *, expected_version):
+                assert expected_version == self.draft.version
+                self.draft = draft
+                return draft
+
+        draft = TravelPlanningCoordinator.create_draft(
+            draft_id="draft-1", thread_id="t-b5", actor_user_id="u1",
+            favorites=[], selected_ids=[], today=date(2026, 9, 21))
+        store = Store(draft)
+        questions = (
+            {"id": "people", "prompt": "几个人出行？", "field": "companion_count"},
+            {"id": "room", "prompt": "住什么房？"},
+        )
+        model = FakeModel([
+            _multi_question_response(*questions),
+            ModelResponse(tool_calls=[tool_call(
+                "u1", "update_draft", draft_id="draft-1",
+                fields={"companion_count": submitted})], token_usage=1),
+            ModelResponse(content="已记录。", done=True, token_usage=1),
+        ])
+        loop = ControlledLoop(
+            model=model,
+            executor=ToolExecutor([build_update_draft_tool(lambda: store)],
+                                  default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False,
+            actor_user_id="u1", checkpointer=InMemorySaver())
+        first = asyncio.run(loop.run(
+            run_id=f"r-b5-{submitted}", thread_id="t-b5",
+            user_input="想去西安看非遗"))
+        assert first.status.value == "waiting_for_user"
+        second = asyncio.run(loop.run(
+            run_id=f"r-b5-{submitted}", thread_id="t-b5", user_input="",
+            resume_answers=({"id": "people", "answer": "2"},
+                            {"id": "room", "answer": "3人间"})))
+        assert second.status.value == "completed"
+        entry = store.draft.requirements.entries["companion_count"]
+        assert entry["value"] == submitted
+        assert entry["source"] == expected_source

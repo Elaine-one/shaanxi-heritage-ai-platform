@@ -32,6 +32,7 @@ class KernelContext:
         run_id: str,
         thread_id: str,
         resume_answer: str | None = None,
+        resume_answer_records: tuple[dict[str, Any], ...] = (),
     ) -> None:
         self.rt = rt
         self.run_id = run_id
@@ -40,6 +41,9 @@ class KernelContext:
         # 或迁移现场经普通 invoke）时由门面填入；模型前钩子据此把答案回填
         # user_input。为 None 而现场有未消费交互 → fail-closed。
         self.resume_answer = resume_answer
+        # 结构化 Ask 答案记录（question_id/field/prompt/answer）：题干只作
+        # 上下文，证据判定只消费答案并按题作用域隔离。
+        self.resume_answer_records = tuple(resume_answer_records)
         # before_model 捕获的 context 阶段步号（作用域与回执键同源）。
         self.context_stage_step: int = 0
         # wrap_model_call → 适配器 的当步请求槽（同节点内传递，不跨节点）。

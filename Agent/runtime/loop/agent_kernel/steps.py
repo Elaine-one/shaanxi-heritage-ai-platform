@@ -1132,6 +1132,26 @@ class AgentStepsMiddleware(AgentMiddleware):
                 run_id=ctx.run_id,
             )
         answer_text = _answer_text(answer)
+        resume_records = tuple(
+            dict(item) for item in
+            (getattr(ctx, "resume_answer_records", ()) or ())
+            if isinstance(item, Mapping))
+        if not resume_records:
+            if payload.get("questions"):
+                # 仅兼容未携带结构化记录的检查点/直接内核调用：按渲染文本
+                # 拆出问答记录（真实门面路径始终提供 resume_answer_records）。
+                from Agent.domain.planning_draft.explicit_input import (
+                    normalize_user_evidence,
+                )
+                resume_records = tuple(normalize_user_evidence(answer_text))
+            else:
+                resume_records = ({
+                    "kind": "ask_answer",
+                    "question_id": "q1",
+                    "field": str(payload.get("field") or ""),
+                    "prompt": str(payload.get("prompt") or ""),
+                    "answer": answer_text,
+                },)
         qa_history = [
             dict(item)
             for item in (working.get("interaction_history") or [])
@@ -1157,11 +1177,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "read_thread_research 复用，避免重复查询同一内容。"))
         updates = {
             "user_input": answer_text,
-            # 用户原话证据累积：本轮回答进入 Run 级证据序列（与
-            # ``user_input`` 的"最新一轮"语义分离），早前轮次的 Ask
-            # 回答不因新一轮 resume 而从来源判定中消失。
-            "user_evidence_texts": list(working.get("user_evidence_texts")
-                                        or []) + [answer_text],
+            # 用户原话证据累积：本轮答案以结构化记录进入 Run 级证据序列
+            # （与 ``user_input`` 的"最新一轮"语义分离），早前轮次不丢。
+            "user_evidence": list(working.get("user_evidence") or [])
+                              + [dict(item) for item in resume_records],
             "interaction_history": qa_history,
             "model_history": _jsonable(history),
             "interaction": None,

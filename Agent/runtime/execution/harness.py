@@ -728,10 +728,10 @@ class InMemoryHeritageHarness:
         task = asyncio.create_task(self._resume_loop(
             run.run_id, format_answers_for_model(answer_pairs, questions=questions),
             command.execution_context,
-            answers=(tuple({"id": question_id, "answer": text}
-                           for question_id, text in answer_pairs)
-                      if getattr(pending_interaction, "questions", ())
-                     else None)))
+            # 单题/批量统一传原始答案对，供 loop 生成结构化证据；
+            # 渲染文本只作下一模型步输入，绝不写入证据记录。
+            answers=tuple({"id": question_id, "answer": text}
+                          for question_id, text in answer_pairs)))
         run.task = task
         task.add_done_callback(partial(self._task_done_handler, run_id=run.run_id))
         return RunHandle(run_id=run.run_id, thread_id=run.thread_id, status=run.machine.current)

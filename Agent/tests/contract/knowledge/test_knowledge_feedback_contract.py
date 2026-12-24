@@ -109,3 +109,12 @@ def test_knowledge_answer_passes_partial_match_feedback_to_model():
     assert feedback["match_status"] == "partial"
     assert feedback["missing_subjects"] == ["陕北说书"]
     assert "陕北说书" in feedback["feedback"]
+
+
+def test_retrieval_query_does_not_treat_modal_words_as_pronouns():
+    from Agent.orchestration.knowledge_answer import _retrieval_query
+
+    prior = (("陕西皮影戏有什么特色？", "资料"),)
+    assert _retrieval_query("陕西皮影戏应该怎么参观？", prior) == "陕西皮影戏应该怎么参观？"
+    assert _retrieval_query("安塞腰鼓尤其有名吗？", prior) == "安塞腰鼓尤其有名吗？"
+    assert _retrieval_query("它用的是什么唱腔？", prior).endswith("陕西皮影戏有什么特色？")

@@ -244,26 +244,13 @@ _ANSWER_LINE = re.compile(r"^回答[:：]\s*(\d{1,2}|[一二两三四五六七�
 _DAY_QUESTION_PROMPT = re.compile(r"(?<!第)(?:几|多少)\s*天")
 
 
-def _paired_day_count(text: str) -> int | None:
-    """问答对中天数问题的裸数字回答（「这次想玩几天？」→「回答：9」）。
-
-    只认「回答：」答行且**紧邻上一行**（同一渲染块内）是天数问题的
-    形态；答行带单位（「9天」）由常规天数扫描处理、非裸数字（「3人」
-    「12月3日」）不是天数。取最后一处匹配（最新回答生效）。按行解析，
-    不在去空白后的整段文本上匹配——行结构丢了之后裸数字会与下一题的
-    题号粘连（「回答：9」「2. …」→「92」）。
-    """
-    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
-    for index in range(len(lines) - 1, 0, -1):
-        match = _ANSWER_LINE.match(lines[index])
-        if match is None:
-            continue
-        value = _to_int(match.group(1))
-        if value is None or value < 1:
-            continue
-        if _DAY_QUESTION_PROMPT.search(lines[index - 1]):
-            return value
-    return None
+def _paired_day_answer(line: str, previous: str) -> int | None:
+    """紧邻天数题干上下文的一条「回答：N」裸数字答案（N >= 1）。"""
+    match = _ANSWER_LINE.match(str(line or "").strip())
+    if match is None or not _DAY_QUESTION_PROMPT.search(str(previous or "")):
+        return None
+    value = _to_int(match.group(1))
+    return value if value is not None and value >= 1 else None
 
 
 def _cn_to_int(raw: str) -> int | None:
@@ -490,7 +477,11 @@ def _scan_date_at_start(text: str, today: date) -> dict[str, Any] | None:
     return None
 
 
-def _collect_date_candidates(text: str, today: date) -> list[tuple[int, int, int, dict[str, Any]]]:
+def _collect_date_candidates(
+        text: str, today: date,
+        excluded_dates: frozenset[str] = frozenset(),
+        excluded_weekend: bool = False,
+) -> list[tuple[int, int, int, dict[str, Any]]]:
     """收集全部未否定日期候选：``(start, priority, end, signal)``。"""
     candidates: list[tuple[int, int, int, dict[str, Any]]] = []
     scanners: tuple[tuple[int, str, re.Pattern[str] | None], ...] = (
@@ -508,6 +499,8 @@ def _collect_date_candidates(text: str, today: date) -> list[tuple[int, int, int
                 if offset is None:
                     continue
                 resolved = today + timedelta(days=offset)
+                if resolved.isoformat() in excluded_dates:
+                    continue
                 candidates.append((match.start(), priority, match.end(), {
                     "kind": "relative", "start_date": resolved.isoformat(),
                     "end_date": None, "fuzzy": False,
@@ -515,13 +508,18 @@ def _collect_date_candidates(text: str, today: date) -> list[tuple[int, int, int
             continue
         for match in pattern.finditer(text):
             signal = _pattern_date_signal(kind, pattern, text, match, today)
-            if signal is not None:
-                candidates.append((match.start(), priority, match.end(), signal))
+            if signal is None or signal.get("start_date") in excluded_dates:
+                continue
+            if excluded_weekend and signal.get("kind") == "weekend":
+                continue
+            candidates.append((match.start(), priority, match.end(), signal))
     return candidates
 
 
 def _scan_dates(text: str, today: date, *,
-                prefer_departure: bool = True) -> dict[str, Any] | None:
+                prefer_departure: bool = True,
+                excluded_dates: frozenset[str] = frozenset(),
+                excluded_weekend: bool = False) -> dict[str, Any] | None:
     """扫描日期信号：取**文本中最早**的未否定日期（出发语境优先）。
 
     旧实现按模式类型优先级扫描，会让「明天出发，12月26日回来」误把返程
@@ -529,7 +527,8 @@ def _scan_dates(text: str, today: date, *,
     取最早；同一位置按类型优先级稳定排序。改口标记后的最新值仍由
     :func:`_parse_parts` 覆盖。
     """
-    candidates = _collect_date_candidates(text, today)
+    candidates = _collect_date_candidates(
+        text, today, excluded_dates, excluded_weekend=excluded_weekend)
     if not candidates:
         return None
     if prefer_departure:
@@ -543,13 +542,17 @@ def _scan_dates(text: str, today: date, *,
 
 # ── 天数信号扫描 ─────────────────────────────────────────────────────────
 
-def _scan_counts(text: str) -> dict[str, Any] | None:
+def _scan_counts(
+        text: str, *,
+        excluded_day_counts: frozenset[int] = frozenset()) -> dict[str, Any] | None:
     """天数信号：范围优先于单值（避免「3到5天」里的「5天」误判单值）。"""
     for match in _DAY_RANGE.finditer(text):
         if _is_negated(text, match.start(), match.end()):
             continue
         low, high = _to_int(match.group(1)), _to_int(match.group(2))
         if low is None or high is None or low > high:
+            continue
+        if low in excluded_day_counts or high in excluded_day_counts:
             continue
         return {"day_min": low, "day_max": high, "day_count": None,
                 "day_count_explicit": False}
@@ -560,19 +563,22 @@ def _scan_counts(text: str) -> dict[str, Any] | None:
         high = _CN_DIGITS.get(match.group(2))
         if low is None or high is None or low > high:
             continue
+        if low in excluded_day_counts or high in excluded_day_counts:
+            continue
         return {"day_min": low, "day_max": high, "day_count": None,
                 "day_count_explicit": False}
+    latest = None
     for match in _DAY_COUNT.finditer(text):
         if _is_negated(text, match.start(), match.end()):
             continue
         if _count_qualified(text, match.start(), match.end()):
             continue
         value = _to_int(match.group(1))
-        if value is None or value < 1:
+        if value is None or value < 1 or value in excluded_day_counts:
             continue
-        return {"day_min": None, "day_max": None, "day_count": value,
-                "day_count_explicit": True}
-    return None
+        latest = {"day_min": None, "day_max": None, "day_count": value,
+                  "day_count_explicit": True}
+    return latest
 
 
 # ── 组装 ─────────────────────────────────────────────────────────────────
@@ -584,17 +590,26 @@ _BASIS_BY_KIND: Mapping[str, str] = {
 }
 
 
-def _parse_parts(text: str, today: date) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _parse_parts(
+        text: str, today: date, *,
+        excluded_dates: frozenset[str] = frozenset(),
+        excluded_day_counts: frozenset[int] = frozenset(),
+        excluded_weekend: bool = False,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """单段文本的日期/天数信号；有改口标记时优先取标记后的最新值。"""
     normalized = _normalize_text(text)
-    date_signal = _scan_dates(normalized, today)
-    count_signal = _scan_counts(normalized)
+    date_signal = _scan_dates(
+        normalized, today, excluded_dates=excluded_dates,
+        excluded_weekend=excluded_weekend)
+    count_signal = _scan_counts(normalized, excluded_day_counts=excluded_day_counts)
     markers = list(_CORRECTION_MARKER.finditer(normalized))
     if markers:
         tail = normalized[markers[-1].end():]
         if tail:
-            tail_date = _scan_dates(tail, today)
-            tail_count = _scan_counts(tail)
+            tail_date = _scan_dates(
+                tail, today, excluded_dates=excluded_dates,
+                excluded_weekend=excluded_weekend)
+            tail_count = _scan_counts(tail, excluded_day_counts=excluded_day_counts)
             if tail_date is not None:
                 date_signal = tail_date
             if tail_count is not None:
@@ -607,39 +622,45 @@ def parse_time_intent(text: str, today: date) -> TimeIntent:
 
     ``today`` 为基准日（服务端传当前日期；测试可冻结）。文本为空或无
     可识别信号时返回 ``unspecified``（``needs_confirmation=False``，
-    调用方按无信号处理）。多行文本（如原始请求 + Ask 回答）以最后一段
-    含有时间信号的表述为准；单段内改口（改到/改成/改…）优先标记后的值。
+    调用方按无信号处理）。多行文本（如原始请求 + Ask 回答）按行独立解析，
+    以最后一次出现的时间信号为准：前一行数字不会与后一行否定/改口粘连，
+    不同问题/回答之间互不污染；单段内改口（改到/改成/改…）优先标记后的值。
     """
     raw_text = str(text or "")
-    date_signal, count_signal = _parse_parts(raw_text, today)
-    # 批量 Ask 问答对：用户对天数问题的裸数字回答是本轮最新决定，覆盖
-    # 前文的天数信号（含「3到5天」这类范围建议）。后文最后一段若另有
-    # 时间信号/否定，仍按下方多行逻辑以后段为准。
-    paired_day = _paired_day_count(raw_text)
-    if paired_day is not None:
-        count_signal = {"day_min": None, "day_max": None,
-                        "day_count": paired_day, "day_count_explicit": True}
-    segments = [segment for segment in raw_text.splitlines() if segment.strip()]
-    if len(segments) > 1:
-        last_segment = segments[-1]
-        last_date, last_count = _parse_parts(last_segment, today)
-        if last_date is not None or last_count is not None:
-            date_signal = last_date if last_date is not None else date_signal
-            count_signal = last_count if last_count is not None else count_signal
-        else:
-            # 最后一段只有否定（如回答「不要周末」）：清掉前面原始请求的
-            # 对应信号，避免旧意图把已否定建议重新带回草稿。
-            last_negated = negated_time_targets(last_segment, today)
-            if (last_negated["weekend"] and date_signal is not None
-                    and date_signal.get("kind") == "weekend"):
-                date_signal = None
-            if (date_signal is not None
-                    and date_signal.get("start_date") in last_negated["dates"]):
-                date_signal = None
-            day_count_value = (count_signal or {}).get("day_count")
-            if (day_count_value is not None
-                    and day_count_value in last_negated["day_counts"]):
-                count_signal = None
+    segments = [segment.strip() for segment in raw_text.splitlines() if segment.strip()]
+    if not segments:
+        segments = [raw_text] if raw_text.strip() else []
+    date_signal: dict[str, Any] | None = None
+    count_signal: dict[str, Any] | None = None
+    negated = negated_time_targets(raw_text, today)
+    previous = ""
+    for segment in segments:
+        segment_date, segment_count = _parse_parts(
+            segment, today,
+            excluded_dates=negated["dates"],
+            excluded_day_counts=negated["day_counts"],
+            excluded_weekend=negated["weekend"])
+        if segment_count is None:
+            # 批量 Ask 问答对：天数问题旁的裸数字回答是本轮明确天数。
+            paired = _paired_day_answer(segment, previous)
+            if paired is not None and paired not in negated["day_counts"]:
+                segment_count = {"day_min": None, "day_max": None,
+                                 "day_count": paired, "day_count_explicit": True}
+        if segment_date is not None:
+            date_signal = segment_date
+        if segment_count is not None:
+            count_signal = segment_count
+        previous = segment
+    # 同一目标的最后一次肯定/否定生效；否定覆盖可能来自其它段或同段后文。
+    if date_signal is not None:
+        if (negated["weekend"] and date_signal.get("kind") == "weekend"):
+            date_signal = None
+        elif date_signal.get("start_date") in negated["dates"]:
+            date_signal = None
+    if count_signal is not None:
+        day_count_value = count_signal.get("day_count")
+        if day_count_value is not None and day_count_value in negated["day_counts"]:
+            count_signal = None
 
     if date_signal is None and count_signal is None:
         return TimeIntent(kind=TimeIntentKind.UNSPECIFIED)
@@ -710,60 +731,73 @@ def parse_time_intent(text: str, today: date) -> TimeIntent:
 _WEEKEND_TOPIC = re.compile(r"(?:周|星期|礼拜)(?:末|[六日天])")
 
 
-def _negated_targets_single(normalized: str, today: date) -> dict[str, Any]:
-    weekend_negated = match_state(_WEEKEND_TOPIC, normalized) == "negated"
-    dates: set[str] = set()
+def _target_states_single(normalized: str, today: date) -> dict[str, Any]:
+    """单段内每个时间目标的最后极性（True=否定，False=肯定）。"""
+    events: list[tuple[int, int, str, Any, bool]] = []
     for kind, pattern in (
         ("iso", _ISO_DATE), ("cn", _CN_DATE), ("slash", _SLASH_DATE),
         ("bare_day", _BARE_DAY), ("weekday", _WEEKDAY),
     ):
         for match in pattern.finditer(normalized):
-            if not _is_negated(normalized, match.start(), match.end()):
-                continue
             resolved = _resolve_match(kind, match, today)
             if resolved and resolved[0]:
-                dates.add(resolved[0].isoformat())
+                events.append((match.end(), match.start(), "date",
+                               resolved[0].isoformat(),
+                               _is_negated(normalized, match.start(), match.end())))
     for match in _RELATIVE_PATTERN.finditer(normalized):
-        if not _is_negated(normalized, match.start(), match.end()):
-            continue
         offset = _RELATIVE_DAYS.get(match.group(0))
         if offset is not None:
-            dates.add((today + timedelta(days=offset)).isoformat())
-    day_counts: set[int] = set()
+            events.append((match.end(), match.start(), "date",
+                           (today + timedelta(days=offset)).isoformat(),
+                           _is_negated(normalized, match.start(), match.end())))
     for pattern in (_DAY_RANGE, _ADJACENT_NUM_RANGE, _DAY_COUNT):
         for match in pattern.finditer(normalized):
-            if not _is_negated(normalized, match.start(), match.end()):
-                continue
-            value = _to_int(match.group(1))
-            if value is not None:
-                day_counts.add(value)
-    return {
-        "weekend": weekend_negated,
-        "dates": frozenset(dates),
-        "day_counts": frozenset(day_counts),
-    }
+            negated = _is_negated(normalized, match.start(), match.end())
+            values = ([_to_int(match.group(1))] if pattern is _DAY_COUNT
+                      else [_to_int(match.group(1)), _to_int(match.group(2))])
+            for value in values:
+                if value is not None:
+                    events.append((match.end(), match.start(), "day", value, negated))
+    for match in _WEEKEND_TOPIC.finditer(normalized):
+        events.append((match.end(), match.start(), "weekend", None,
+                       _is_negated(normalized, match.start(), match.end())))
+    events.sort(key=lambda item: (item[0], item[1]))
+    dates: dict[str, bool] = {}
+    day_counts: dict[int, bool] = {}
+    weekend: bool | None = None
+    for _end, _start, kind, value, negated in events:
+        if kind == "date":
+            dates[value] = negated
+        elif kind == "day":
+            day_counts[value] = negated
+        else:
+            weekend = negated
+    return {"dates": dates, "day_counts": day_counts, "weekend": weekend}
 
 
 def negated_time_targets(text: str, today: date) -> dict[str, Any]:
-    """收集被**否定**的时间表达（「不要周末」「别定26号」「不要三天」）。
+    """收集当前仍被否定的时间表达（最后一次明确极性生效）。
 
     返回 ``{"weekend": bool, "dates": frozenset[str], "day_counts":
-    frozenset[int]}``，供调用方清除对应 ``inferred`` 草稿条目；全部命中
-    均被否定才记为否定目标（部分否定以肯定意图为准）。多行文本（原始请求
-    + Ask 回答）中最后一段若明确提到周末，以最后一段的肯定/否定为准。
+    frozenset[int]}``，供调用方清除对应 ``inferred`` 草稿条目。多行文本按
+    行累计各目标最后极性；否定其它目标不会清除当前目标的肯定，后续肯定
+    也能覆盖先前否定；一行否定词不会污染另一行数字。
     """
     raw_text = str(text or "")
-    targets = _negated_targets_single(_normalize_text(raw_text), today)
-    segments = [segment for segment in raw_text.splitlines() if segment.strip()]
-    if len(segments) > 1:
-        last_norm = _normalize_text(segments[-1])
-        last = _negated_targets_single(last_norm, today)
-        weekend = (last["weekend"] if _WEEKEND_TOPIC.search(last_norm)
-                   else targets["weekend"])
-        return {
-            "weekend": weekend,
-            "dates": frozenset(set(targets["dates"]) | set(last["dates"])),
-            "day_counts": frozenset(
-                set(targets["day_counts"]) | set(last["day_counts"])),
-        }
-    return targets
+    segments = [segment.strip() for segment in raw_text.splitlines() if segment.strip()]
+    if not segments:
+        segments = [raw_text] if raw_text.strip() else []
+    dates: dict[str, bool] = {}
+    day_counts: dict[int, bool] = {}
+    weekend: bool | None = None
+    for segment in segments:
+        states = _target_states_single(_normalize_text(segment), today)
+        dates.update(states["dates"])
+        day_counts.update(states["day_counts"])
+        if states["weekend"] is not None:
+            weekend = states["weekend"]
+    return {
+        "weekend": bool(weekend),
+        "dates": frozenset(value for value, negated in dates.items() if negated),
+        "day_counts": frozenset(value for value, negated in day_counts.items() if negated),
+    }

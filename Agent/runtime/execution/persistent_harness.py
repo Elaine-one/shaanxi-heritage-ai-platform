@@ -1359,12 +1359,10 @@ class PersistentHeritageHarness:
                 run.run_id, format_answers_for_model(answer_pairs, questions=questions),
                 execution_token=execution_token,
                 execution_context=command.execution_context,
-                # 旧单题现场（interaction 无 questions）→ 仍提供题干问答对
-                # 供模型与证据判定；交互载荷只在批量现场传配对答案。
-                answers=(tuple({"id": question_id, "answer": text}
-                               for question_id, text in answer_pairs)
-                         if getattr(run.interaction, "questions", ())
-                         else None),
+                # 单题/批量统一传原始答案对，供 loop 生成结构化证据；
+                # 渲染文本只作下一模型步输入，绝不写入证据记录。
+                answers=tuple({"id": question_id, "answer": text}
+                              for question_id, text in answer_pairs),
             ),
         )
         return RunHandle(

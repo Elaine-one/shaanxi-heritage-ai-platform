@@ -2,8 +2,8 @@
 """用户明确输入与模型推断的统一判定边界。
 
 工具参数里的 ``fields`` 声称代表"用户明确说过的条件"，但模型常把常识
-推断混进去。本模块以用户原话（原始输入 + 本 Run Ask 答案）为唯一证据源，
-对每个待写字段做**类型化证据判定**，输出三态：
+推断混进去。本模块以用户原话（初始消息 + 本 Run 各轮 Ask 答案）为唯一
+证据源，对每个待写字段做**类型化证据判定**，输出三态：
 
 - ``explicit``：用户原话明确支持该值 → 可记 ``user_input``；
 - ``negated``：用户原话明确否定该值 → 拒绝写入（不得冒名，也不得降级
@@ -12,8 +12,13 @@
   ``planning.FIELD_SOURCE_BASES``），摘要标注"系统推测，可修改"，
   绝不写成 ``user_input``。
 
-判定原则：
+证据边界（关键）：
 
+- Ask 的**题干只提供上下文**，不进入用户原话扫描；只有用户的答案/消息
+  才是证据，且按问题作用域隔离——某题声明了 ``field`` 时，其答案只用于
+  该字段；未声明 ``field`` 时仅用题干主题判断它是否在回答该字段（题干
+  本身不是证据）；不同问题的数字、单位、否定不互相污染；
+- 同一字段按时间顺序解析用户表达，最后一次明确表达（改口/否定）生效；
 - **小规模类型化语法**：天数（数字/中文数字+天/日，含「3到5天」范围）、
   日期（经 :mod:`Agent.domain.planning_draft.time_intent` 解析）、出行
   方式、同行关系/人数用专属模式；其余字段用"值原样出现在原话中"的
@@ -33,6 +38,7 @@ from Agent.domain.planning_draft.planning import (
 )
 from Agent.domain.planning_draft.time_intent import (
     TimeIntent,
+    _DAY_QUESTION_PROMPT,
     _is_negated,
     match_state,
     negated_time_targets,
@@ -47,6 +53,7 @@ __all__ = [
     "plan_date_supported",
     "budget_values_equivalent",
     "field_evidence_state",
+    "normalize_user_evidence",
     "parse_evidence_intent",
     "parse_evidence_negations",
 ]
@@ -60,14 +67,15 @@ _COMPANION_GROUP_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "group": re.compile(r"(团体|团队|跟团|集体|团建|公司|多人团)"),
 }
 
-#: 人数单位必须是「人/位/名/个人」：不能把「3个非遗项目」误当 3 人。
+#: 人数单位必须是「人/位/名/个人」：不能把「3个非遗项目」误当 3 人；
+#: 「3人间」是房型词而非人数，单位后紧跟「间」不算人数表达。
 _COMPANION_COUNT_PATTERN = re.compile(
-    r"(\d{1,2}|[一二两三四五六七八九十]+)\s*(?:个人|人|位|名)")
-#: Ask 渲染的「题干 + 回答：N」问答对（`interaction_batch` 统一格式）：
-#: 人数问题的裸数字回答只在相邻题干明确问人数时成立，不做全局解读。
-_PAIRED_ANSWER_LINE = re.compile(r"^回答[:：]\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
-_PAIRED_PEOPLE_QUESTION = re.compile(r"(?:几|多少)\s*个?\s*(?:人|位|名)")
-_COUNT_NEGATED_PREFIX = re.compile(r"(?:不要|不想|不用|别|非|不是|没有|不)[^。；，,]{0,2}$")
+    r"(\d{1,2}|[一二两三四五六七八九十]+)\s*(?:个人|人(?!间)|位|名)")
+#: 人数问题题干上下文（只用于解释裸数字答案，本身不是证据）。
+_PAIRED_PEOPLE_QUESTION = re.compile(r"(?:几|多少)\s*个?\s*(?:人(?!间)|位|名)")
+_BARE_QUANTITY = re.compile(r"^(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
+_QA_ANSWER_LINE = re.compile(r"^回答[:：]\s*(.*)$")
+_QA_NUMBERED_PROMPT = re.compile(r"^\d+[.、]\s*(.+)$")
 
 _TRAVEL_MODE_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "self_driving": re.compile(r"(自驾|开车|驾车|自己开|租车)"),
@@ -76,7 +84,11 @@ _TRAVEL_MODE_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "charter": re.compile(r"(包车|专车)"),
 }
 _TRAVEL_UNDECIDED = re.compile(r"(还没想好|没想好|未定|不确定|都可以|随便|都行)")
-_TRAVEL_CONTEXT = re.compile(r"(出行方式|交通|怎么走|怎么去|怎么出行|坐车|开车|高铁|公交|自驾)")
+_TRAVEL_CONTEXT = re.compile(
+    r"(出行方式|交通|怎么走|怎么去|怎么出行|坐车|开车|自驾|驾车|自己开|租车|"
+    r"公共交通|公交|地铁|高铁|火车|动车|大巴|客车|班车|打车|网约车|飞机|航班|机场|包车|专车)")
+_TRAVEL_MODE_OPTION_PATTERNS: Mapping[str, re.Pattern[str]] = {
+    **_TRAVEL_MODE_PATTERNS, "undecided": _TRAVEL_UNDECIDED}
 
 #: 中文数字/单位（与 ``planning`` 词表同源语义：去单位不是猜区间）。
 _CN_NUMBERS: Mapping[str, int] = {
@@ -113,108 +125,336 @@ def _match_state(pattern: re.Pattern[str], text: str) -> str:
     return match_state(pattern, text)
 
 
-def companion_group_supported(value: str, user_text: str) -> bool:
-    pattern = _COMPANION_GROUP_PATTERNS.get(str(value or ""))
-    return bool(pattern and _match_state(pattern, _normalize_text(user_text)) == "positive")
+def _parse_count_number(raw: str) -> int | None:
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    if raw.isdecimal():
+        return int(raw)
+    return _CN_NUMBERS.get(raw)
 
 
-def _paired_people_answer(user_text: str) -> tuple[int, int, list[str]] | None:
-    """问答对中人数问题的裸数字回答：返回 (人数, 回答行下标, 所有行)。"""
-    lines = [line.strip() for line in str(user_text or "").splitlines() if line.strip()]
-    for index in range(len(lines) - 1, 0, -1):
-        match = _PAIRED_ANSWER_LINE.match(lines[index])
-        if match is None or not _PAIRED_PEOPLE_QUESTION.search(lines[index - 1]):
+def _parse_qa_evidence_text(text: str) -> list[dict[str, Any]]:
+    """把 Ask 渲染文本拆成结构化证据：题干只做上下文，回答行才是用户原话。"""
+    source = str(text or "")
+    expanded: list[str] = []
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith(("回答：", "回答:")):
+            split_at = None
+            for marker in ("回答：", "回答:"):
+                index = line.find(marker)
+                if index > 0:
+                    split_at = index
+                    break
+            if split_at is not None:
+                prefix = line[:split_at].strip()
+                if ("？" in prefix or "?" in prefix
+                        or _QA_NUMBERED_PROMPT.match(prefix)):
+                    expanded.append(prefix)
+                    expanded.append(line[split_at:].strip())
+                    continue
+        expanded.append(line)
+    raw_lines = expanded
+    if not any(_QA_ANSWER_LINE.match(line.strip()) for line in raw_lines):
+        stripped = source.strip()
+        return [{"kind": "message", "text": stripped}] if stripped else []
+    records: list[dict[str, Any]] = []
+    pending_prompt: list[str] = []
+    index = 0
+    while index < len(raw_lines):
+        line = raw_lines[index].strip()
+        index += 1
+        if not line:
+            pending_prompt = []
             continue
-        raw = match.group(1)
-        number = int(raw) if raw.isdecimal() else _CN_NUMBERS.get(raw)
-        if number is not None and number > 0:
-            return number, index, lines
-    return None
+        numbered = _QA_NUMBERED_PROMPT.match(line)
+        if numbered:
+            pending_prompt = [numbered.group(1).strip()]
+            continue
+        answer_match = _QA_ANSWER_LINE.match(line)
+        if answer_match:
+            records.append({
+                "kind": "ask_answer",
+                "question_id": "",
+                "field": "",
+                "prompt": " ".join(part for part in pending_prompt if part).strip(),
+                "answer": answer_match.group(1).strip(),
+            })
+            pending_prompt = []
+            continue
+        lookahead = index
+        while lookahead < len(raw_lines) and not raw_lines[lookahead].strip():
+            lookahead += 1
+        if lookahead < len(raw_lines) and _QA_ANSWER_LINE.match(raw_lines[lookahead].strip()):
+            pending_prompt.append(line)
+            continue
+        pending_prompt = []
+        records.append({"kind": "message", "text": line})
+    return records
 
 
-def _later_people_mentions(lines: list[str], start_index: int) -> list[tuple[int, bool]]:
-    """回答行之后的明确人数表达 (人数, 是否被否定)，按出现顺序。"""
-    mentions: list[tuple[int, bool]] = []
-    for line in lines[start_index + 1:]:
-        text = _normalize_text(line)
-        for match in _COMPANION_COUNT_PATTERN.finditer(text):
-            raw = match.group(1)
-            number = int(raw) if raw.isdecimal() else _CN_NUMBERS.get(raw)
-            if number is None:
-                continue
-            prefix = text[max(0, match.start() - 5):match.start()]
-            mentions.append((number, bool(_COUNT_NEGATED_PREFIX.search(prefix))))
-    return mentions
+def normalize_user_evidence(source: Any) -> list[dict[str, Any]]:
+    """证据源归一为有序记录：文本按问答渲染格式拆分，记录列表保持结构。
+
+    记录形态：
+    - ``{"kind": "message", "text": ...}``：无题干的用户消息；
+    - ``{"kind": "ask_answer", "question_id": ..., "field": ...,
+      "prompt": ..., "answer": ...}``：Ask 单题答案（prompt 仅上下文）。
+    """
+    if isinstance(source, str):
+        return _parse_qa_evidence_text(source)
+    if isinstance(source, Mapping):
+        source = (source,)
+    if not isinstance(source, (list, tuple)):
+        return []
+    records: list[dict[str, Any]] = []
+    for item in source:
+        if not isinstance(item, Mapping):
+            continue
+        has_answer = "answer" in item
+        kind = str(item.get("kind") or ("ask_answer" if has_answer else "message"))
+        if kind == "ask_answer":
+            answer = str(item.get("answer") or "").strip()
+            prompt = str(item.get("prompt") or "").strip()
+            field = str(item.get("field") or "").strip()
+            question_id = str(item.get("question_id") or "").strip()
+            if answer or prompt or field:
+                records.append({
+                    "kind": "ask_answer",
+                    "question_id": question_id,
+                    "field": field,
+                    "prompt": prompt,
+                    "answer": answer,
+                })
+        else:
+            text = str(item.get("text", item.get("content", "")) or "").strip()
+            if text:
+                records.append({"kind": "message", "text": text})
+    return records
 
 
-def companion_count_supported(value: int, user_text: str) -> bool:
-    """原话明确给出同行人数（「两个人」「2位」或问答对回答）且未被后续否定。"""
+def _day_answer_fragment(answer: str) -> str:
+    """天数问题的裸数字回答转成同义天数片段，仅用于证据解析，不改原话。"""
+    text = str(answer or "").strip()
+    if _BARE_QUANTITY.match(text):
+        return f"{text}天"
+    return text
+
+
+_QUESTION_FIELD_HINTS: Mapping[str, tuple[str, ...]] = {
+    "departure_location": ("出发地", "从哪里", "从哪儿", "从哪", "哪里出发", "哪儿出发"),
+    "travel_days": ("行程天数", "天数", "几天", "多少天"),
+    "travel_mode": ("出行方式", "交通方式", "怎么去", "怎么走", "怎么过去", "怎么到达", "怎么出行", "交通"),
+    "budget_range": ("预算", "花多少钱"),
+    "companion_group": ("同行人群", "同行", "和谁", "谁一起", "同伴", "哪些人"),
+    "budget_tier": ("预算档位", "档位"),
+    "companion_count": ("同行人数", "人数", "几个人", "几位", "多少人"),
+    "pace": ("节奏", "行程风格"),
+    "interests": ("主题偏好", "兴趣", "主题"),
+    "heritage_interests": ("非遗项目", "项目兴趣", "具体项目"),
+    "special_requests": ("特殊要求", "特殊限制", "其他要求", "限制"),
+    "plan_date": ("出发日期", "日期", "哪天", "几号", "什么时候", "出发时间"),
+}
+
+
+def _question_matches_field(field: str, prompt: str) -> bool:
+    """题干上下文是否在问该字段（只作问题作用域判断，不进入证据文本）。"""
+    text = str(prompt or "").strip()
+    if not text:
+        return False
+    if field == "companion_count" and _PAIRED_PEOPLE_QUESTION.search(text):
+        return True
+    if field == "travel_days" and _DAY_QUESTION_PROMPT.search(text):
+        return True
+    if field == "travel_mode" and _TRAVEL_CONTEXT.search(text):
+        return True
+    if field == "plan_date" and _DATE_CONTEXT.search(text):
+        return True
+    return any(token in text for token in _QUESTION_FIELD_HINTS.get(field, ()))
+
+
+def _time_evidence_text(records: list[dict[str, Any]]) -> str:
+    """时间证据域：用户消息 + 与时间字段相关的 Ask 答案；题干不进入。"""
+    parts: list[str] = []
+    for record in records:
+        if record.get("kind") == "message":
+            parts.append(str(record.get("text") or ""))
+            continue
+        field = str(record.get("field") or "")
+        if field and field not in {"travel_days", "plan_date"}:
+            continue
+        answer = str(record.get("answer") or "")
+        if not answer:
+            continue
+        prompt = str(record.get("prompt") or "")
+        asks_days = bool(field == "travel_days"
+                         or (not field and _DAY_QUESTION_PROMPT.search(prompt)))
+        asks_date = bool(field == "plan_date"
+                         or (not field and _question_matches_field("plan_date", prompt)))
+        if not field and not (asks_days or asks_date):
+            continue
+        if asks_days:
+            answer = _day_answer_fragment(answer)
+        parts.append(answer)
+    return "\n".join(part for part in parts if part.strip())
+
+
+def _option_pattern_state(patterns: Mapping[str, re.Pattern[str]],
+                          target: str, text: str) -> str:
+    """按出现顺序判定目标选项：其他选项的否定不否定当前肯定选项。
+
+    返回 ``explicit`` / ``negated`` / ``superseded``（目标未被肯定且出现
+    了其他肯定选项）/ ``unsupported``。
+    """
+    if not patterns:
+        return "unsupported"
+    mentions: list[tuple[int, int, str, bool, str]] = []
+    for option, pattern in patterns.items():
+        for match in pattern.finditer(text):
+            mentions.append((match.end(), match.start(), option,
+                             _is_negated(text, match.start(), match.end()),
+                             text[match.start():match.end()]))
+    if not mentions:
+        return "unsupported"
+    mentions.sort(key=lambda item: (item[0], item[1]))
+    target_positive = [item for item in mentions
+                       if item[2] == target and not item[3]]
+    target_negative = [item for item in mentions
+                       if item[2] == target and item[3]]
+    if target_positive:
+        last_positive = target_positive[-1]
+        # 同一选项的明确否定（同词面）晚于肯定时撤销；否定另一同义说法
+        # （如“坐高铁，不坐飞机”）不撤销已给出的交通方式。
+        if any(item[0] > last_positive[0]
+               and item[4] == last_positive[4] for item in target_negative):
+            return "negated"
+        if any(item[2] != target and not item[3]
+               and item[0] > last_positive[0] for item in mentions):
+            return "superseded"
+        return "explicit"
+    if target_negative:
+        return "negated"
+    if any(not item[3] for item in mentions):
+        return "superseded"
+    return "unsupported"
+
+
+def companion_group_supported(value: str, user_text: Any) -> bool:
+    return field_evidence_state("companion_group", str(value or ""), user_text) == "explicit"
+
+
+def _companion_count_state(value: Any, source: Any) -> str:
+    """同行人数证据：按记录作用域与时间顺序解析，最后一次表达生效。
+
+    - 明确绑定 companion_count 的 Ask 答案 / 询问人数的题干上下文：答案
+      整句裸数字可作人数（不问人数的题目的裸数字/单位文本不参与）；
+    - 普通用户消息：只认带人数单位的表达（「2人」「两位」）；
+    - 不同问题的题干和答案不跨作用域，后续否定/改口按顺序覆盖旧值。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return "unsupported"
     target = int(value)
-    paired = _paired_people_answer(user_text)
-    if paired is not None:
-        number, answer_index, lines = paired
-        later = _later_people_mentions(lines, answer_index)
-        if later:
-            later_number, negated = later[-1]
+    records = normalize_user_evidence(source)
+    current: int | None = None
+    negated_values: set[int] = set()
+    for record in records:
+        if record.get("kind") == "message":
+            text = str(record.get("text") or "")
+            bound = False
+            directed = False
+        else:
+            field = str(record.get("field") or "")
+            answer = str(record.get("answer") or "")
+            if field:
+                if field != "companion_count":
+                    continue
+                text = answer
+                bound = True
+                directed = True
+            else:
+                prompt = str(record.get("prompt") or "")
+                if prompt:
+                    if not _question_matches_field("companion_count", prompt):
+                        continue
+                    text = answer
+                    bound = True
+                    directed = False
+                else:
+                    text = answer
+                    bound = False
+                    directed = False
+        normalized = _normalize_text(text)
+        mentions: list[tuple[int, bool]] = []
+        if bound and _BARE_QUANTITY.match(normalized):
+            number = _parse_count_number(normalized)
+            if number is not None and number > 0:
+                mentions.append((number, _is_negated(normalized, 0, len(normalized))))
+        else:
+            for match in _COMPANION_COUNT_PATTERN.finditer(normalized):
+                number = _parse_count_number(match.group(1))
+                if number is None or number <= 0:
+                    continue
+                mentions.append((number, _is_negated(normalized, match.start(), match.end())))
+        if directed and not mentions:
+            # 本题明确作答但答案里没有可识别人数：不再保留更早的明确人数。
+            current = None
+        for number, negated in mentions:
             if negated:
-                # 后文否定的是原回答人数才撤销；否定其他数字不影响原回答。
-                return False if later_number == number else number == target
-            return later_number > 0 and later_number == target
-        return number == target
-    text = _normalize_text(user_text)
-    for match in _COMPANION_COUNT_PATTERN.finditer(text):
-        prefix = text[max(0, match.start() - 5):match.start()]
-        if _COUNT_NEGATED_PREFIX.search(prefix):
-            continue
-        raw = match.group(1)
-        number = int(raw) if raw.isdecimal() else _CN_NUMBERS.get(raw)
-        if number == target:
-            return True
-    return False
+                if current == number:
+                    current = None
+                negated_values.add(number)
+            else:
+                current = number
+                negated_values.discard(number)
+    if current == target:
+        return "explicit"
+    if target in negated_values:
+        return "negated"
+    return "unsupported"
 
 
-def travel_days_supported(value: int, user_text: str, *,
+def companion_count_supported(value: int, user_text: Any) -> bool:
+    """原话明确给出同行人数（「两个人」「2位」或人数问答对回答）。"""
+    return _companion_count_state(value, user_text) == "explicit"
+
+
+def travel_days_supported(value: int, user_text: Any, *,
                           intent: TimeIntent | None = None) -> bool:
     """原话明确给出单值天数（「两天」「3天」），范围表达不算明确单值。"""
-    resolved = intent if intent is not None else parse_time_intent(user_text, date.today())
-    return resolved.pins_day_count(int(value))
+    resolved = intent if intent is not None else parse_evidence_intent(user_text, date.today())
+    return bool(resolved and resolved.pins_day_count(int(value)))
 
 
-def travel_mode_supported(value: str, user_text: str) -> bool:
-    text = _normalize_text(user_text)
-    value = str(value or "")
-    if value == "undecided":
-        if not _TRAVEL_UNDECIDED.search(text):
-            return False
-        # “日期都可以/时间随便”不是对出行方式的明确回答。
-        if _DATE_CONTEXT.search(text) and not _TRAVEL_CONTEXT.search(text):
-            return False
-        return True
-    pattern = _TRAVEL_MODE_PATTERNS.get(value)
-    return bool(pattern and _match_state(pattern, text) == "positive")
+def travel_mode_supported(value: str, user_text: Any) -> bool:
+    return field_evidence_state("travel_mode", str(value or ""), user_text) == "explicit"
 
 
 _DATE_CONTEXT = re.compile(r"(日期|时间|出发|哪天|什么时候)")
 
 
-def plan_date_supported(user_text: str) -> bool:
+def plan_date_supported(user_text: Any) -> bool:
     """原话是否明确到某一天（相对日/周X/明确日期/带前缀周末均算）。"""
-    intent = parse_time_intent(user_text, date.today())
-    return bool(intent.start_date and not intent.needs_confirmation)
+    intent = parse_evidence_intent(user_text, date.today())
+    return bool(intent and intent.start_date and not intent.needs_confirmation)
 
 
-def parse_evidence_intent(user_text: str, today: date) -> TimeIntent | None:
-    """证据文本的时间意图（空文本返回 ``None``）。"""
-    if not _normalize_text(user_text):
+def parse_evidence_intent(user_text: Any, today: date) -> TimeIntent | None:
+    """证据的时间意图（空证据返回 ``None``；题干不参与）。"""
+    records = normalize_user_evidence(user_text)
+    text = _time_evidence_text(records)
+    if not text.strip():
         return None
-    return parse_time_intent(user_text, today)
+    return parse_time_intent(text, today)
 
 
-def parse_evidence_negations(user_text: str, today: date) -> Mapping[str, Any] | None:
-    """证据文本中被否定的时间目标（空文本返回 ``None``）。"""
-    if not _normalize_text(user_text):
+def parse_evidence_negations(user_text: Any, today: date) -> Mapping[str, Any] | None:
+    """证据中被否定的时间目标（空证据返回 ``None``；题干不参与）。"""
+    records = normalize_user_evidence(user_text)
+    text = _time_evidence_text(records)
+    if not text.strip():
         return None
-    return negated_time_targets(user_text, today)
+    return negated_time_targets(text, today)
 
 
 #: 受控枚举值在用户口语中的同义表达（只归一到**同一值**，不串用其他选项标签）。
@@ -234,22 +474,20 @@ _ENUM_VALUE_ALIASES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
 
 
 def _enum_label_state(field: str, value: str, text: str) -> str:
-    """budget_tier/pace 等枚举字段：只判定**提交值自身**的标签/受控值/同义表达。
+    """budget_tier/pace 等枚举字段：只判定提交值自身的标签/受控值/同义表达。
 
-    不能拿同一字段的其他选项标签来证明当前值明确（否则用户说「节奏
-    劳逸结合」时提交 raw 值 ``relaxed`` 会被别的标签误判为 explicit）。
-    口语同义表达（如「节奏轻松」→ relaxed）只属该值本身，可证明当前值。
+    同字段全部选项按出现顺序比较，最后一次提到的选项生效：用户说「节奏
+    劳逸结合」时提交 raw 值 ``relaxed`` 不会被别的标签误判为 explicit；
+    「不轻松，要紧凑」对 relaxed 是 negated，对 intensive 是 explicit。
     """
-    label = dict(FIELD_CHOICE_OPTIONS.get(field, ())).get(value)
-    aliases = _ENUM_VALUE_ALIASES.get(field, {}).get(value, ())
-    tokens = [token for token in (label, value, *aliases) if token]
-    states = [_match_state(re.compile(re.escape(token)), text)
-              for token in tokens]
-    if "positive" in states:
-        return "explicit"
-    if "negated" in states:
-        return "negated"
-    return "unsupported"
+    patterns: dict[str, re.Pattern[str]] = {}
+    for option, label in FIELD_CHOICE_OPTIONS.get(field, ()):
+        aliases = _ENUM_VALUE_ALIASES.get(field, {}).get(option, ())
+        tokens = [token for token in dict.fromkeys((label, option, *aliases)) if token]
+        if tokens:
+            patterns[option] = re.compile("|".join(
+                re.escape(token) for token in sorted(tokens, key=len, reverse=True)))
+    return _option_pattern_state(patterns, str(value), text)
 
 
 def _interest_item_state(item: str, text: str) -> str:
@@ -566,83 +804,26 @@ def _location_value_state(value: str, text: str) -> str:
     return "none"
 
 
-def field_evidence_state(
-    field: str,
-    value: Any,
-    user_text: str,
-    *,
-    intent: TimeIntent | None = None,
-    negated: Mapping[str, Any] | None = None,
-) -> str:
-    """单字段证据判定：``"explicit"`` / ``"unsupported"`` / ``"negated"``。
-
-    ``intent``/``negated`` 由调用方对同一证据文本解析一次后传入（避免
-    重复扫描）；未传时按需就地解析（以 ``date.today()`` 为基准）。
-    """
-    text = _normalize_text(user_text)
-    if not text:
-        return "unsupported"
-    # 就地解析传**原始文本**而非去空白副本：时间意图/否定目标的多行
-    # 逻辑（原始请求 + Ask 问答对）依赖行结构，去空白会把问答对压成
-    # 一段并使裸数字与题号粘连。
-    if intent is None:
-        intent = parse_time_intent(user_text, date.today())
-    if negated is None:
-        negated = negated_time_targets(user_text, date.today())
-
-    if field == "travel_days":
-        if isinstance(value, bool) or not isinstance(value, int):
-            return "unsupported"
-        if intent.pins_day_count(value):
-            return "explicit"
-        if value in negated.get("day_counts", frozenset()):
-            return "negated"
-        return "unsupported"
-
-    if field == "companion_count":
-        if isinstance(value, bool) or not isinstance(value, int):
-            return "unsupported"
-        if companion_count_supported(value, user_text):
-            return "explicit"
-        return "unsupported"
-
-    if field == "plan_date":
-        if not isinstance(value, str):
-            return "unsupported"
-        if intent.pins_date(value):
-            return "explicit"
-        # 否定优先于包含兜底：用户说「不要 2026-12-26」时该日期已进否定
-        # 集合，不能因原样出现而判 explicit。
-        if value in negated.get("dates", frozenset()):
-            return "negated"
-        # 用户原话里原样出现该 ISO 日期（区间/年份变体之外的直写）。
-        if value in text:
-            return "explicit"
-        return "unsupported"
-
+def _text_field_state(field: str, value: Any, text: str) -> str:
+    """单条证据文本上的非时间/非人数字段判定（内部返回含 superseded）。"""
     if field == "companion_group":
-        state = _match_state(
-            _COMPANION_GROUP_PATTERNS.get(str(value), re.compile(r"(?!x)x")), text)
-        if state == "positive":
-            return "explicit"
-        if state == "negated":
-            return "negated"
-        return "unsupported"
-
+        return _option_pattern_state(
+            _COMPANION_GROUP_PATTERNS, str(value or ""), text)
     if field == "travel_mode":
         if value == "undecided":
-            return "explicit" if travel_mode_supported("undecided", text) else "unsupported"
-        state = _match_state(
-            _TRAVEL_MODE_PATTERNS.get(str(value), re.compile(r"(?!x)x")), text)
-        if state == "positive":
-            return "explicit"
-        if state == "negated":
-            return "negated"
-        return "unsupported"
-
+            # 已明确说出具体方式时，“时间未定/都可以”等日期语境不覆盖它。
+            if any(_option_pattern_state(_TRAVEL_MODE_PATTERNS, option, text)
+                   == "explicit" for option in _TRAVEL_MODE_PATTERNS):
+                return "superseded"
+            if _DATE_CONTEXT.search(text) and not _TRAVEL_CONTEXT.search(text):
+                # “日期都可以/时间随便”不是对出行方式的明确回答。
+                return "unsupported"
+            return _option_pattern_state(
+                _TRAVEL_MODE_OPTION_PATTERNS, "undecided", text)
+        return _option_pattern_state(
+            _TRAVEL_MODE_PATTERNS, str(value or ""), text)
     if field in ("budget_tier", "pace"):
         return _enum_label_state(field, str(value), text)
-
     if field == "interests":
         values = (value,) if isinstance(value, str) else tuple(value or ())
         if not values or not all(isinstance(item, str) and item for item in values):
@@ -653,12 +834,10 @@ def field_evidence_state(
         if all(state == "explicit" for state in states):
             return "explicit"
         return "unsupported"
-
     if field == "heritage_interests":
         values = (value,) if isinstance(value, str) else tuple(value or ())
         if not values or not all(isinstance(item, str) for item in values):
             return "unsupported"
-        # 逐项否定感知包含判定（match_state 词表：positive/negated/none）。
         states = [
             _match_state(re.compile(re.escape(item.strip())), text)
             if item.strip() else "none"
@@ -669,9 +848,6 @@ def field_evidence_state(
         if all(state == "positive" for state in states):
             return "explicit"
         return "unsupported"
-
-    # 文本字段（出发地/预算/特殊要求等）：值原样出现在用户原话中才算明确；
-    # 被否定（「预算不是3000」）的值判 negated，不得写成 user_input。
     if isinstance(value, str):
         if field == "departure_location":
             state = _location_value_state(value, text)
@@ -684,6 +860,88 @@ def field_evidence_state(
         if state == "negated":
             return "negated"
     return "unsupported"
+
+
+def field_evidence_state(
+    field: str,
+    value: Any,
+    user_text: Any,
+    *,
+    intent: TimeIntent | None = None,
+    negated: Mapping[str, Any] | None = None,
+) -> str:
+    """单字段证据判定：``"explicit"`` / ``"unsupported"`` / ``"negated"``。
+
+    ``user_text`` 可为原始文本/Ask 渲染文本或结构化证据记录。题干只作
+    上下文；绑定到其他字段的 Ask 答案不参与本字段判定；多条证据按时间
+    顺序取最后一次有效表达。``intent``/``negated`` 由调用方对同一证据
+    解析一次后传入（避免重复扫描）；未传时就地解析。
+    """
+    records = normalize_user_evidence(user_text)
+    if not records:
+        return "unsupported"
+    if field == "travel_days":
+        if isinstance(value, bool) or not isinstance(value, int):
+            return "unsupported"
+        time_text = _time_evidence_text(records)
+        if intent is None:
+            intent = parse_time_intent(time_text, date.today())
+        if negated is None:
+            negated = negated_time_targets(time_text, date.today()) if time_text.strip() else {}
+        if intent.pins_day_count(value):
+            return "explicit"
+        if value in negated.get("day_counts", frozenset()):
+            return "negated"
+        return "unsupported"
+    if field == "companion_count":
+        return _companion_count_state(value, records)
+    if field == "plan_date":
+        if not isinstance(value, str):
+            return "unsupported"
+        time_text = _time_evidence_text(records)
+        if intent is None:
+            intent = parse_time_intent(time_text, date.today())
+        if negated is None:
+            negated = negated_time_targets(time_text, date.today()) if time_text.strip() else {}
+        if intent.pins_date(value):
+            return "explicit"
+        if value in negated.get("dates", frozenset()):
+            return "negated"
+        return "unsupported"
+    last_state = "unsupported"
+    saw_relevant = False
+    for record in records:
+        if record.get("kind") == "message":
+            text = str(record.get("text") or "")
+            directed = False
+        else:
+            bound = str(record.get("field") or "")
+            if bound and bound != field:
+                continue
+            prompt = str(record.get("prompt") or "")
+            if not bound:
+                # 无 field 的 Ask 答案必须由题干主题限定作用域；题干不进入
+                # 证据内容，仅判断该回答是否在回答本字段的问题。它可能是
+                # 同主题追问（“包含/可以”等），无字段信号时不清理旧明确值。
+                if not _question_matches_field(field, prompt):
+                    continue
+                directed = False
+            else:
+                directed = True
+            text = str(record.get("answer") or "")
+        normalized = _normalize_text(text)
+        if not normalized:
+            continue
+        saw_relevant = True
+        state = _text_field_state(field, value, normalized)
+        if directed:
+            # 直接针对本字段的 Ask 答案就是该字段最新决定（不识别即清除旧值）。
+            last_state = "unsupported" if state == "superseded" else state
+        elif state in ("explicit", "negated"):
+            last_state = state
+        elif state == "superseded":
+            last_state = "unsupported"
+    return last_state if saw_relevant else "unsupported"
 
 
 def unsupported_field_reason(field: str) -> str:

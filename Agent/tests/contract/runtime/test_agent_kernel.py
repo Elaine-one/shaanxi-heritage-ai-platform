@@ -660,8 +660,12 @@ class TestAskSuspendResume:
         assert seen_inputs == ["帮我规划", "3"]
         assert second["interaction_history"] == [{"prompt": "玩几天？", "answer": "3"}]
         assert second["interaction"] is None
-        # 用户原话证据累积：初始输入 + 本轮回答按时间序保留
-        assert second["user_evidence_texts"] == ["帮我规划", "3"]
+        # 用户原话证据累积：初始消息 + 本轮结构化 Ask 答案按时间序保留
+        assert second["user_evidence"] == [
+            {"kind": "message", "text": "帮我规划"},
+            {"kind": "ask_answer", "question_id": "q1", "field": "",
+             "prompt": "玩几天？", "answer": "3"},
+        ]
         # 答案以 ToolMessage 回填（LC 配对）
         tool_messages = [m for m in second["messages"] if getattr(m, "tool_call_id", None)]
         assert any(m.content == "3" for m in tool_messages)

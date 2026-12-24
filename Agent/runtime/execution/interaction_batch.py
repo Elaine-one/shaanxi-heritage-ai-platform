@@ -46,6 +46,7 @@ __all__ = [
     "canonical_answers",
     "answer_hash",
     "answers_from_payload",
+    "answer_records",
     "format_answers_for_model",
 ]
 
@@ -298,6 +299,24 @@ def answers_from_payload(
     for spec in specs:
         _validate_choice_answer(spec, collected[spec.id])
     return tuple((spec.id, collected[spec.id]) for spec in specs)
+
+
+def answer_records(pairs: Sequence[tuple[str, str]], *,
+                   questions: Sequence[QuestionSpec] = ()) -> tuple[dict[str, Any], ...]:
+    """把已校验的答案对转成结构化证据记录（题干只作上下文）。"""
+    values = [(str(question_id), str(answer)) for question_id, answer in pairs]
+    specs = {spec.id: spec for spec in questions}
+    records: list[dict[str, Any]] = []
+    for question_id, answer in values:
+        spec = specs.get(question_id)
+        records.append({
+            "kind": "ask_answer",
+            "question_id": question_id,
+            "field": spec.field if spec is not None else "",
+            "prompt": spec.prompt if spec is not None else "",
+            "answer": answer,
+        })
+    return tuple(records)
 
 
 def format_answers_for_model(pairs: Sequence[tuple[str, str]], *,

@@ -85,14 +85,13 @@ def build_tool_execution_context(
     original_input = state.get("initial_user_input")
     if isinstance(original_input, str) and original_input.strip():
         tool_execution_context["_original_user_input"] = original_input
-    # 本 Run 全部用户原话（初始请求 + 历次 Ask 回答）：需求来源判定
-    # （update_draft/start_planning 的证据分类）以它为证据域——多轮 Ask
-    # 后才落草稿时，早前轮次的回答不会丢。旧 checkpoint 无此键时维持
-    # 既有（仅本轮）口径。
-    evidence_texts = state.get("user_evidence_texts")
-    if isinstance(evidence_texts, list) and evidence_texts:
-        tool_execution_context["_user_evidence_texts"] = [
-            text for text in evidence_texts if isinstance(text, str) and text.strip()]
+    # 本 Run 全部用户原话证据记录（初始消息 + 历次 Ask 答案，按时间序）：
+    # 需求来源判定以结构化记录为证据域——题干只作上下文，答案按问题
+    # 字段作用域隔离；多轮 Ask 后才落草稿时早前回答不丢。
+    evidence = state.get("user_evidence")
+    if isinstance(evidence, list) and evidence:
+        tool_execution_context["_user_evidence"] = [
+            dict(item) for item in evidence if isinstance(item, Mapping)]
     # 本 Run 真实工具回执（读/写/失败目标）：供报告工具核对未完成修改等
     # 事实前置条件；不含模型声明，不进入持久历史。
     receipts = state.get("working_receipts")

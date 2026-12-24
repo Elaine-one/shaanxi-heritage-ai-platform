@@ -945,6 +945,73 @@ class TestPersistentHarnessInteraction:
         # Transcript 落库仍是用户原始答案文本。
         assert "3" in [m.content for m in transcript.list_messages(tid)]
 
+    def test_single_question_structured_evidence_excludes_prompt(self):
+        captured = {}
+
+        async def capture(execution_context=None, **kwargs):
+            captured.update(execution_context or {})
+            return {"ok": True}
+
+        script = [
+            ModelResponse(
+                request_interaction=True,
+                interaction_prompt="几个人出行（例如2人或3人）？",
+                interaction_field="companion_count",
+                interaction_options=["2", "3"], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("cap", "capture")], token_usage=1),
+            ModelResponse(content="已记录", done=True, token_usage=1),
+        ]
+        harness, _, trepo, _, _ = _build_harness(
+            script, tools=(make_tool("capture", capture),))
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id, answer="2",
+            actor_user_id="u1", run_id=handle.run_id)))
+        record = captured["_user_evidence"][-1]
+        assert record["kind"] == "ask_answer"
+        assert record["field"] == "companion_count"
+        assert record["prompt"] == "几个人出行（例如2人或3人）？"
+        assert record["answer"] == "2"
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state("companion_count", 2, captured["_user_evidence"]) == "explicit"
+        assert field_evidence_state("companion_count", 3, captured["_user_evidence"]) == "unsupported"
+
+    def test_single_date_question_negative_does_not_become_user_input(self):
+        captured = {}
+
+        async def capture(execution_context=None, **kwargs):
+            captured.update(execution_context or {})
+            return {"ok": True}
+
+        script = [
+            ModelResponse(
+                request_interaction=True,
+                interaction_prompt="要安排2026-12-25出发吗？",
+                interaction_options=["要", "不要"], token_usage=1),
+            ModelResponse(tool_calls=[tool_call("cap", "capture")], token_usage=1),
+            ModelResponse(content="已记录", done=True, token_usage=1),
+        ]
+        harness, _, trepo, _, _ = _build_harness(
+            script, tools=(make_tool("capture", capture),))
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=snapshot.interaction.interaction_id, answer="不要",
+            actor_user_id="u1", run_id=handle.run_id)))
+        record = captured["_user_evidence"][-1]
+        assert record["answer"] == "不要"
+        assert record["prompt"] == "要安排2026-12-25出发吗？"
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(
+            "plan_date", "2026-12-25", captured["_user_evidence"]) != "explicit"
+
     def test_batch_answer_message_ids_fit_column(self):
         """批量卡的 question_id 由模型自报、长度不可控：答案行 ``message_id``
         必须定长 ≤ 64（VARCHAR(64)）。

@@ -300,6 +300,9 @@ class TestExplicitRequirementBoundary:
             "2. 想玩几天？\n回答：6天\n\n"
             "3. 偏好哪种出行方式？\n回答：公共交通\n\n"
             "4. 几个人出行，和谁一起？\n回答：一个人")
+        from Agent.domain.planning_draft.explicit_input import normalize_user_evidence
+        records = (normalize_user_evidence("我想规划一趟旅行")
+                   + normalize_user_evidence(first_round))
         out = asyncio.run(tool.func(
             draft_id="draft-1",
             fields={"departure_location": "北京", "travel_days": 6,
@@ -307,7 +310,7 @@ class TestExplicitRequirementBoundary:
                     "companion_group": "solo"},
             actor_user_id="u1",
             execution_context={
-                "_user_evidence_texts": ["我想规划一趟旅行", first_round],
+                "_user_evidence": records,
                 "_original_user_input": "我想规划一趟旅行",
                 "_user_input": "美食、1W够吗、轻松悠闲",
             },
@@ -986,6 +989,324 @@ class TestBatchAskAnswerEvidence:
         assert companion_count_supported(
             3, "1. 同行几个人？\n回答：3\n不要4个人了") is True
         assert companion_count_supported(3, "预算多少？\n回答：3") is False
+
+
+class TestScopedEvidenceIsolation:
+    """证据按问题/答案作用域隔离：题干只作上下文，不同问题不互相污染。"""
+
+    @pytest.mark.parametrize("text", [
+        "1. 几个人出行？\n回答：2\n2. 住什么房？\n回答：3人间",
+        "1. 几个人出行？\n回答：2\n2. 要订3人间吗？\n回答：不要",
+        "1. 几个人出行？回答：2\n2. 住什么房？回答：3人间",
+        "1. 几个人出行？回答：2\n2. 要订3人间吗？回答：不要",
+    ])
+    def test_reported_people_question_examples(self, text):
+        from Agent.domain.planning_draft.explicit_input import (
+            companion_count_supported, field_evidence_state,
+        )
+
+        assert companion_count_supported(2, text) is True
+        assert companion_count_supported(3, text) is False
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        assert field_evidence_state("companion_count", 3, text) == "unsupported"
+
+    def test_later_question_answer_mentioning_room_does_not_override_people_answer(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        # 第二题即便回答里含“3个人住一间”，其题干不是人数题，不参与人数
+        # 证据；第一题回答 2 仍是唯一明确人数。
+        text = "1. 几个人出行？\n回答：2\n2. 住什么房？\n回答：3个人住一间"
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        assert field_evidence_state("companion_count", 3, text) == "unsupported"
+        # 其他题目明确以“要”接住含人数的题干，仍不能把题干当用户表达。
+        text = "1. 几个人出行？\n回答：2\n2. 要订3人间吗？\n回答：要"
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        assert field_evidence_state("companion_count", 3, text) == "unsupported"
+
+    def test_correction_in_same_message_only_latest_value_is_explicit(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        assert field_evidence_state("companion_count", 2, "2人，改成3人") == "unsupported"
+        assert field_evidence_state("companion_count", 3, "2人，改成3人") == "explicit"
+        assert field_evidence_state("companion_count", 2, "2人，不是3人") == "explicit"
+        assert field_evidence_state("companion_count", 3, "2人，不是3人") == "negated"
+
+    def test_structured_records_scope_by_question_field_and_latest_round(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        records = [
+            {"kind": "message", "text": "想去西安看非遗"},
+            {"kind": "ask_answer", "question_id": "people",
+             "field": "companion_count", "prompt": "几个人出行？", "answer": "2"},
+            {"kind": "ask_answer", "question_id": "room",
+             "field": "special_requests", "prompt": "住什么房？", "answer": "3人间"},
+        ]
+        assert field_evidence_state("companion_count", 2, records) == "explicit"
+        assert field_evidence_state("companion_count", 3, records) == "unsupported"
+        # 同字段后续回答是新一轮明确决定，旧值不再 explicit。
+        later = records + [{
+            "kind": "ask_answer", "question_id": "people-2",
+            "field": "companion_count", "prompt": "几个人出行？", "answer": "3"}]
+        assert field_evidence_state("companion_count", 2, later) == "unsupported"
+        assert field_evidence_state("companion_count", 3, later) == "explicit"
+        # 后续明确答“不要”清空旧人数，不保留过期的明确值。
+        cleared = records + [{
+            "kind": "ask_answer", "question_id": "people-3",
+            "field": "companion_count", "prompt": "几个人出行？", "answer": "不要"}]
+        assert field_evidence_state("companion_count", 2, cleared) == "unsupported"
+
+    def test_time_and_budget_questions_do_not_take_numbers_or_negation_from_prompts(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+
+        text = "1. 这次想玩几天？\n回答：2\n2. 要订3天酒店吗？\n回答：不要"
+        assert field_evidence_state("travel_days", 2, text) == "explicit"
+        assert field_evidence_state("travel_days", 3, text) == "unsupported"
+        date_prompt = ("1. 几个人出行？\n回答：2\n"
+                       "2. 要订2026-12-25的酒店吗？\n回答：不要")
+        assert field_evidence_state("plan_date", "2026-12-25", date_prompt) == "unsupported"
+        budget_and_room = ("1. 预算大概多少？\n回答：3000\n"
+                           "2. 住什么房？\n回答：3人间")
+        assert field_evidence_state("budget_range", "3000", budget_and_room) == "explicit"
+        assert field_evidence_state("companion_count", 3, budget_and_room) == "unsupported"
+
+    def test_update_draft_uses_scoped_evidence_and_never_claims_other_question_value(self):
+        records = [
+            {"kind": "ask_answer", "question_id": "people",
+             "field": "companion_count", "prompt": "几个人出行？", "answer": "2"},
+            {"kind": "ask_answer", "question_id": "room",
+             "field": "special_requests", "prompt": "住什么房？", "answer": "3人间"},
+        ]
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={"companion_count": 2},
+            actor_user_id="u1", execution_context={"_user_evidence": records}))
+        assert out["ok"] is True
+        entry = store._draft.requirements.entries["companion_count"]
+        assert entry == {"value": 2, "source": "user_input"}
+
+        store2 = FakeDraftStore(_make_draft())
+        tool2 = build_update_draft_tool(lambda: store2)
+        asyncio.run(tool2.func(
+            draft_id="draft-1", fields={"companion_count": 3},
+            actor_user_id="u1", execution_context={"_user_evidence": records}))
+        entry2 = store2._draft.requirements.entries["companion_count"]
+        assert entry2["source"] == "inferred"
+        assert entry2["source"] != "user_input"
+
+    def test_update_draft_correction_old_count_not_user_input(self):
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        asyncio.run(tool.func(
+            draft_id="draft-1", fields={"companion_count": 2},
+            actor_user_id="u1", execution_context={"_user_input": "2人，改成3人"}))
+        entry = store._draft.requirements.entries["companion_count"]
+        assert entry["value"] == 2 and entry["source"] == "inferred"
+
+        store2 = FakeDraftStore(_make_draft())
+        tool2 = build_update_draft_tool(lambda: store2)
+        asyncio.run(tool2.func(
+            draft_id="draft-1", fields={"companion_count": 3},
+            actor_user_id="u1", execution_context={"_user_input": "2人，改成3人"}))
+        entry2 = store2._draft.requirements.entries["companion_count"]
+        assert entry2 == {"value": 3, "source": "user_input"}
+
+
+    @pytest.mark.parametrize("text,field,value,expected", [
+        ("我们是情侣，不是朋友", "companion_group", "couple", "explicit"),
+        ("坐高铁，不坐飞机", "travel_mode", "public_transport", "explicit"),
+        ("自驾，不坐高铁", "travel_mode", "self_driving", "explicit"),
+        ("标准就行，不要经济", "budget_tier", "standard", "explicit"),
+        ("轻松一点，不要太紧凑", "pace", "relaxed", "explicit"),
+        ("不轻松，要紧凑", "pace", "relaxed", "negated"),
+        ("不轻松，要紧凑", "pace", "intensive", "explicit"),
+    ])
+    def test_negating_other_options_does_not_cancel_positive_target(
+            self, text, field, value, expected):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(field, value, text) == expected
+
+    def test_latest_option_across_records_and_undecided_replacement(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        pace = [
+            {"kind": "message", "text": "节奏想轻松一点"},
+            {"kind": "ask_answer", "field": "", "prompt": "节奏有偏好吗？", "answer": "紧凑"},
+        ]
+        assert field_evidence_state("pace", "relaxed", pace) == "unsupported"
+        assert field_evidence_state("pace", "intensive", pace) == "explicit"
+        budget = [
+            {"kind": "message", "text": "预算档位想选经济实惠"},
+            {"kind": "ask_answer", "field": "", "prompt": "预算档位？", "answer": "舒适"},
+        ]
+        assert field_evidence_state("budget_tier", "economy", budget) == "unsupported"
+        assert field_evidence_state("budget_tier", "comfort", budget) == "explicit"
+        mode = [
+            {"kind": "message", "text": "出行方式还没想好"},
+            {"kind": "ask_answer", "field": "", "prompt": "出行方式？", "answer": "自驾"},
+        ]
+        assert field_evidence_state("travel_mode", "undecided", mode) == "unsupported"
+        assert field_evidence_state("travel_mode", "self_driving", mode) == "explicit"
+        assert field_evidence_state(
+            "travel_mode", "undecided", "还没想好，改成自驾") == "unsupported"
+        assert field_evidence_state(
+            "travel_mode", "self_driving", "还没想好，改成自驾") == "explicit"
+
+    @pytest.mark.parametrize("text,field,value", [
+        ("1. 住什么房？\n回答：朋友推荐的民宿", "companion_group", "friends"),
+        ("1. 住什么房？\n回答：标准间", "budget_tier", "standard"),
+        ("1. 住什么房？\n回答：300一晚", "budget_range", "300"),
+        ("1. 预算大概多少？\n回答：都可以", "travel_mode", "undecided"),
+    ])
+    def test_fieldless_answers_do_not_pollute_unrelated_fields(self, text, field, value):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(field, value, text) == "unsupported"
+
+    def test_negation_in_unrelated_question_does_not_negate_original_field_answer(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        cases = [
+            ("1. 预算大概多少？\n回答：3000\n2. 要订3000元一晚的酒店吗？\n回答：不要3000的",
+             "budget_range", "3000"),
+            ("1. 什么时候出发？\n回答：2026-12-25\n2. 要订2026-12-25的酒店吗？\n回答：不要2026-12-25的",
+             "plan_date", "2026-12-25"),
+            ("1. 玩几天？\n回答：2\n2. 要订2天的酒店吗？\n回答：不要2天的",
+             "travel_days", 2),
+        ]
+        for text, field, value in cases:
+            assert field_evidence_state(field, value, text) == "explicit"
+
+    def test_room_type_question_is_not_a_people_count_question(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(
+            "companion_count", 3, "1. 想订几人间？\n回答：3") == "unsupported"
+        text = "1. 几个人出行？\n回答：2\n2. 想订几人间？\n回答：三人间"
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        text = "1. 几个人出行？\n回答：2\n2. 住几人间？\n回答：双人间"
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        text = "1. 几个人出行？\n回答：2\n2. 想订几人间？\n回答：3"
+        assert field_evidence_state("companion_count", 2, text) == "explicit"
+        assert field_evidence_state("companion_count", 3, text) == "unsupported"
+
+    def test_time_negation_with_new_days_and_weekend_suggestion(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state, parse_evidence_intent
+        from datetime import date
+        records = [
+            {"kind": "message", "text": "明天出发"},
+            {"kind": "ask_answer", "field": "", "prompt": "出发日期？",
+             "answer": "不要明天，玩3天"},
+        ]
+        intent = parse_evidence_intent(records, date(2026, 12, 24))
+        assert intent.start_date is None and intent.pins_day_count(3) is True
+        assert field_evidence_state(
+            "plan_date", "2026-12-25", records) != "explicit"
+        assert field_evidence_state(
+            "travel_days", 3, records) == "explicit"
+        # 同句后出现的否定生效；后出现的肯定覆盖先前否定。
+        assert field_evidence_state("travel_days", 3, "玩3天，不要3天") != "explicit"
+        assert field_evidence_state("travel_days", 3, "不要3天，玩3天") == "explicit"
+
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        weekend_records = [
+            {"kind": "message", "text": "想找个周末去西安玩"},
+            {"kind": "ask_answer", "field": "", "prompt": "玩几天？",
+             "answer": "不要周末，玩3天"},
+        ]
+        out = asyncio.run(tool.func(
+            draft_id="draft-1",
+            fields={"departure_location": "西安", "travel_days": 3},
+            actor_user_id="u1",
+            execution_context={"_user_evidence": weekend_records,
+                               "_today": "2026-12-19"}))
+        assert out["ok"] is True
+        req = store._draft.requirements
+        assert req.value_of("travel_days") == 3
+        assert req.source_of("travel_days") == "user_input"
+        assert req.entries.get("plan_date", {}).get("basis") != "weekend_range"
+
+    @pytest.mark.parametrize("text,field,value", [
+        ("1. 预算大概多少？\n回答：3000\n2. 预算包含交通吗？\n回答：包含",
+         "budget_range", "3000"),
+        ("1. 出行方式？\n回答：自驾\n2. 预算包含交通吗？\n回答：包含",
+         "travel_mode", "self_driving"),
+        ("1. 几个人出行？\n回答：2\n2. 人数包含孩子吗？\n回答：不包含",
+         "companion_count", 2),
+        ("1. 偏好什么节奏？\n回答：轻松\n2. 节奏可以调整吗？\n回答：可以",
+         "pace", "relaxed"),
+    ])
+    def test_same_topic_followup_does_not_clear_prior_explicit_value(self, text, field, value):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(field, value, text) == "explicit"
+
+    @pytest.mark.parametrize("text,field,value", [
+        ("1. 大概准备花多少钱？\n回答：3000", "budget_range", "3000"),
+        ("1. 打算怎么过去？\n回答：自驾", "travel_mode", "self_driving"),
+        ("1. 和哪些人一起去？\n回答：朋友", "companion_group", "friends"),
+        ("1. 想要什么样的行程风格？\n回答：轻松一点", "pace", "relaxed"),
+    ])
+    def test_common_question_paraphrases_keep_field_scope(self, text, field, value):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(field, value, text) == "explicit"
+
+    def test_travel_mode_concrete_choice_survives_date_uncertainty(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        for text in ("坐飞机，时间还没定", "坐大巴，出发时间未定", "打车去，时间未定"):
+            assert field_evidence_state("travel_mode", "public_transport", text) == "explicit", text
+            assert field_evidence_state("travel_mode", "undecided", text) != "explicit", text
+        assert field_evidence_state("travel_mode", "self_driving", "自驾，日期待定") == "explicit"
+        assert field_evidence_state("travel_mode", "undecided", "出行方式还没想好") == "explicit"
+        assert field_evidence_state("travel_mode", "undecided", "日期都可以") != "explicit"
+
+    def test_hotel_cost_question_does_not_become_overall_budget(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state(
+            "budget_range", "300", "1. 住宿费用大概多少？\n回答：300") == "unsupported"
+
+    def test_same_line_reaffirmation_after_negation_chooses_latest_positive(self):
+        from datetime import date
+        from Agent.domain.planning_draft.explicit_input import parse_evidence_intent
+        intent = parse_evidence_intent("明天出发，不要明天，后天出发", date(2026, 12, 24))
+        assert intent.pins_date("2026-12-26") is True
+        intent = parse_evidence_intent("玩3天，不要3天，玩4天", date(2026, 12, 24))
+        assert intent.pins_day_count(4) is True
+        assert intent.pins_day_count(3) is False
+        intent = parse_evidence_intent("找个周末，不要周末，后天出发", date(2026, 12, 24))
+        assert intent.pins_date("2026-12-26") is True
+
+    def test_negated_date_with_new_days_is_rejected_by_update_draft(self):
+        records = [
+            {"kind": "message", "text": "明天出发"},
+            {"kind": "ask_answer", "field": "", "prompt": "出发日期？",
+             "answer": "不要明天，玩3天"},
+        ]
+        store = FakeDraftStore(_make_draft())
+        tool = build_update_draft_tool(lambda: store)
+        with pytest.raises(HarnessRuntimeError):
+            asyncio.run(tool.func(
+                draft_id="draft-1", fields={"plan_date": "2026-12-25"},
+                actor_user_id="u1",
+                execution_context={"_user_evidence": records,
+                                   "_today": "2026-12-24"}))
+        assert store._draft.version == 1
+
+    def test_natural_message_with_answer_word_stays_message(self):
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        assert field_evidence_state("companion_count", 2, "我的回答：2人") == "explicit"
+
+    def test_negated_single_question_prompt_still_excluded(self):
+        # 单题题干即便带日期/人数数字，也不作为 user_input 证据。
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        records = [{
+            "kind": "ask_answer", "question_id": "q1", "field": "",
+            "prompt": "要安排2026-12-25出发吗？", "answer": "不要",
+        }]
+        assert field_evidence_state("plan_date", "2026-12-25", records) != "explicit"
+        records = [{
+            "kind": "ask_answer", "question_id": "q1",
+            "field": "companion_count", "prompt": "几个人出行（例如2人或3人）？",
+            "answer": "2",
+        }]
+        assert field_evidence_state("companion_count", 2, records) == "explicit"
+        assert field_evidence_state("companion_count", 3, records) == "unsupported"
 
 
 class TestPlanningToolReadiness:

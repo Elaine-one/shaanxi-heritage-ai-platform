@@ -32,6 +32,7 @@ from typing import Any, Callable, Mapping
 from Agent.core.contracts import ErrorCode, ToolDescriptor, new_draft_id
 from Agent.domain.planning_draft.explicit_input import (
     field_evidence_state,
+    normalize_user_evidence,
     parse_evidence_intent,
     parse_evidence_negations,
     unsupported_field_reason,
@@ -92,26 +93,35 @@ def _normalize_numeric_fields(fields):
                 fields[key] = cn[digits]
     return fields
 
-def _execution_user_text(execution_context) -> str:
-    """本轮用户原话（含历次 Ask 回答与最初请求），用于校验字段是否明确。
+def _execution_user_evidence(execution_context) -> list[dict[str, Any]]:
+    """本轮用户证据记录（初始请求 + 历次 Ask 答案，按时间序）。
 
-    证据域是 Run 级累积序列 ``_user_evidence_texts``（初始请求按时间序
-    + 每轮 Ask 回答）：多轮 Ask 后才落草稿时，早前轮次的回答同样是
-    用户明确输入，只看最后一轮会把用户决定误降级为"系统推测"。
-    ``_original_user_input`` / ``_user_input`` 作为兜底并入（旧现场无
-    累积键时维持既有口径），按出现顺序去重；行结构保留（时间意图的
-    问答对解析依赖行边界）。
+    生产执行上下文由门面注入结构化 ``_user_evidence``（Ask 记录带
+    question_id/field/prompt/answer，题干只作上下文）；直接工具调用/受控
+    测试可用 ``_original_user_input`` / ``_user_input`` 提供原话文本，
+    按同一解析器归一为记录并按出现顺序去重。
     """
     if not isinstance(execution_context, Mapping):
-        return ""
-    parts: list[str] = []
-    for key in ("_user_evidence_texts", "_original_user_input", "_user_input"):
+        return []
+    structured = execution_context.get("_user_evidence")
+    if isinstance(structured, (list, tuple)) and structured:
+        records = normalize_user_evidence(structured)
+        if records:
+            return records
+    seen: set[str] = set()
+    records: list[dict[str, Any]] = []
+    for key in ("_original_user_input", "_user_input"):
         value = execution_context.get(key)
         values = value if isinstance(value, (list, tuple)) else (value,)
         for item in values:
-            if isinstance(item, str) and item.strip() and item.strip() not in parts:
-                parts.append(item.strip())
-    return "\n".join(parts)
+            if not isinstance(item, str):
+                continue
+            text = item.strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            records.extend(normalize_user_evidence(text))
+    return records
 
 
 def _execution_today(execution_context) -> date:
@@ -285,9 +295,9 @@ def _prepare_field_updates(fields: Mapping[str, Any],
     执行上下文没有用户原话（纯单测/内部调用）时保持既有 ``user_input``
     语义；生产 Run 始终由执行器注入原话。
     """
-    user_text = _execution_user_text(execution_context)
+    evidence = _execution_user_evidence(execution_context)
     submitted = dict(fields)
-    if not user_text:
+    if not evidence:
         updates = [
             {"field": field, "value": value, "source": "user_input"}
             for field, value in submitted.items()
@@ -295,15 +305,15 @@ def _prepare_field_updates(fields: Mapping[str, Any],
         updates.extend(_assumption_updates(assumptions, submitted))
         return updates
     today = _execution_today(execution_context)
-    intent = parse_evidence_intent(user_text, today)
-    negated = parse_evidence_negations(user_text, today)
+    intent = parse_evidence_intent(evidence, today)
+    negated = parse_evidence_negations(evidence, today) or {}
     rejected: list[dict[str, Any]] = []
     updates: list[dict[str, Any]] = []
     requirements = getattr(current, "requirements", None)
     entries = getattr(requirements, "entries", None) or {}
     for field, value in submitted.items():
         state = field_evidence_state(
-            field, value, user_text, intent=intent, negated=negated)
+            field, value, evidence, intent=intent, negated=negated)
         if state == "explicit":
             updates.append({"field": field, "value": value, "source": "user_input"})
             continue
