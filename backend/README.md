@@ -9,9 +9,9 @@ Django 和 Django REST Framework 管理非遗项目、用户身份、内容发�
 | 路径 | 职责 | 实现 |
 | --- | --- | --- |
 | `/api/` | 名录、地图、资讯、政策及个人数据 | [业务路由](heritage_api/urls.py) |
-| `/api/auth/` | 注册、登录、退出和密码重置 | [用户认证](heritage_api/api/auth.py) |
+| `/api/auth/` | 注册、登录、退出和密码重置 | [用户认证](heritage_api/api/auth/) |
 | `/api/forum/` | 帖子、评论和社区互动 | [论坛路由](heritage_api/forum_urls.py) |
-| `/api/admin/` | 管理端身份、内容管理与操作记录 | [管理接口](heritage_api/api/admin_api.py)、[内容管理](heritage_api/api/admin_content.py) |
+| `/api/admin/` | 管理端身份、内容管理与操作记录 | [管理接口](heritage_api/api/admin/)、[内容管理](heritage_api/api/admin/content.py) |
 | `/api/agent-auth/` | 校验会话、按授权读取用户收藏 | [身份接口](heritage_api/api/agent_auth.py) |
 | `/health` | 服务健康检查 | [站点路由](heritage_project/urls.py) |
 

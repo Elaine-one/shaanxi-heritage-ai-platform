@@ -81,7 +81,7 @@ flowchart TB
 
 ### 用户内容与管理
 
-访客网站的[创作中心](../frontend/pages/creation-center.html)和[论坛](../frontend/pages/forum.html)分别使用[作品模型](../backend/heritage_api/creation_models.py)和[论坛模型](../backend/heritage_api/forum_models.py)。管理人员通过[作品审核](../admin-frontend/src/views/creation/)与[社区管理](../admin-frontend/src/views/forum/)处理内容。验证涉及可见性或权限的变更时，分别检查作者、其他用户、未登录访客与管理人员看到的结果，不能仅检查管理端按钮是否隐藏。
+访客网站的[创作中心](../frontend/pages/creation-center.html)和[论坛](../frontend/pages/forum.html)分别使用[作品模型](../backend/heritage_api/models/creation.py)和[论坛模型](../backend/heritage_api/models/forum.py)。管理人员通过[作品审核](../admin-frontend/src/views/creation/)与[社区管理](../admin-frontend/src/views/forum/)处理内容。验证涉及可见性或权限的变更时，分别检查作者、其他用户、未登录访客与管理人员看到的结果，不能仅检查管理端按钮是否隐藏。
 
 ## 变更与验证
 
