@@ -32,6 +32,7 @@ test('Ask card owns the input while pending and avoids nested scrolling', () => 
   assert.ok(!/max-height:\s*min\(64dvh,\s*600px\)/.test(css));
   // 入口资源版本与页面实际声明逐字锁定：改动 js/css 后必须同步 bump
   // 版本串并更新此处断言，防止浏览器缓存旧脚本（B6a）。
-  assert.match(html, /agent-workbench\.css\?v=20261224/);
-  assert.match(html, /agent-workbench\.js\?v=20261224/);
+  // (?=["']) 结尾边界：版本号后必须紧跟引号，带更长后缀的值不误匹配。
+  assert.match(html, /agent-workbench\.css\?v=20261224(?=["'])/);
+  assert.match(html, /agent-workbench\.js\?v=20261224(?=["'])/);
 });
