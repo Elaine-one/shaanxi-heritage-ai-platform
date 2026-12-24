@@ -147,15 +147,27 @@ def _importfrom_targets(path: Path, prefix: str) -> set[str]:
             if node.module:
                 base = node.module if node.level == 0 \
                     else _resolve_relative(package, node.level, node.module)
+                if base and base.startswith(prefix):
+                    found.add(base)
+                if node.level == 0:
+                    # ``from Agent import runtime``：alias.name 可能是 base 包
+                    # 的子模块（模块级目标），也可能是普通符号——以磁盘存在
+                    # 性区分（AGENT/<候选>.py 或 /__init__.py 在场才算模块）。
+                    for alias in node.names:
+                        candidate = f"{base}.{alias.name}"
+                        if not candidate.startswith(prefix):
+                            continue
+                        rel_under_agent = candidate[len("Agent."):].split(".")
+                        py = AGENT.joinpath(*rel_under_agent).with_suffix(".py")
+                        pkg = AGENT.joinpath(*rel_under_agent, "__init__.py")
+                        if py.is_file() or pkg.is_file():
+                            found.add(candidate)
             else:
                 # ``from . import X``：alias.name 即子模块名。
                 for alias in node.names:
                     resolved = _resolve_relative(package, node.level, alias.name)
                     if resolved and resolved.startswith(prefix):
                         found.add(resolved)
-                continue
-            if base and base.startswith(prefix):
-                found.add(base)
     return found
 
 
@@ -420,3 +432,32 @@ def test_adversarial_bare_relative_import_is_resolved(tmp_path, monkeypatch):
     targets = _guard._importfrom_targets(
         agent / "core" / "probe.py", "Agent.runtime")
     assert targets == set(), targets
+
+
+def test_adversarial_package_level_symbol_import_is_caught(tmp_path, monkeypatch):
+    """``from Agent import runtime``（包级符号导入）也计入白名单比对。"""
+    agent = tmp_path / "Agent"
+    _make_pkg(tmp_path, "Agent/infrastructure/persistence/probe.py",
+              "from Agent import runtime\n\n_ = runtime.harness\n")
+    _make_pkg(tmp_path, "Agent/runtime/__init__.py", "")
+    monkeypatch.setattr(_guard, "AGENT", agent)
+    actual = _guard._actual_infra_runtime_edges()
+    assert actual == {
+        "infrastructure/persistence/probe.py": {"Agent.runtime"}
+    }, actual
+
+
+def test_package_level_plain_symbol_is_ignored(tmp_path, monkeypatch):
+    """普通符号（非磁盘子模块）不得被计入模块目标（防符号误计为新增边）。"""
+    agent = tmp_path / "Agent"
+    _make_pkg(tmp_path, "Agent/infrastructure/persistence/probe.py",
+              "from Agent.runtime.lifecycle.retirement import SiteCounts\n")
+    _make_pkg(tmp_path, "Agent/runtime/lifecycle/retirement.py", "")
+    _make_pkg(tmp_path, "Agent/runtime/__init__.py", "")
+    monkeypatch.setattr(_guard, "AGENT", agent)
+    actual = _guard._actual_infra_runtime_edges()
+    assert actual == {
+        "infrastructure/persistence/probe.py": {
+            "Agent.runtime.lifecycle.retirement",
+        }
+    }, actual
