@@ -40,13 +40,6 @@ _UNSAFE_SUCCESS_CLAIM = re.compile(
     r"(?:帮你|为你|替你|把|将)[^，。！？\n]{0,12}"
     r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|处理好了|搞定|落稿)了(?![吗么？?])|"
     r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|搞定|落稿)了(?![吗么？?])")
-_REFUSAL_MARKER = re.compile(
-    r"(?:尚未|未|没有|没|暂未|暂不)(?:成功)?(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
-    r"(?:无法|不能|未能|没能)(?:直接|自动|立即|一次性)?"
-    r"(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
-    r"保存失败|修改失败|更新失败|生成失败|改稿失败|未生效|没有生效|"
-    r"还没(?:有)?(?:保存|修改|更新|完成|生成)|"
-    r"改好了吗|保存了吗|完成了吗")
 SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
 
 
@@ -102,7 +95,7 @@ def task_terminal_content(task: TaskContract, model_content: str) -> str:
         if summary and summary not in visible:
             return f"{visible}\n\n{summary}"
         return visible
-    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
+    if _UNSAFE_SUCCESS_CLAIM.search(visible):
         return summary
     if summary and summary not in visible:
         return f"{visible}\n\n{summary}"
@@ -110,23 +103,20 @@ def task_terminal_content(task: TaskContract, model_content: str) -> str:
 
 
 def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = None) -> str | None:
-    """Deterministic fact note when model prose claims a save/edit that the
-    Run's real tool receipts do not support.
+    """Append a factual status note when real receipts do not support the turn.
 
-    Returns ``None`` when no correction is needed (no success claim, an
-    explicit negation is present, or a successful write receipt exists).
-    The note is factual and appendable; it never invents change details.
+    Failure receipts are authoritative regardless of how the model worded its
+    reply. Only when no write/failure receipt exists does the guard fall back
+    to detecting an explicit success claim in the model text.
     """
     visible = str(text or "")
-    if not visible.strip() or not _UNSAFE_SUCCESS_CLAIM.search(visible):
+    if not visible.strip():
         return None
     data = receipts if isinstance(receipts, Mapping) else {}
     unresolved = data.get("unresolved_edit_failures") or []
     if isinstance(unresolved, (list, tuple)):
         unresolved = [item for item in unresolved
                       if isinstance(item, Mapping) and not item.get("stale")]
-    # 失败/未消解回执是权威事实：即使用户正文夹带“上一版/原稿/未保存”
-    # 等词，也不能让虚假成功声明通过而不加事实说明。
     if isinstance(unresolved, (list, tuple)) and unresolved:
         return ("（系统核对：本轮有部分行程修改未成功保存，当前行程不包含这些未保存的改动；"
                 "若上文提到“已保存”，仅指已成功落稿的部分，请以实际保存的版本为准。）")
@@ -135,9 +125,9 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
                 "当前行程仍以最近一次成功保存的版本为准。）")
     if data.get("write_status") == "ok" and isinstance(data.get("write"), Mapping):
         return None
-    if _REFUSAL_MARKER.search(visible):
-        return None
-    return "（系统核对：本轮没有成功保存的行程修改，当前行程未发生变化。）"
+    if _UNSAFE_SUCCESS_CLAIM.search(visible):
+        return "（系统核对：本轮没有成功保存的行程修改，当前行程未发生变化。）"
+    return None
 
 
 class TaskPolicy(Protocol):

@@ -85,7 +85,7 @@ def test_activation_precedes_parallel_research_and_upgrades_before_next_model_st
     loop, events = build_loop(model, policy, [activation, make_tool("research", research), make_tool("publish", publish)])
     result = run(loop)
     # 保存态保留模型自然终答；任务状态由 terminal_payload 承载，不被正文改写。
-    assert result.status is RunStatus.COMPLETED and result.content == "助手成功宣言"
+    assert result.status is RunStatus.COMPLETED and result.content == "模型成功宣言"
     assert result.terminal_payload == {"operation_id": "op-test",
                                        "business_outcome": "complete",
                                        "assessment": "complete"}
@@ -509,6 +509,11 @@ def test_visible_claim_guard_handles_context_words_and_failed_receipts():
     note = visible_claim_correction("已按原稿改好，但尚未保存成功。", receipts)
     assert note is not None and "未成功保存" in note
     assert "仅指已成功落稿的部分" in note
+    # 回执优先：模型如实说明失败时同样能看到权威状态说明。
+    honest = visible_claim_correction("无法保存，缺少活动编号。", receipts)
+    assert honest is not None and "未成功保存" in honest
+    # 没有回执时，仅对明确的成功宣言追加未保存说明。
+    assert visible_claim_correction("无法保存，缺少活动编号。", {}) is None
     # 诚实的否定/提问与“建议/方案”名词不追加。
     assert visible_claim_correction("尚未保存，需要先确认日期。", {}) is None
     assert visible_claim_correction("第2天改好了吗？", {}) is None
