@@ -149,3 +149,106 @@ def test_public_isolation_guard_matches_legacy_tree(tmp_path, monkeypatch):
     outside = tmp_path / "kb-v2"
     outside.mkdir()
     chroma_index.assert_chroma_isolated(outside.resolve())
+
+
+class _FakeComponents:
+    """build_persistence_from_env 的替身：记录调用、提供 close。"""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.pool = object()
+
+    def close(self):
+        self.calls["closed"] = self.calls.get("closed", 0) + 1
+
+
+def _fake_env(tmp_path, monkeypatch, calls):
+    """组件级替身：build/store/service 各记一次调用（拒绝路径必须全零）。"""
+    from Agent.scripts import sync_heritage_corpus as sync
+
+    def _fake_build(env):
+        calls["build"] += 1
+        return _FakeComponents(calls)
+
+    monkeypatch.setattr(sync, "build_persistence_from_env", _fake_build)
+    monkeypatch.setattr(sync, "MySqlKnowledgeCorpusStore",
+                        lambda pool: calls.__setitem__("store", calls["store"] + 1) or object())
+    monkeypatch.setattr(sync, "CorpusIngestionService",
+                        lambda **kwargs: calls.__setitem__("service", calls["service"] + 1) or object())
+    env = {key: "placeholder" for key in sync.CORPUS_ENV_KEYS}
+    return env
+
+
+def test_context_init_rejects_legacy_path_before_any_state_setup(
+        tmp_path, fake_chromadb, monkeypatch):
+    """命令级前置：错误路径下 _Context 拒绝且零组件/零版本/零发布变更。"""
+    calls = {"build": 0, "store": 0, "service": 0}
+    env = _fake_env(tmp_path, monkeypatch, calls)
+    env["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"] = str(fake_chromadb.legacy_dir)
+
+    with pytest.raises(ValueError):
+        sync._Context(env)
+    assert calls == {"build": 0, "store": 0, "service": 0}, calls
+    assert fake_chromadb.clients_built == 0
+
+
+def test_context_init_rejects_legacy_subdir_before_any_state_setup(
+        tmp_path, fake_chromadb, monkeypatch):
+    """旧库子目录配置同样在组件初始化前拒绝。"""
+    calls = {"build": 0, "store": 0, "service": 0}
+    env = _fake_env(tmp_path, monkeypatch, calls)
+    env["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"] = str(
+        fake_chromadb.legacy_dir / "coll")
+
+    with pytest.raises(ValueError):
+        sync._Context(env)
+    assert calls == {"build": 0, "store": 0, "service": 0}, calls
+    assert fake_chromadb.clients_built == 0
+
+
+def test_context_init_normal_path_keeps_setup_order(tmp_path, fake_chromadb, monkeypatch):
+    """正常路径保持：校验通过后才依次初始化组件/store/service。"""
+    calls = {"build": 0, "store": 0, "service": 0}
+    env = _fake_env(tmp_path, monkeypatch, calls)
+    published = tmp_path / "kb-v2" / "published"
+    published.mkdir(parents=True)
+    env["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"] = str(published)
+
+    context = sync._Context(env)
+    assert calls == {"build": 1, "store": 1, "service": 1}, calls
+    assert context.persist_dir == published.resolve()
+    context.close()
+
+
+def test_sync_apply_command_rejects_before_any_state_change(
+        tmp_path, fake_chromadb, monkeypatch):
+    """命令级：sync --apply 在错误路径下零状态变更（不进 create_revision）。"""
+    from Agent.scripts import sync_heritage_corpus as sync
+
+    calls = {"build": 0, "store": 0, "service": 0}
+    env = _fake_env(tmp_path, monkeypatch, calls)
+    env["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"] = str(fake_chromadb.legacy_dir)
+    monkeypatch.setattr(sync, "load_local_dev_environment",
+                        lambda maintenance: env)
+
+    with pytest.raises(ValueError):
+        sync._run_sync("license", apply=True, log_dir=None)
+    assert calls == {"build": 0, "store": 0, "service": 0}, calls
+    assert fake_chromadb.clients_built == 0
+
+
+def test_unpublish_apply_command_rejects_before_any_state_change(
+        tmp_path, fake_chromadb, monkeypatch):
+    """命令级：unpublish --apply 在错误路径下零发布指针变更。"""
+    from Agent.scripts import sync_heritage_corpus as sync
+
+    calls = {"build": 0, "store": 0, "service": 0}
+    env = _fake_env(tmp_path, monkeypatch, calls)
+    env["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"] = str(fake_chromadb.legacy_dir)
+    monkeypatch.setattr(sync, "load_local_dev_environment",
+                        lambda maintenance: env)
+
+    with pytest.raises(ValueError):
+        sync._run_unpublish(apply=True, log_dir=None)
+    assert calls == {"build": 0, "store": 0, "service": 0}, calls
+    assert fake_chromadb.clients_built == 0

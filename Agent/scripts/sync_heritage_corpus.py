@@ -130,6 +130,11 @@ class _Context:
         self.corpus_id = self.config["AGENT_DEV_PUBLISHED_CORPUS_ID"]
         self.model_path = self.config["AGENT_DEV_KNOWLEDGE_MODEL_PATH"]
         self.persist_dir = _persist_dir(self.config)
+        # 隔离校验前移：持久化路径规范化之后、初始化任何持久化组件之前
+        # fail-closed——错误配置下所有子命令（status/sync/unpublish/evaluate）
+        # 在此拒绝，不会创建 revision、变更发布指针或建立 Chroma 客户端
+        # （客户端入口 _chroma_client 另保留防御性校验）。
+        assert_chroma_isolated(self.persist_dir)
         self.components = build_persistence_from_env(env)
         self.store = MySqlKnowledgeCorpusStore(self.components.pool)
         self.service = CorpusIngestionService(
