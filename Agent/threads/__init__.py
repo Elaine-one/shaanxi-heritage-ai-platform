@@ -5,8 +5,10 @@
 - ``ThreadMetadata`` / ``ThreadTranscript``：用户可见历史与审计真相源；
 - ``RecoveryState``：checkpointed graph continuation state，不是 Transcript
   存储；
-- 两者是不同 owner；summary/compaction 只更新 Recovery State，绝不删除或
-  改写 Full Transcript。
+- 两者是不同 owner；会话摘要经 ``ConversationSummaryStore`` 写独立摘要
+  存储（head 指针表 + 摘要正文表），Recovery State 只留 continuation
+  引用；摘要/压缩路径绝不删除或改写 Full Transcript（Thread 删除是
+  独立的业务删除路径）。
 
 使用规则：
 - 依赖方向为 ``threads → core.contracts``，单向；

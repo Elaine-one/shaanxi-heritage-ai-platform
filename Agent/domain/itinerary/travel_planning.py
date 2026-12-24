@@ -35,14 +35,14 @@
 
 依赖方向（静态测试锁定）：
 
-- ``domain → core.contracts + runtime + domain.planning``；本模块不读
+- ``domain → core.contracts``；本模块不读
   环境变量、不 import HTTP SDK（httpx/requests 等）、不依赖任何具体
   地图/天气/交通厂商 SDK；
 - 交通方式为**开放格式词表**：``validate_transport_mode`` 只校验格式
-  （小写下划线短词），不封闭取值——新增"高铁/航班"等模式不需改本模块；
+  （小写下划线短词），不封闭取值——新增"航班/渡轮"等模式不需改本模块；
   ``KNOWN_TRANSPORT_MODES`` 仅是当前已知集（展示/对齐用途），不是校验
-  封闭词表；草稿域"出行方式"受控字段词表 owner 仍是
-  :mod:`Agent.domain.planning`，两者不混同。
+  封闭词表；草稿域"出行方式"受控字段词表 owner 是
+  :mod:`Agent.domain.planning_draft`，两者不混同。
 
 失败语义（复用既有错误码，不新增）：provider 未配置/超时/失败统一
 ``PLANNING_CAPABILITY_UNAVAILABLE``（503，retryable，固定文案，不含
@@ -641,7 +641,7 @@ class HeritageQueryReader(Protocol):
 # ── 交通方式：开放格式词表 ───────────────────────────────────────────────
 
 #: 当前已知交通方式（展示/与草稿域 travel_mode 对齐用途；**不是**校验
-#: 封闭词表）。草稿域出行方式受控字段 owner 是 ``Agent.domain.planning``。
+#: 封闭词表）。草稿域出行方式受控字段 owner 是 ``Agent.domain.planning_draft``。
 KNOWN_TRANSPORT_MODES: frozenset[str] = frozenset(
     {"self_driving", "public_transport", "charter", "walking_transfer",
      "high_speed_rail"}
@@ -653,8 +653,8 @@ _TRANSPORT_MODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 def validate_transport_mode(value: str) -> str:
     """交通方式开放词表校验：仅校验格式，不封闭取值（可扩展）。
 
-    已知四方式（自驾/公共交通/包车/步行接驳）∈ ``KNOWN_TRANSPORT_MODES``；
-    未来"高铁/航班/渡轮"等新方式只需提供同格式新词，无需修改本模块——
+    已知五方式（自驾/公共交通/包车/步行接驳/高铁）∈ ``KNOWN_TRANSPORT_MODES``；
+    新方式（如航班/渡轮）只需提供同格式新词，无需修改本模块——
     新增能力走"新 provider 协议/新值对象"扩展点，不污染既有领域模型。
     """
     if not isinstance(value, str) or not _TRANSPORT_MODE_PATTERN.match(value):

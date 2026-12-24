@@ -13,10 +13,11 @@
   （available / permission / risk）+ 可选 Agent Profile 白名单交集（只收紧
   不放宽）；被过滤工具不会到达模型，也不会到达 ``ToolExecutor``。
 
-依赖方向（单向）：本模块只 import ``Agent.core.contracts``、
-``Agent.knowledge`` 与本包内 model_capabilities/token_estimation/errors/
-tools/profile；用户记忆只经 ``load_user_memory_facts`` 读取，未注入或读取
-异常时返回空（增强项降级，不伪造）。
+依赖方向：模块级只 import ``Agent.core.contracts``、``Agent.knowledge``
+与本包内 model_capabilities/token_estimation/errors/tools/profile；函数内
+惰性导入 ``Agent.context`` 属架构守卫登记的 context↔runtime 例外。用户
+记忆只经 ``load_user_memory_facts`` 读取，未注入或读取异常时返回空
+（增强项降级，不伪造）。
 
 失败语义：组装或筛选的缺失/异常/非法结果统一归一化为
 ``HarnessRuntimeError``（上下文/工具为 ``VALIDATION_ERROR``、知识检索为

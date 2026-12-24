@@ -3,7 +3,7 @@
 
 职责与边界：
 - ``ask_user``：**只提供描述符**——模型请求澄清的唯一入口。transport 层
-  （``runtime/model_provider.py`` 的 ``ASK_USER_TOOL_NAME`` 拦截）把该
+  （``runtime/model_provider`` 的 ``ASK_USER_TOOL_NAME`` 拦截）把该
   调用转成结构化 interaction 并挂起 Run，**永不进入 tool_step**；executor
   中不注册实现，参数非法的调用会得到「工具不存在」结果由模型自我纠正。
 - ``update_draft``：模型把对话中捕获的规划意图写入草稿。字段集与值校验

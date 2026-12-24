@@ -7,9 +7,10 @@
 ``UserMemory`` 协议**——既有消费者（context_binding → memory_facts）与
 契约测试（``isinstance(x, UserMemory)``）都无需改动。
 
-Namespace 约定：``("users", user_id, "memory")``——按用户隔离，跨 Thread
-共享（长期记忆的定义），不随 Thread 删除；fact 的 provenance 校验与删除
-重评估由上层负责，不在本适配器内伪造。
+Namespace 约定：``("users", user_id, "memory")``——按用户隔离、跨 Thread
+共享（长期记忆的定义）；Thread 删除时按 provenance 回收该 Thread 来源的
+事实（``retract_thread_facts``），其余事实不随 Thread 删除。provenance
+校验与删除重评估由上层负责，不在本适配器内伪造。
 """
 from __future__ import annotations
 

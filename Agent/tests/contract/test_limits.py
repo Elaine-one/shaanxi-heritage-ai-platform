@@ -17,7 +17,8 @@ REQUIRED_ENV_KEYS = sorted(RUNTIME_LIMIT_ENV_KEYS)
 
 
 class TestConfigKeys:
-    """配置键唯一归属：§5 的七项 loop 限制 + §8 事件保留窗口。"""
+    """配置键唯一归属：运行时限制环境变量键全集（RUNTIME_LIMIT_ENV_KEYS，
+ 含规划专用键与事件保留窗口）。"""
 
     def test_all_required_keys_declared(self):
         fields = {

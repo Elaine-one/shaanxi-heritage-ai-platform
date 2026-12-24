@@ -3,9 +3,8 @@
 
 首个通过 ``production_semantic_embedding`` 生产标记的真实语义嵌入实现：
 
-- **模型来源**：仓库内本地模型目录（用户已决定第一版采用本地
-  ``bge-small-zh``；MIT 许可，允许商用）。路径必须显式配置，本模块不猜测
-  默认路径、不下载、不联网。
+- **模型来源**：仓库内本地模型目录（``bge-small-zh``；MIT 许可，允许
+  商用）。路径必须显式配置，本模块不猜测默认路径、不下载、不联网。
 - **离线与安全边界**：构造时以 ``local_files_only=True`` + ``device="cpu"``
   加载，禁止远程代码执行（``BertTokenizer``/``BertModel`` 为标准实现，
   不需要也不允许 ``trust_remote_code``）；禁用进度条输出。依赖缺失、路径

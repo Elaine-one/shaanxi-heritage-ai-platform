@@ -34,7 +34,8 @@ __all__ = [
     "for_testing",
 ]
 
-#: SQLite checkpoint 文件路径环境变量名（未配置=内存 saver，仅测试/本地）。
+#: SQLite checkpoint 文件路径环境变量名（组件级默认：未配置=内存 saver；
+#: 持久化组合根对缺失该配置 fail-closed，必须显式配置）。
 CHECKPOINT_DB_ENV = "AGENT_CHECKPOINT_DB"
 
 # 环境变量键名 → 字段名的唯一映射（配置归属的唯一事实表）。

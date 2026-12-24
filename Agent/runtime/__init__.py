@@ -2,7 +2,9 @@
 """Harness runtime 包入口。
 
 项目自有 Harness 运行时：Run 生命周期、受控执行循环、工具生命周期、事件
-投影与显式依赖注入。依赖方向 ``runtime → core.contracts + threads`` 单向。
+投影与显式依赖注入。主要依赖 ``core.contracts/threads/knowledge/domain``；
+``context ↔ runtime`` 双向为架构守卫登记的唯一例外；``prompts`` 为内容包
+依赖。
 公开名字按需惰性加载（见 ``_LAZY_EXPORTS``），避免仅导入 core 契约时连带
 加载 langgraph/httpx。
 
@@ -10,8 +12,8 @@
 
 - ``PersistentHeritageHarness``：持久化 Run 生命周期、pending interaction、
   Thread 守卫与事件流，进程重建后可读回与续传；
-- ``HeritageHarness``/``InMemoryHeritageHarness``：内存实现，仅测试/本地验证；
-- 循环骨架由 LangGraph ``create_agent`` 内核承载（``loop.agent_kernel``），interaction
+- ``HeritageHarness`` 协议 / ``InMemoryHeritageHarness`` 内存实现，仅测试/本地验证；
+- 循环骨架由 ``langchain.agents`` 的 ``create_agent`` 内核承载（``loop.agent_kernel``），interaction
   挂起现场落 durable checkpointer，resume 从挂起点恢复同一轮执行；执行中
   的 Run 跨进程继续执行仍未实现。
 """
@@ -22,8 +24,10 @@ import importlib
 from typing import TYPE_CHECKING
 
 #: 惰性导出表：名字 -> 所属子模块（保持既有 re-export 面逐名不变）。
-#: runtime 是唯一接触 langgraph/httpx 的包，惰性化后 domain/infrastructure
-#: 仅导入 core 错误契约时不再连带加载厂商 SDK。
+#: runtime 直接依赖 langgraph（checkpoint/内核），personalization 亦经
+#: ``AsyncSqliteStore`` 接触 langgraph.store；httpx 另被 infrastructure、
+#: api_v1、bootstrap、tools/web_research_tools 直接使用。惰性化使仅导入
+#: core 错误契约的调用方不再连带加载厂商 SDK。
 _LAZY_EXPORTS: dict[str, str] = {
     "CHECKPOINT_DB_ENV": "checkpointing.checkpoint",
     "checkpoint_thread_id": "checkpointing.checkpoint",

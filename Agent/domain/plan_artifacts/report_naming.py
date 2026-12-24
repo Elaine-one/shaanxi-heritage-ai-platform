@@ -12,7 +12,7 @@ _TITLE_LIMIT = 60
 
 
 def beijing_date_text(created_at: str) -> str:
-    """保存时刻的北京日期（``YYYY-MM-DD``；解析失败回退 UTC 当天）。"""
+    """保存时刻的北京日期（``YYYY-MM-DD``；解析失败回退当前时刻，仍按北京时间输出）。"""
     try:
         moment = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
     except (TypeError, ValueError):

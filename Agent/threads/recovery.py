@@ -7,7 +7,8 @@
 - 只允许 continuation 字段；明确禁止：完整 Transcript 副本、auth object、
   HTTP request、service client、raw SSE object、retrieval cache、mutable
   global state——通过 ``extra="forbid"`` 拒绝任何未声明字段；
-- 压缩/摘要只更新 Recovery State，绝不删除或改写 Full Transcript。
+- 摘要/压缩路径绝不删除或改写 Full Transcript（Thread 删除是独立的业务
+删除路径）；摘要正文经 ``ConversationSummaryStore`` 落独立存储。
 
 实现说明：``MemoryRecoveryStore`` 复用 ``InMemoryCheckpointProvider``，
 把 ``RecoveryState.model_dump(mode="json")`` 作为 checkpoint state 存取，

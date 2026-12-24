@@ -21,7 +21,7 @@
   ``heritage-<非零整数>`` ID + 展示元数据；**不接受**用户名、邮箱、
   Cookie、完整业务行或任意客户端自报 ID。
 
-依赖方向：``domain → core.contracts + runtime``（错误契约），不 import
+依赖方向：``domain → core.contracts``（错误契约），不 import
 Django ORM、业务数据访问层或 HTTP 层。
 """
 

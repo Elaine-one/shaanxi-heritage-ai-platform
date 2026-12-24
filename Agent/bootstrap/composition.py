@@ -663,8 +663,7 @@ def build_canonical_persistent_composition(
             plan_repo=persistence.plan_store,
             permission_provider=permission_provider,
             # 执行现场 durable checkpoint（interaction 挂起/恢复）。
-            # 未配置 AGENT_CHECKPOINT_DB 时退化为实例级内存现场
-            # （重启后挂起 Run 不可恢复）——生产部署必须配置该文件路径。
+            # 路径缺失已在上方 fail-closed 拒绝，此处必为有效文件路径。
             checkpoint_db=checkpoint_path,
             tool_journal=tool_journal,
             execution_archive=persistence.execution_archive,

@@ -3,7 +3,7 @@
 
 - ``travel_planning``：契约层——地图/路线/天气值对象与 provider 协议；
 - ``activity_plan`` / ``working_plan``：工作稿行程模型与完成判定；
-- ``itinerary_quality`` / ``travel_load`` / ``day_allocation``：
-  路线事实一致性与每日交通负荷规则；
-- ``location_disambiguation``：地点消歧。
+- ``route_timing``：路线时序与交通耗时推导；``opening_hours``：开放时间；
+``place_identity`` / ``location_disambiguation``：地点身份与消歧；
+``return_facts``：返程事实；``provider_serialization``：provider 序列化。
 """

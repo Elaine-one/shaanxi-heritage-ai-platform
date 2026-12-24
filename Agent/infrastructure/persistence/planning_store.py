@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """PlanningDraft 持久化的 MySQL 实现（``planning_drafts`` 表）。
 
-语义边界（镜像 :mod:`Agent.domain.planning`）：
+语义边界（镜像 :mod:`Agent.domain.planning_draft`）：
 - ``create_or_get``：每 Thread 至多一份草稿（``uq_planning_draft_thread``
   UNIQUE）；写事务先锁 Thread 与既有草稿行，已有草稿时返回既有行并
   校验 actor——跨用户访问统一按 ``THREAD_FORBIDDEN`` 拒绝（不泄露

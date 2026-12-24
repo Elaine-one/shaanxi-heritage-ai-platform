@@ -2,7 +2,7 @@
 """Canonical API app factory。
 
 独立 canonical API 边界：
-- 只依赖 core/contracts、threads、runtime、domain 稳定公共接口；
+- 只依赖 core/contracts、threads、runtime、domain、orchestration 稳定公共接口；
 - 通过显式 ``CanonicalDeps`` 注入领域服务，不使用 ContextVar 或全局可变
   conversation owner；
 - 统一错误处理（HarnessError / http_status_for 为唯一来源）。

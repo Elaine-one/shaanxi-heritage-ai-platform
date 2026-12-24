@@ -4,8 +4,8 @@
 覆盖：
 
 - 两级状态词表（能力五态/信息四态）与 ``LocationRef`` 值对象边界；
-- 交通方式开放词表：已知四方式与草稿域 ``travel_mode`` 对齐、新方式
- 可扩展、非法格式拒绝；
+- 交通方式开放词表：已知五方式、与草稿域 ``travel_mode`` 受控词表的关系、
+ 新方式可扩展、非法格式拒绝；
 - provider 返回值对象的数据完整性守卫（已确认必须有值、不可用不得
  编造摘要、负值拒绝）；
 - fake provider 六类覆盖：成功 / 未配置（fail-closed）/ 超时失败 /
@@ -297,14 +297,15 @@ class TestHeritageProjectLocation:
 class TestTransportMode:
 
     def test_known_modes_wordtable(self):
-        """已知集（ 起 +high_speed_rail）：开放词表的当前已知参考。"""
+        """已知集（含 high_speed_rail）：开放词表的当前已知参考。"""
         assert KNOWN_TRANSPORT_MODES == frozenset(
             {"self_driving", "public_transport", "charter",
              "walking_transfer", "high_speed_rail"}
         )
 
     def test_known_modes_align_with_draft_travel_mode(self):
-        """已知集与草稿域 travel_mode 受控词表对齐（owner 仍是 planning.py）。
+        """已知集与草稿域 travel_mode 受控词表的关系（词表 owner 在
+ planning_draft/planning.py）。
 
  ``undecided``（还没想好）是草稿域收集期取值，不是行程段交通方式，
  不属于 ``KNOWN_TRANSPORT_MODES``。

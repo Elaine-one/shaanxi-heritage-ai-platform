@@ -1188,8 +1188,9 @@ class PersistentHeritageHarness:
         - **访问撤销是逐条边界**：每一条事件投影前、每次完成回执补发前、
           每轮 live tail 前都重新核对 Thread 仍 active；已读入内存的批次
           也不会越过撤销继续发送。已发送字节不撤回。
-        - 未实现 LangGraph durable interrupt 恢复；live tail 轮询频率与
-          保留窗口见 RuntimeLimitsConfig。
+        - 执行中 Run 的跨进程继续执行未实现（进程重启后的运行中 Run 需
+          显式 recover，不自动续跑）；live tail 轮询频率由 ``stream_events``
+          的 ``poll_interval`` 参数决定（默认 0.05s）。
         """
         run = self._load_run(run_id)
         if not self._repair_completion_if_active(run):

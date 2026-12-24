@@ -656,7 +656,7 @@ class TestCanonicalCompositionRebuild:
  fallback）；进程 A 写入后关闭连接池，进程 B 以全新连接池读回——
  Thread metadata、Full Transcript、Runtime Event replay、Recovery
  checkpoint 均持久化于 MySQL。Run 生命周期（InMemoryHeritageHarness
- 内部状态）不跨进程，**未实现** LangGraph durable interrupt 恢复。
+ 内部状态）不跨进程（此装配路径不代表 durable interrupt 恢复整体未实现）。
  """
 
     def test_rebuild_reads_back_persisted_state(self, user_id, cleanup):

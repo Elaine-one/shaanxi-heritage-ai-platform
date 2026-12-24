@@ -9,8 +9,8 @@
 - 不把 SSE 作为完整 Transcript 或 Recovery State 的 owner。
 
 durable 边界由注入的 harness 决定：持久化 Harness 从 RuntimeEventStore
-replay，进程重建后仍可续传；内存 Harness 仅测试用途，只在保留窗口内
-replay。SSE adapter 本身不提供跨实例广播或断线补发。
+replay，进程重建后仍可续传；内存 Harness 仅测试用途（其事件存储保存
+全部事件、无保留窗口裁剪）。SSE adapter 本身不提供跨实例广播或断线补发。
 """
 
 from __future__ import annotations

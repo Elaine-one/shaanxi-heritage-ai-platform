@@ -507,13 +507,14 @@ class InMemoryHeritageHarness:
         after_event_id: int = 0,
         poll_interval: float = 0.05,
     ) -> AsyncIterator[RuntimeEvent]:
-        """SSE 所需的 AsyncIterator seam（保留窗口 replay + live tail）。
+        """SSE 所需的 AsyncIterator seam（内存事件 replay + live tail）。
 
         - 先回放 ``after_event_id`` 之后的已有事件（Run 内单调 event_id）；
         - 随后 live 轮询 RuntimeEventStore 新事件，直到 Run 到达 terminal
           （completed/failed/cancelled）或连接被客户端取消；
         - 若 Run 已 terminal，只回放存量后结束（无 live tail）；
-        - 本实现只覆盖内存事件的保留窗口；持久化 Harness 提供跨进程 replay。
+        - 本实现为内存事件存储（保存全部事件、无保留窗口裁剪）；持久化
+          Harness 提供跨进程 replay。
 
         Args:
             run_id: 目标 Run。

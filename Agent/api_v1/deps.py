@@ -4,7 +4,7 @@
 通过 ``CanonicalDeps`` 注入领域服务（Harness、repository、domain service）
 与身份验证能力（``IdentityProvider``），不使用 ContextVar、全局可变
 conversation owner 或 HTTP request 传递领域服务。API 只依赖 core/contracts、
-threads、runtime、domain 稳定接口。
+threads、runtime、domain、orchestration 稳定接口。
 
 ``identity_provider`` 为必填且无默认值：未显式选择身份验证能力的 app 在
 构造期即失败（fail-closed），不存在"默认放行"或"默认占位身份"路径。

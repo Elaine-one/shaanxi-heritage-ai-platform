@@ -71,7 +71,7 @@ _LOG = logging.getLogger(__name__)
 
 _CONTEXT_INVALID_MESSAGE = "模型输入上下文非法，运行已安全终止"
 # 模型侧澄清提问工具（transport 层拦截，永不进入 tool_step）。
-# 公开常量：工具描述符（api_v1.agent_tools）与拦截逻辑共用同一名字真相源。
+# 公开常量：工具描述符（tools/agent_tools.py）与拦截逻辑共用同一名字真相源。
 ASK_USER_TOOL_NAME = "ask_user"
 _ASK_USER_TOOL_NAME = ASK_USER_TOOL_NAME
 _ASK_USER_MAX_OPTIONS = 6
@@ -805,7 +805,7 @@ class ProviderRuntimeModel:
                     accounting.unknown()
                 # 可重试类别且有剩余次数 → 退避后重试：供应方 Retry-After
                 # 优先，否则指数（initial×2^(n-1)）+ ±25% 确定性抖动 + 硬封顶
-                # （``_retry_delay`` / ``runtime/retry.py``，与工具重试同一实现）。
+                # （本类 ``_retry_delay``）。
                 # CancelledError（取消）不在本 except 内，原样穿透。
                 if not exc.retryable or attempt >= self._max_retries:
                     if exc.retryable:
