@@ -634,9 +634,6 @@ _DOMAIN_DIR = Path(__import__("Agent.domain", fromlist=[""]).__file__).parent
 _ALLOWED_IMPORT_ROOTS = frozenset(
     {"__future__", "threading", "uuid", "re", "math", "datetime", "enum",
      "dataclasses", "typing", "pydantic", "Agent", "json",
-     # 跨端共享事实/展示策略包（无网络、无业务 IO；Agent 与 Django 共用
-     # 同一字段级核验规则，避免两端各写一套）。
-     "shared",
      # 证据匹配的 NFKC 归一化（stdlib、纯函数；只做全角/兼容字符归并）
      "unicodedata"}  # strict JSON/immutable snapshot serialization
 )
