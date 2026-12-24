@@ -2,16 +2,16 @@
 """
 传承人 LLM 补全脚本 — 正则初筛 + LLM 查漏补缺
 
-对 32 条 records 的 inheritors 字段做二次提取：
-  1. 正则解析（已有 84 人）
+对导出 records 的 inheritors 字段做二次提取：
+  1. 正则解析
   2. LLM 全量提取（包括正则遗漏的）
   3. Diff → 只保留 LLM 新发现的人
   4. 人工审核后导入 Neo4j
 
 用法:
-  python scripts/llm_verify_inheritors.py              # 预览
+  python scripts/llm_verify_inheritors.py               # 预览
   python scripts/llm_verify_inheritors.py --import      # 审核后导入
-  python scripts/llm_verify_inheritors.py --skip 1,4,20 # 跳过指定 ID
+  python scripts/llm_verify_inheritors.py --skip 1,4    # 跳过指定 heritage ID
 """
 import json
 import sys
