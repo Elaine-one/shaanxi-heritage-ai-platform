@@ -4,73 +4,73 @@ carrier_default: contract
 entries:
   - id: BUD-01
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_policy.py
+    target: Agent/tests/contract/report/test_report_resume_rebind.py
     assertion: 按钮生成先大量补查再发布：UI 报告动作先持久化 ReportOperation/目标合同再进行首个模型步；无草稿 422 不建 Run。
     current: covered
-    evidence: Agent/tests/integration/test_mysql_report_policy.py::test_ui_report_action_creates_operation_before_first_model_step、test_ui_report_action_without_draft_is_rejected_before_run
-    note: 激活先于并行补查的契约面由 contract/test_task_policy.py::test_activation_precedes_parallel_research_and_upgrades_before_next_model_step 覆盖。
+    evidence: "Agent/tests/contract/report/test_report_resume_rebind.py::test_activate_reuses_open_op_when_request_key_misses；test_rebind_open_operations_binds_each_open_op"
+    note: "原指向的 integration/test_mysql_report_policy.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；UI 报告动作激活/重绑契约由 report/test_report_resume_rebind.py::test_activate_reuses_open_op_when_request_key_misses、test_rebind_open_operations_binds_each_open_op 承接；MySQL 隔离级无用例"
 
   - id: BUD-02
     carrier: contract
-    target: Agent/tests/contract/test_task_policy.py
+    target: Agent/tests/contract/runtime/test_task_policy.py
     assertion: 自然语言请求与按钮生成同一报告语义（同一任务/操作激活）；独立天气问题不因已有草稿升档为交付任务、保持普通 token 预算。
     current: partial
     note: 「普通咨询不推进交付」由 test_ordinary_chat_without_task_is_not_pushed_toward_delivery、test_plain_turn_without_planning_keeps_model_token_budget、test_planning_turn_switches_to_planning_token_budget 覆盖；但「按钮 vs 自然语言同一报告语义」无同测对拍用例（BUD-01 只测按钮侧）。
 
   - id: BUD-03
     carrier: contract
-    target: Agent/tests/contract/test_report_settlement.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 累计量位于收尾 reserve 前/等于/后：预扣不足在 provider 调用前拒绝、恰好足够允许、差 1 token 拒绝；reserve 拒绝扩张但允许必要发布；无法完成时按 incomplete/budget_exhausted 准确结算。
     current: covered
-    evidence: Agent/tests/contract/test_report_settlement.py::test_field_budget_numbers_refuse_before_any_provider_call、test_exactly_enough_reservation_is_allowed_and_one_token_short_is_not + Agent/tests/contract/test_task_policy.py::test_reserve_refuses_expansion_but_permits_publish、test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete
+    evidence: Agent/tests/contract/report/test_report_settlement.py::test_field_budget_numbers_refuse_before_any_provider_call、test_exactly_enough_reservation_is_allowed_and_one_token_short_is_not + Agent/tests/contract/runtime/test_task_policy.py::test_reserve_refuses_expansion_but_permits_publish、test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete
 
   - id: BUD-04
     carrier: contract
-    target: Agent/tests/contract/test_model_accounting.py
+    target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 主循环、provider 重试、审阅等全部计账：重试的未知尝试与实际成功分别计费并落回执；缺失/不一致 usage fail-closed 不记零；循环终态未 checkpoint 的主模型费用保留；阶段切换不重置总额度。
     current: covered
-    evidence: Agent/tests/contract/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation、test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_exceeded_reservation_charges_the_excess、TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation、test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_exceeded_reservation_charges_the_excess、TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
     note: CJK 计账口径（按字符不按字节）由 test_cjk_input_estimate_uses_token_scale_not_utf8_bytes 覆盖。
 
   - id: BUD-05
     carrier: contract
-    target: Agent/tests/contract/test_step_context.py
+    target: Agent/tests/contract/context/test_step_context.py
     assertion: 巨大历史和单工具结果走统一输入投影：多轮研究投影有界、省略注含工具+参数+完整 record_id 可回读，无第二截断 owner；被截断 payload 完整落库但不进入模型投影。
     current: covered
-    evidence: Agent/tests/contract/test_step_context.py::test_projection_stays_bounded_with_many_research_rounds、test_large_batch_cites_complete_ids_with_matching_limit_and_omitted_count + Agent/tests/contract/test_working_activity_research.py::test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model
+    evidence: Agent/tests/contract/context/test_step_context.py::test_projection_stays_bounded_with_many_research_rounds、test_large_batch_cites_complete_ids_with_matching_limit_and_omitted_count + Agent/tests/contract/planning/test_working_activity_research.py::test_truncated_provider_payload_is_persisted_but_not_shown_to_the_model
 
   - id: BUD-06
     carrier: contract
-    target: Agent/tests/contract/test_model_accounting.py
+    target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 单次输出超 runtime cap fail-closed（即使 provider 上限更大）；总用量不足映射 incomplete/budget_exhausted，与 provider 失败分类可辨；修复有界（一次 nudge 后如实收尾），不反复要求用户重试。
     current: covered
-    evidence: Agent/tests/contract/test_model_accounting.py::test_payload_enforces_runtime_output_cap_even_with_larger_provider_setting + Agent/tests/contract/test_report_settlement.py::test_budget_incomplete_settlement_maps_to_budget_exhausted + Agent/tests/contract/test_task_policy.py::test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_payload_enforces_runtime_output_cap_even_with_larger_provider_setting + Agent/tests/contract/report/test_report_settlement.py::test_budget_incomplete_settlement_maps_to_budget_exhausted + Agent/tests/contract/runtime/test_task_policy.py::test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary
 
   - id: BUD-07
     carrier: contract
-    target: Agent/tests/contract/test_task_policy.py
+    target: Agent/tests/contract/runtime/test_task_policy.py
     assertion: 工具持续空/跑题但不抛错时基于信息增量止损：相同参数重复与无草稿/发布进展各给一次有界提示（不硬禁）；相同调用指纹 3 次警告 5 次硬停，编辑类工具只警不停。
     current: covered
-    evidence: Agent/tests/contract/test_task_policy.py::test_identical_tool_repeat_gets_one_bounded_progress_note、test_task_without_draft_or_publish_progress_gets_one_sterile_round_note + Agent/tests/contract/test_loop_detection.py::TestEvaluate::test_identical_calls_warn_at_three_then_hard_at_five、test_edit_tools_warn_only_never_hard_stop
+    evidence: Agent/tests/contract/runtime/test_task_policy.py::test_identical_tool_repeat_gets_one_bounded_progress_note、test_task_without_draft_or_publish_progress_gets_one_sterile_round_note + Agent/tests/contract/runtime/test_loop_detection.py::TestEvaluate::test_identical_calls_warn_at_three_then_hard_at_five、test_edit_tools_warn_only_never_hard_stop
 
   - id: BUD-08
     carrier: contract
-    target: Agent/tests/contract/test_runtime_loop.py
+    target: Agent/tests/contract/runtime/test_runtime_loop.py
     assertion: wall clock、model step、tool round、交互次数四类上限全部生效，终止后 FAILED 且保留工作与失败原因。
     current: partial
-    note: model steps/tool rounds 已测（TestLoopLimits::test_max_model_steps_terminates_failed、test_max_tool_rounds_terminates_failed，断言 FAILED+中文错误消息）；线程/交互 ceiling 由 contract/test_thread_execution_counters.py::TestCeilingEnforcement::test_each_ceiling_rejects_with_actionable_message 覆盖；wall clock 仅有 provider 重试链边界（contract/test_model_provider.py::test_remaining_wall_clock_bounds_full_retry_chain）与剩余秒数透传断言（test_runtime_loop.py:194），无整 Run wall clock 到期终止用例。
+    note: model steps/tool rounds 已测（TestLoopLimits::test_max_model_steps_terminates_failed、test_max_tool_rounds_terminates_failed，断言 FAILED+中文错误消息）；线程/交互 ceiling 由 contract/threads/test_thread_execution_counters.py::TestCeilingEnforcement::test_each_ceiling_rejects_with_actionable_message 覆盖；wall clock 仅有 provider 重试链边界（contract/models/test_model_provider.py::test_remaining_wall_clock_bounds_full_retry_chain）与剩余秒数透传断言（test_runtime_loop.py:194），无整 Run wall clock 到期终止用例。
 
   - id: BUD-09
     carrier: contract
-    target: Agent/tests/contract/test_persistent_harness.py
+    target: Agent/tests/contract/persistence/test_persistent_harness.py
     assertion: 等待用户后 resume 与重启恢复：等待交互持久化后跨实例最小恢复（不重放已完成工具）；resume 保持总预算不重复计账；waiting 不结算线程计数器。
     current: covered
-    evidence: Agent/tests/contract/test_persistent_harness.py::test_waiting_interaction_persisted_then_resumed、test_cross_instance_resume_executes_minimal_resume + Agent/tests/contract/test_task_policy.py::test_resume_keeps_total_budget_and_does_not_repeat_completed_tools + Agent/tests/contract/test_thread_execution_counters.py::TestFinalizeSettlement::test_waiting_never_settles
+    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::test_waiting_interaction_persisted_then_resumed、test_cross_instance_resume_executes_minimal_resume + Agent/tests/contract/runtime/test_task_policy.py::test_resume_keeps_total_budget_and_does_not_repeat_completed_tools + Agent/tests/contract/threads/test_thread_execution_counters.py::TestFinalizeSettlement::test_waiting_never_settles
 
   - id: BUD-10
     carrier: contract
-    target: Agent/tests/contract/test_runtime_loop.py
+    target: Agent/tests/contract/runtime/test_runtime_loop.py
     assertion: 在查资料/写作/保存前取消：循环中取消立即终止并传播；取消后预留仍计费不漏账；取消/错 owner 不留半份工作稿。
     current: covered
-    evidence: Agent/tests/contract/test_runtime_loop.py::TestLoopCancellation::test_cancelled_mid_loop + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_cancel_after_reservation_still_charges_and_propagates + Agent/tests/contract/test_working_draft.py::test_cancel_and_wrong_owner_leave_blank_draft_unmodified
+    evidence: Agent/tests/contract/runtime/test_runtime_loop.py::TestLoopCancellation::test_cancelled_mid_loop + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_cancel_after_reservation_still_charges_and_propagates + Agent/tests/contract/planning/test_working_draft.py::test_cancel_and_wrong_owner_leave_blank_draft_unmodified
     note: 保存前取消无 ready Artifact 由 SAVE-10 侧集成用例覆盖（integration/test_mysql_report_policy.py 终止结算族）。

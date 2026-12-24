@@ -37,14 +37,14 @@ entries:
     assertion: 地图 transient 错误正确重试/降级反馈，永久失败无参数错误螺旋
     current: missing
     evidence: 无
-    note: 真实旅程无地图故障注入；contract/test_error_resilience.py、test_amap_mcp_client.py 为离线替身覆盖
+    note: 真实旅程无地图故障注入；contract/runtime/test_error_resilience.py、test_amap_mcp_client.py 为离线替身覆盖
   - id: FLOW-06
     carrier: journey
     target: Agent/tests/acceptance/run_scenario.py
     assertion: 完成前接近预算上限/表达输出截断时有界修复或未完成反馈，已写用户条件和旧报告保留
     current: partial
     evidence: e2e journey 更新失败保留 v2 + last_saved（test_browser_planning_e2e.py:533-545）；journey 步骤⑨断言「未完成保存」文案（live_browser_scripts.py:426-444）
-    note: 预算上限收尾/截断注入的专用旅程未建；离线行为由 contract/test_task_policy.py（BUD-05/06）与 test_step_context.py 截断项承载
+    note: 预算上限收尾/截断注入的专用旅程未建；离线行为由 contract/runtime/test_task_policy.py（BUD-05/06）与 test_step_context.py 截断项承载
   - id: FLOW-07
     carrier: journey
     target: Agent/tests/acceptance/run_scenario.py
@@ -72,7 +72,7 @@ entries:
     assertion: 隔离服务重建（等待提问/写作中/提交后三态）按持久状态恢复或报告受限，已保存数据不丢，无永久占用
     current: missing
     evidence: 无
-    note: run_scenario/e2e 无服务重建场景；离线对应为 integration/test_mysql_stage_recovery.py、test_mysql_completion_projection.py、contract/test_checkpoint_resume.py
+    note: run_scenario/e2e 无服务重建场景；离线对应为 integration/test_mysql_stage_recovery.py、test_mysql_completion_projection.py、contract/checkpointing/test_checkpoint_resume.py
   - id: FLOW-11
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py

@@ -104,7 +104,7 @@ curl -N http://127.0.0.1:8010/api/v1/knowledge/answer \
   -d '{"question":"安塞腰鼓有哪些表演特点？","previous_turns":[]}'
 ```
 
-验证入口：[问答接口测试](tests/api/test_knowledge_api.py) · [时限控制](tests/contract/test_knowledge_deadline_chain.py) · [前端结果呈现](../frontend/tests/unit/knowledge-answer-copy.test.cjs)
+验证入口：[问答接口测试](tests/api/test_knowledge_api.py) · [时限控制](tests/contract/knowledge/test_knowledge_deadline_chain.py) · [前端结果呈现](../frontend/tests/unit/knowledge-answer-copy.test.cjs)
 
 ## 智能规划
 
@@ -183,7 +183,7 @@ sequenceDiagram
 | 主动停止 | `POST /runs/{run_id}/cancel`。需要恢复异常执行时，另有受状态约束的 `POST /runs/{run_id}/recover` |
 | 查阅攻略 | `GET /plans` 按计划列出最新保存报告，`GET /plans/{plan_id}/reports` 查看报告版本 |
 
-验证入口：[流断开](tests/api/test_stream_disconnect_authority.py) · [交互恢复](tests/api/test_planning_resume_selection.py) · [检查点](tests/contract/test_checkpoint_resume.py) · [报告交付](tests/contract/test_report_settlement.py)
+验证入口：[流断开](tests/api/test_stream_disconnect_authority.py) · [交互恢复](tests/api/test_planning_resume_selection.py) · [检查点](tests/contract/checkpointing/test_checkpoint_resume.py) · [报告交付](tests/contract/report/test_report_settlement.py)
 
 ## 工作稿与报告版本
 

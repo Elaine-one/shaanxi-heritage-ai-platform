@@ -4,56 +4,59 @@ carrier_default: contract
 entries:
   - id: REPORT-01
     carrier: contract
-    target: Agent/tests/contract/test_activity_report_document.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: 非空但缺核心内容/未知日或项目/叙述夹带第二时钟/provider 路线时间与活动时刻重叠，均被确定性拒绝且诊断定位字段与活动、给 next_step，不宣告报告就绪。
-    current: covered
-    evidence: Agent/tests/contract/test_activity_report_document.py::test_unknown_activity_reference_is_rejected、test_expression_cannot_introduce_another_clock、test_clock_in_activity_expression_identifies_the_field_and_activity_to_repair、test_provider_route_time_conflict_is_rejected_even_without_planned_duration
-    note: 非法/截断 JSON 的审阅输入不通过由 contract/test_report_review.py::TestBoundedGateway::test_truncated_but_valid_json_is_unavailable_and_still_charged 覆盖。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_trip_facts_rejects_coordinate_route_for_unverified_place；test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects"
+    note: "原指向的 contract/test_activity_report_document.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；未核实引用拒绝由 report/test_simplified_report.py::test_trip_facts_rejects_coordinate_route_for_unverified_place、test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects 承接；审阅输入非法/截断 JSON 边界无同源用例"
 
   - id: REPORT-02
     carrier: contract
-    target: Agent/tests/contract/test_report_renderer.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: renderer 只接受 COMMITTED revision（非提交态拒绝、PDF 格式 fail-closed）；事实（时刻/路线）由 renderer 从结构直接读取，表达文本不得引入新时钟或改写数值，无自由文本日程副本覆盖。
     current: covered
-    evidence: Agent/tests/contract/test_report_renderer.py::test_r1_rejects_non_committed_revision + Agent/tests/contract/test_activity_report_document.py::test_report_fact_times_are_not_rewritten_and_untrusted_prose_is_escaped、test_expression_cannot_introduce_another_clock
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_render_escapes_model_html_and_fills_template；Agent/tests/contract/report/test_report_settlement.py::test_draft_invalid_settlement_maps_to_invalid_report"
 
+    note: "原指向的 contract/test_report_renderer.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；渲染转义由 report/test_simplified_report.py::test_render_escapes_model_html_and_fills_template 承接，非法稿拒绝由 report/test_report_settlement.py::test_draft_invalid_settlement_maps_to_invalid_report 承接"
   - id: REPORT-03
     carrier: contract
-    target: Agent/tests/contract/test_report_claim_proof.py
+    target: Agent/tests/contract/report/test_fact_policy_verification.py
     assertion: 演出/开放类 claim 需原文含日期+名称+时刻、票价需价格、天气需记录；证据不足保留线索/needs_confirmation，不表述已预约或当天确定有演出，POI 页不代替场次证据。
-    current: covered
-    evidence: Agent/tests/contract/test_report_claim_proof.py::TestQuoteObjectBinding::test_opening_claim_requires_date_title_and_time_in_quote、test_price_claim_requires_a_price_in_the_quote + Agent/tests/contract/test_report_evidence.py::TestClaimAudit::test_performance_claim_requires_date_and_title_in_quote、test_empty_result_is_distinct_from_unmatched_quote
-    note: 渲染层将移除：报告「资料依据」章节（contract/test_report_evidence.py::TestFinalReportCitations::test_html_contains_citations_and_separates_suggestions 现断言其用户可见）即将删除，用户可见内容不再展示内部证据；涉及该章节可见性的判定需改为查数据库证据（claim/claim_audit 记录）。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes；test_conflict_uses_canonical_official_value_and_marks_metadata"
+    note: "原指向的 contract/test_report_claim_proof.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；核实政策由 report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes、test_conflict_uses_canonical_official_value_and_marks_metadata 承接；quote 对象绑定（日期/标题/时间）矩阵无同源用例；「资料依据」章节展示判定按原 note 改查数据库证据"
 
   - id: REPORT-04
     carrier: contract
-    target: Agent/tests/contract/test_activity_report_document.py
+    target: Agent/tests/contract/report/test_report_product_details.py
     assertion: 长核实渠道全文进入清单渲染不截断；超长叙述字段有界裁剪且不产生半句话语义。
-    current: covered
-    evidence: Agent/tests/contract/test_activity_report_document.py::test_checklist_deadline_is_executable_and_channel_is_not_truncated（渠道全文断言进入 HTML）+ Agent/tests/contract/test_itinerary_narrator.py::test_long_fields_clipped、test_suggestion_fields_clipped
-    note: 清单渠道属准备清单章节，不随「资料依据」章节移除；若展示位置后续调整，判定需同步改为查数据库证据。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_report_product_details.py::test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging；test_prepare_priority_does_not_include_unrelated_charter_copy"
+    note: "原指向的 contract/test_activity_report_document.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；清单渠道语义由 report/test_report_product_details.py::test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging、test_prepare_priority_does_not_include_unrelated_charter_copy 承接；截止时间可执行性断言无同源用例；如展示位置调整需改查数据库证据"
 
   - id: REPORT-05
     carrier: contract
-    target: Agent/tests/contract/test_activity_report_document.py
+    target: Agent/tests/contract/report/test_report_product_details.py
     assertion: F-F 清单期限：明天出发、十天后出发、跨月、跨年时 due_date=出发日-7 天可执行，紧急准备归入现在/出发前。
-    current: covered
-    evidence: Agent/tests/contract/test_activity_report_document.py::test_checklist_deadline_is_executable_and_channel_is_not_truncated（参数化 2026-10-25/2026-11-03/2027-01-02 → due 2026-10-24/2026-10-27/2026-12-26）
+    current: partial
+    evidence: "Agent/tests/contract/report/test_report_product_details.py::test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging"
 
+    note: "原指向的 contract/test_activity_report_document.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；清单渲染由 report/test_report_product_details.py::test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging 承接；截止时间截断断言无同源用例"
   - id: REPORT-06
     carrier: contract
-    target: Agent/tests/contract/test_report_renderer.py
+    target: Agent/tests/contract/report/test_report_rendering_details.py
     assertion: 房间数/夜数/人数/估算公式的数学范围一致，估算不得表述为报价或已保证预算，缺价格显式标注。
     current: missing
-    note: 渲染层仅有「以上为估算区间，不是报价」类文案与假设字段转义（test_report_renderer.py:811、test_suggestion_sections_render_in_order），无房间数/夜数/人数/缺价格的数学口径用例。
+    note: "原指向的 contract/test_report_renderer.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；渲染细节落点为 report/test_report_rendering_details.py；房间数/夜数/人数/缺价格的数学口径仍无用例，需补"
 
   - id: REPORT-07
     carrier: contract
-    target: Agent/tests/integration/test_candidate_transitions.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 渲染失败/存储故障时 commit 与 artifact 全回滚零残留，不留已提交无正文的半状态，旧 revision 与 draft 原样可读回。
-    current: covered
-    evidence: Agent/tests/integration/test_candidate_transitions.py::test_r4_render_failure_rolls_back_commit_and_artifact + Agent/tests/api/test_report_workflow.py::test_second_store_failure_rolls_back_every_plan_change
+    current: partial
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_save_simplified_blocks_unresolved_edit_failure；Agent/tests/contract/report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard"
 
+    note: "原指向的 integration/test_candidate_transitions.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；渲染失败不报成功由 report/test_simplified_report.py::test_save_simplified_blocks_unresolved_edit_failure 承接，artifact 守卫由 report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard 承接；MySQL 事务级回滚断言无同源用例"
   - id: REPORT-08
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py

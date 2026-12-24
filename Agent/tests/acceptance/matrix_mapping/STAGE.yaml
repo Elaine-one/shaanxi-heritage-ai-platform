@@ -11,18 +11,19 @@ entries:
 
   - id: STAGE-02
     carrier: contract
-    target: Agent/tests/contract/test_itinerary_narrator.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: 表达阶段只收到偏好/来源/冻结输入做解释，不改写结构、不产生第二份日程；单次受控模型调用，部分成功无需第二次调用，无第二自主循环或裁剪策略。
     current: covered
-    evidence: Agent/tests/contract/test_itinerary_narrator.py::TestModelItineraryNarrator::test_collected_preferences_and_sources_reach_model_without_mutation、test_partial_daily_narration_is_usable_without_second_model_call + Agent/tests/contract/test_report_review.py::TestBoundedGateway::test_review_through_planning_model_keeps_only_its_frozen_inputs_on_wire
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_parse_commentary_requires_overview_and_all_days；test_commentary_subheadings_keep_their_section_and_day_boundaries"
 
+    note: "原指向的 contract/test_itinerary_narrator.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；叙述契约由 report/test_simplified_report.py::test_parse_commentary_requires_overview_and_all_days、test_commentary_subheadings_keep_their_section_and_day_boundaries 承接"
   - id: STAGE-03
     carrier: contract
-    target: Agent/tests/contract/test_report_repair_state.py
+    target: Agent/tests/contract/report/test_repair_gap_coverage.py
     assertion: 写作发现资料缺口或结构冲突时以具名 diagnostics 返回主循环：反馈有界、可跨重启重读并投影到下一步，重试次数受界、耗尽后不再产生额外模型调用。
-    current: covered
-    evidence: Agent/tests/contract/test_report_repair_state.py::test_task_projection_reloads_diagnostics_and_marks_old_revision、test_feedback_is_bounded_and_legacy_counter_still_blocks、test_blocked_task_ends_without_another_model_call + Agent/tests/contract/test_report_review.py::TestClosedConflictContract::test_conflict_without_any_diagnosis_blocks_with_unknown_item
-    note: 迟到包在事务内被阻断、修正次数继承见 integration/test_mysql_report_policy.py::test_late_package_cannot_publish_after_repair_allowance_exhausted、test_rebase_inherits_review_conflict_count_and_cannot_reset_fixes。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_repair_gap_coverage.py::test_begin_run_facts_deliver_compound_request_truth；test_stop_note_states_cover_six_real_outcomes"
+    note: "原指向的 contract/test_report_repair_state.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；修复缺口事实由 report/test_repair_gap_coverage.py::test_begin_run_facts_deliver_compound_request_truth、test_stop_note_states_cover_six_real_outcomes 承接；迟到包阻断/修正次数继承的 MySQL 用例已随退役删除，需补"
 
   - id: STAGE-04
     carrier: manual
@@ -32,29 +33,29 @@ entries:
 
   - id: STAGE-05
     carrier: contract
-    target: Agent/tests/contract/test_report_review.py
+    target: Agent/tests/contract/report/test_fact_policy_verification.py
     assertion: 写作/审阅阶段模型异常、截断 JSON、provider 失败、取消都映射为 unavailable/取消而非致命：主 Run 以真实业务结果收尾、不伪造完成，旧报告不变，费用保留。
-    current: covered
-    evidence: Agent/tests/contract/test_report_review.py::TestBoundedGateway::test_invalid_output_and_provider_failure_are_unavailable_not_fatal、test_cancellation_propagates_and_is_checked_before_call + TestLoopAccounting::test_review_failure_still_lets_the_run_finish_without_fake_completion
-    note: 表达叙述侧模型异常/非 JSON 由 contract/test_itinerary_narrator.py::test_model_exception_is_none、test_non_json_reply_is_none 兜住（叙述为空不阻塞主流程）；旧报告不变由 integration 故障注入用例（test_mysql_report_contract_recovery）覆盖。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_fact_policy_verification.py::test_unverified_inheritor_section_is_fail_closed_even_for_unparsed_names"
+    note: "原指向的 contract/test_report_review.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；fail-closed 政策由 report/test_fact_policy_verification.py::test_unverified_inheritor_section_is_fail_closed_even_for_unparsed_names 承接；网关无效输出/叙述侧异常兜底无同源用例"
 
   - id: STAGE-06
     carrier: contract
-    target: Agent/tests/contract/test_context_assembly.py
+    target: Agent/tests/contract/context/test_context_assembly.py
     assertion: 近期/更早讨论按授权投影按需读取（非全量 Transcript），优先级确定性、预算内裁剪低优先源；最新用户更正不被旧长回答挤出，助手承诺不当证据。
     current: covered
-    evidence: Agent/tests/contract/test_context_assembly.py::test_recent_window_resolves_authorized_history_text、test_deterministic_priority_order、test_old_long_answer_cannot_remove_the_latest_user_correction、test_window_text_is_authorized_projection_not_full_transcript
+    evidence: Agent/tests/contract/context/test_context_assembly.py::test_recent_window_resolves_authorized_history_text、test_deterministic_priority_order、test_old_long_answer_cannot_remove_the_latest_user_correction、test_window_text_is_authorized_projection_not_full_transcript
 
   - id: STAGE-07
     carrier: contract
-    target: Agent/tests/contract/test_execution_stages.py
+    target: Agent/tests/contract/checkpointing/test_execution_stages.py
     assertion: 同 Run 多阶段并行/嵌套不串号：阶段 intent/outcome 带指纹/attempt/版本围栏，辅助阶段费用按 attempt 净额且不能关闭父 Run；审阅用量并入同一 Run/execution 上下文。
     current: covered
-    evidence: Agent/tests/contract/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced、test_stage_usage_is_net_per_attempt_and_logical_call、test_auxiliary_stage_cannot_close_the_parent_run_stream + Agent/tests/contract/test_report_review.py::TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
+    evidence: Agent/tests/contract/checkpointing/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced、test_stage_usage_is_net_per_attempt_and_logical_call、test_auxiliary_stage_cannot_close_the_parent_run_stream + Agent/tests/contract/test_report_review.py::TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
 
   - id: STAGE-08
     carrier: contract
-    target: Agent/tests/contract/test_persistent_harness.py
+    target: Agent/tests/contract/persistence/test_persistent_harness.py
     assertion: 服务器重建或调用响应丢失后重读：跨实例从持久 checkpoint 恢复最小 resume；commit 后丢回执的发布恢复不二次发布/不重复审阅；旧尝试回执不能重复提交。
     current: covered
-    evidence: Agent/tests/contract/test_persistent_harness.py::test_cross_instance_resume_from_durable_checkpoint_file + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion
+    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::test_cross_instance_resume_from_durable_checkpoint_file + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion

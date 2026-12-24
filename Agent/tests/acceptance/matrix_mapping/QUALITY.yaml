@@ -35,11 +35,11 @@ entries:
     note: "契约层已有证据绑定与冲突阻断（test_report_evidence.py、test_report_review.py::test_conflict_is_blocking_not_a_downgrade、RG-46 ClaimSupport 封闭状态）；content_oracle.yaml 6 项结构检查不含时间/引用一致率门，12 盲测需求未完成执行"
   - id: QUALITY-06
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_policy.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: "核心目的未落实而已保存的报告全部标 partial/needs_decision，不得呈现完整可出行，辅助缺口不误判为结构错误"
     current: covered
-    evidence: "integration/test_mysql_report_policy.py::test_review_unsupported_core_requirement_saves_honest_partial；contract/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose；contract/test_report_review.py::test_missing_or_insufficient_never_completes"
-    note: "政策层已锁定并登记通过（2026-10-24 saved+partial）；真实模型端是否复现待盲测"
+    evidence: "Agent/tests/contract/report/test_report_settlement.py::test_incomplete_without_budget_reason_is_rejected；test_budget_incomplete_settlement_maps_to_budget_exhausted"
+    note: "原指向的 integration/test_mysql_report_policy.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；incomplete 结算政策由 report/test_report_settlement.py::test_incomplete_without_budget_reason_is_rejected、test_budget_incomplete_settlement_maps_to_budget_exhausted 承接；真实模型端是否复现仍待盲测（原 note 结论不变）"
   - id: QUALITY-07
     carrier: live
     target: Agent/tests/fixtures/c71_report_quality.json

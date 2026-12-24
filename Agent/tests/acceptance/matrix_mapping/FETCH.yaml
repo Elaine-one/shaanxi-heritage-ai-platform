@@ -5,45 +5,45 @@ carrier_default: contract
 entries:
   - id: FETCH-01
     carrier: contract
-    target: Agent/tests/contract/test_web_research_tools.py
+    target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "HTML/纯文本正文正确提取，导航/脚本不进入文本且不执行，GBK/UTF-8 声明错位可正确解码，来源与读取时间保留"
     current: covered
-    evidence: "contract/test_web_research_tools.py::test_fetch_extracts_text_and_ignores_active_or_chrome_content；::test_fetch_decodes_gbk_page_declared_only_in_meta；::test_fetch_page_declaring_gbk_but_encoded_utf8_is_not_mojibake；::test_fetch_separates_inline_latin_text_and_keeps_footer_contacts"
+    evidence: "contract/tools/test_web_research_tools.py::test_fetch_extracts_text_and_ignores_active_or_chrome_content；::test_fetch_decodes_gbk_page_declared_only_in_meta；::test_fetch_page_declaring_gbk_but_encoded_utf8_is_not_mojibake；::test_fetch_separates_inline_latin_text_and_keeps_footer_contacts"
     note: "GBK 声明仅存于 meta、声明 GBK 实际 UTF-8 两个历史反例均已锁定"
   - id: FETCH-02
     carrier: contract
-    target: Agent/tests/contract/test_public_fetch_connection.py
+    target: Agent/tests/contract/tools/test_public_fetch_connection.py
     assertion: "每跳重新校验公网身份、跳转数量有界（最多 3 跳后拒绝），最终来源 URL 可追溯"
     current: partial
     note: "每跳重校验与同 IP 跳转换主机新 TLS 已测（test_fetch_revalidates_redirect_target_and_does_not_follow_it、test_redirect_to_another_host_on_same_ip_gets_a_new_tls_client）；超过允许跳转次数的拒绝路径无用例"
   - id: FETCH-03
     carrier: contract
-    target: Agent/tests/contract/test_public_fetch_connection.py
+    target: Agent/tests/contract/tools/test_public_fetch_connection.py
     assertion: "本机/内网/凭据 URL/非标准端口/跳转内网/私有或混合 DNS 在实际触网前拒绝，连接绑定独立公网解析"
     current: covered
-    evidence: "contract/test_web_research_tools.py::test_fetch_rejects_unsafe_urls_before_network；contract/test_public_fetch_connection.py::test_private_or_mixed_resolution_is_rejected_without_falling_back；::test_pinning_boundary_refuses_non_public_or_embedded_private_addresses；::test_synthetic_dns_uses_independent_public_resolution_and_never_allows_fake_ip"
+    evidence: "contract/tools/test_web_research_tools.py::test_fetch_rejects_unsafe_urls_before_network；contract/tools/test_public_fetch_connection.py::test_private_or_mixed_resolution_is_rejected_without_falling_back；::test_pinning_boundary_refuses_non_public_or_embedded_private_addresses；::test_synthetic_dns_uses_independent_public_resolution_and_never_allows_fake_ip"
     note: "URL 层、DNS 解析层与连接 pinning 层三级边界都有反例"
   - id: FETCH-04
     carrier: contract
-    target: Agent/tests/contract/test_web_research_tools.py
+    target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "超响应体上限/压缩膨胀/超正文上限时受限中止或返回带 truncated 标志的可见截断，不返回假完整原文"
     current: missing
     note: "_get_limited 字节上限与 _MAX_PAGE_TEXT 截断加 truncated 标志已实现，但无任何超限行为用例"
   - id: FETCH-05
     carrier: contract
-    target: Agent/tests/contract/test_web_research_tools.py
+    target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "非文本/坏编码/403/404/429/5xx/超时归一为固定安全错误分类，错误页正文不进入证据"
     current: missing
     note: "实现统一抛固定文案并先于正文返回（结构上错误页难成证据），但全部错误分支无用例锁定"
   - id: FETCH-06
     carrier: contract
-    target: Agent/tests/contract/test_web_research_tools.py
+    target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "正文为空或导航占满、重要段落位于截断之外时，明确返回不可读取/不完整，无未读内容得出的结论"
     current: missing
     note: "空正文报错与 truncated 标志已实现；导航占满与截断外段落两个反例无用例"
   - id: FETCH-07
     carrier: contract
-    target: Agent/tests/contract/test_web_research_tools.py
+    target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "读取中取消透传不伪装成 provider 错误、连接资源关闭，无后台残留读任务"
     current: missing
     note: "每跳独立 client 且 async with 关闭有结构保证；取消注入与资源断言无用例"

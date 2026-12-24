@@ -32,7 +32,7 @@
   不是模型自由发挥）；③ 同一响应内的多次修改必须合并为一次原子写入
   （`add_many`），避免 CAS 冲突。不满足这三条的工具应拆分。
 - 正文点名**真实工具名**——写了不存在的工具，模型会去调一个不存在的名字。
-  `Agent/tests/contract/test_skills_wiring.py` 会逐名校验。
+  `Agent/tests/contract/runtime/test_skills_wiring.py` 会逐名校验。
 - 正文用祈使句，讲清"为什么"而不只是"做什么"，让模型能在边界情形下自己判断。
 - 产出物模板放 `assets/`，长文档放 `references/`，且**只引用一层深**。
 

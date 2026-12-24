@@ -16,11 +16,11 @@ entries:
 
   - id: API-02
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_delivery.py
+    target: Agent/tests/contract/persistence/test_report_download.py
     assertion: 按钮与普通文字两条入口产生同一保存结果契约（同一 report_operations / begin_report_task→prepare_travel_report→latest 端点链），不依赖按钮专属回调。
-    current: covered
-    evidence: test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation（纯 user_input 文字驱动、无 report_action，走同一契约：replay/latest/content 全一致）；integration/test_mysql_report_policy.py::test_ui_report_action_creates_operation_before_first_model_step（report_action 按钮路径服务端激活，同端点同契约）；integration/test_mysql_report_policy.py::test_ui_report_action_without_draft_is_rejected_before_run。
-    note: 两入口分别断言同一端点契约；无单条用例同场对比两入口（BUD-02「同语义」对拍未单列）。需隔离 MySQL。
+    current: partial
+    evidence: "Agent/tests/contract/persistence/test_report_download.py::test_host_download_behavior；Agent/tests/contract/report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard"
+    note: "原指向的 integration/test_mysql_report_delivery.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；下载契约由 persistence/test_report_download.py::test_host_download_behavior 承接，artifact 暴露由 report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard 承接；MySQL 隔离级断言无同源用例，需补"
 
   - id: API-03
     carrier: contract
@@ -40,11 +40,11 @@ entries:
 
   - id: API-05
     carrier: contract
-    target: Agent/tests/api/test_planning_reports_api.py
+    target: Agent/tests/api/test_planning_api.py
     assertion: 稳定 Artifact 内容/下载入口：已保存后草稿版本推进不使旧入口失效；无正文占位返回固定消息 404；响应带安全头。
-    current: covered
-    evidence: test_planning_reports_api.py::TestReportContentEndpoint::test_r10_owner_reads_html_intruder_forbidden_same_message / test_r10_unknown_artifact_404 / test_r10_contentless_placeholder_404_fixed_message / test_r11_content_response_security_headers；integration/test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation（v2 后 GET v1 content_url 正文不变）；integration/test_mysql_report_contract_recovery.py::test_typed_action_d1_d2_recovery_saves_v1_then_v2_and_retains_v2_on_failure（old.status==200 且正文逐字==body1）。
-    note: —
+    current: missing
+    evidence: ''
+    note: "原指向的 api/test_planning_reports_api.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；api 层现存承接仅 test_planning_api.py::test_reports_active_run_then_none_after_terminal；owner 读 HTML/越权同消息等内容端点安全语义无用例，需补"
 
   - id: API-06
     carrier: contract
@@ -59,39 +59,39 @@ entries:
     target: Agent/tests/api/test_canonical_sse.py
     assertion: 已保存结果事件可重放（Last-Event-ID/cursor）、订阅重连恢复当前状态；重复响应/重连不触发再次生成或重复保存。
     current: covered
-    evidence: test_canonical_sse.py::TestSSEOwner::test_owner_replay_ok；TestSSECursor::test_last_event_id_replay_from_cursor / test_header_query_conflict_rejected / test_invalid_cursor_does_not_start_stream；contract/test_completion_projection.py::test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload（重连修复原 payload、不重调模型）；integration/test_mysql_report_operations.py::test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended（重复响应不产生第二版本）。
+    evidence: test_canonical_sse.py::TestSSEOwner::test_owner_replay_ok；TestSSECursor::test_last_event_id_replay_from_cursor / test_header_query_conflict_rejected / test_invalid_cursor_does_not_start_stream；contract/runtime/test_completion_projection.py::test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload（重连修复原 payload、不重调模型）；integration/test_mysql_report_operations.py::test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended（重复响应不产生第二版本）。
     note: —
 
   - id: API-08
     carrier: contract
-    target: Agent/tests/api/test_report_workflow.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: working revision 预览只读且不依赖审批态；旧 candidate 预览/保存入口按迁移结论 404；工作稿/候选不冒充已保存报告（无正文占位固定 404、三态契约）。
-    current: covered
-    evidence: test_report_workflow.py::test_preview_is_read_only_escaped_and_not_committed（CANDIDATE 态、转义、无下载/打印按钮）；test_report_workflow.py::test_manual_preview_and_one_save_chain_is_retired（report-preview/report/save 404）；api/test_planning_reports_api.py::TestCandidateArtifactContract::test_r15_artifact_three_states_across_lifecycle / test_r15_discard_action_artifact_null；TestReportContentEndpoint::test_r10_contentless_placeholder_404_fixed_message。
-    note: —
+    current: partial
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_core_schedule_gaps_make_report_partial_but_keep_preview_usable"
+    note: "原指向的 api/test_report_workflow.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；旧链 preview 语义由 report/test_simplified_report.py::test_core_schedule_gaps_make_report_partial_but_keep_preview_usable 承接（缺口 partial 仍可预览）；CANDIDATE 态转义与按钮缺席断言无同源用例"
 
   - id: API-09
     carrier: contract
-    target: Agent/tests/api/test_report_workflow.py
+    target: Agent/tests/contract/checkpointing/test_composition_replay_wiring.py
     assertion: 保存后老入口/旧消费者按 B0 保留/适配/退役结论验证：旧手动保存链 404 无别名、canonical app 不服务 legacy 路由、前端表面契约锁定新链；不新增长期双写。
     current: partial
-    evidence: test_report_workflow.py::test_manual_preview_and_one_save_chain_is_retired；api/test_canonical_api.py::TestLegacyAdapterBoundary::test_legacy_routes_not_served_by_canonical_app / test_old_v1_prefix_not_served；e2e/test_report_workflow_surface.py::test_report_generation_auto_saves_without_manual_save_flow（表面契约锁定自动保存新链）。
-    note: candidate/discard、resolve、POST revisions 等旧写入口仍可达、测试迁移登记中（源文档 §12 ARCH-10 行），「按 B0 结论逐入口验证」未完成，不以删测试换绿。
+    evidence: "Agent/tests/contract/checkpointing/test_composition_replay_wiring.py::TestRetiredModulesGuard::test_retired_module_absent"
+    note: "原指向的 api/test_report_workflow.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；模块级退役守卫由 checkpointing/test_composition_replay_wiring.py::TestRetiredModulesGuard::test_retired_module_absent 承接；「按 B0 结论逐入口验证」仍无同源用例（不以删测试换绿）"
 
   - id: API-10
     carrier: contract
-    target: Agent/tests/api/test_planning_reports_api.py
+    target: Agent/tests/api/test_planning_api.py
     assertion: Content-Type/charset、nosniff、CSP（与渲染器同源的哈希推导值）、Content-Disposition（inline / attachment+RFC5987 中文文件名）、Cache-Control 正确；下载正文是报告本身。
-    current: covered
-    evidence: test_planning_reports_api.py::TestReportContentEndpoint::test_r11_content_response_security_headers（content-type/nosniff/CSP 推导值/disposition inline/private,no-store）；integration/test_mysql_report_listing.py::test_report_versions_history_marks_legacy_and_latest（attachment + filename*=UTF-8'' + nosniff + 正文核对）；e2e/test_browser_planning_e2e.py::test_report_csp_allows_own_script_and_blocks_injected / test_report_download_is_the_report_not_the_current_view。
-    note: 网关/代理层头一致性归 Django 门（REG-05、tests），本载体未断言代理改写。e2e 用例需浏览器门。
+    current: missing
+    evidence: ''
+    note: "原指向的 api/test_planning_reports_api.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；api 层现存承接仅 test_planning_api.py::test_reports_active_run_then_none_after_terminal；内容响应安全头断言无用例，需补（网关/代理层头一致性仍归 REG-05 门）"
 
   - id: API-11
     carrier: contract
     target: Agent/tests/api/test_error_redaction.py
     assertion: 同一模型/工具/存储失败在 API JSON 与 SSE 两出口采用一致 code/retryability 与安全消息（不泄哨兵、不回显输入、不二次包装）。
     current: partial
-    evidence: test_error_redaction.py::TestValidationInputNotEchoed（5 项哨兵不回显）+ TestFixedMessages::test_revision_conflict_message_is_fixed + TestNoRegression::test_error_payload_shape_unchanged（payload 含 code/message/retryable/details）；contract/test_errors.py::TestHttpStatusMapping::test_mapping_table（全码→HTTP 状态映射表）；api/test_canonical_sse.py::test_error_event_does_not_leak_internal / test_unknown_run_safe_404（SSE 端点 404 code==RUN_NOT_FOUND）。
+    evidence: test_error_redaction.py::TestValidationInputNotEchoed（5 项哨兵不回显）+ TestFixedMessages::test_revision_conflict_message_is_fixed + TestNoRegression::test_error_payload_shape_unchanged（payload 含 code/message/retryable/details）；contract/runtime/test_errors.py::TestHttpStatusMapping::test_mapping_table（全码→HTTP 状态映射表）；api/test_canonical_sse.py::test_error_event_does_not_leak_internal / test_unknown_run_safe_404（SSE 端点 404 code==RUN_NOT_FOUND）。
     note: 两出口各自独立断言并共享错误模型/映射表，但无单条用例对同一失败同时对拍 JSON 与 SSE error 帧的 code/retryable 字段；SSE error 帧字段级断言缺失。
 
   - id: API-12

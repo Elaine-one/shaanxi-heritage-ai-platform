@@ -50,7 +50,7 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 所有启用工具与未知工具共用语义进度（progressLabel 映射），无「调用工具/加载技能/知识图谱」等实现文案，无假百分比
     current: covered
-    evidence: frontend/tests/unit/report-session.test.cjs:147「progress phrases use user semantics without internal names」；contract/test_frontend_planning_surface.py::test_c16_fixed_copy_vocabulary_present + test_c16_no_fake_progress_percent_in_stream_consumers；e2e 终态 reconcile 断言 notice 不含「失败」乱报（:1464-1524）
+    evidence: frontend/tests/unit/report-session.test.cjs:147「progress phrases use user semantics without internal names」；contract/surface/test_frontend_planning_surface.py::test_c16_fixed_copy_vocabulary_present + test_c16_no_fake_progress_percent_in_stream_consumers；e2e 终态 reconcile 断言 notice 不含「失败」乱报（:1464-1524）
     note: report-session.js progressLabel（:147-161）覆盖未知工具默认「正在准备回复…」
   - id: UI-08
     carrier: e2e
@@ -141,5 +141,5 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 两页面经共享控制器 report-session.js 处理错误/无稿/缺组件/部分失败：资源状态不依赖 DOM，恢复规则只写一份，页面只做布局适配
     current: covered
-    evidence: frontend/pages/agent-workbench.html 与 profile.html 均挂载 ../js/shared/report-session.js；report-session.test.cjs 12 项行为单测；contract/test_frontend_planning_surface.py::test_c18_dual_entry_thread_continuity + test_c19_profile_entry_is_pure_conversation + test_c19_workbench_is_standalone_full_page；e2e compact 系列（:564/:1656）验证简略入口同规则
+    evidence: frontend/pages/agent-workbench.html 与 profile.html 均挂载 ../js/shared/report-session.js；report-session.test.cjs 12 项行为单测；contract/surface/test_frontend_planning_surface.py::test_c18_dual_entry_thread_continuity + test_c19_profile_entry_is_pure_conversation + test_c19_workbench_is_standalone_full_page；e2e compact 系列（:564/:1656）验证简略入口同规则
     note: —

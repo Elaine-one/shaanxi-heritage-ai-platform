@@ -8,11 +8,11 @@ carrier_default: contract
 entries:
   - id: SAVE-01
     carrier: contract
-    target: Agent/tests/integration/test_candidate_transitions.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 首次保存产生 ready HTML Artifact（正文非空+metadata 渲染凭据）+ latest_report_id 指针 + 操作记录，原子关联；工作版本与需求版本不因保存推进；无第二次 save 入口/额外 save HTTP。
-    current: covered
-    evidence: test_candidate_transitions.py::TestFinalizeReportLinkage::test_r18_finalize_full_chain_persists_report（COMMITTED+指针+正文+metadata 全链）；test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision（working_revision 不变、list_revisions==1、draft version==1）；api/test_report_workflow.py::test_save_is_one_final_action_and_cannot_repeat（重复 save 拒绝）；e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（无「最终保存攻略」按钮、生成仅 1 次 POST /runs）。
-    note: r18 在旧 candidate/finalize 写链上；新 prepare_travel_report 链等价断言见 test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation。需隔离 MySQL。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard；test_summary_mentions_old_report_only_when_the_pointer_exists"
+    note: "原指向的 integration/test_candidate_transitions.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在），其原 note 所指 test_mysql_report_delivery.py 亦已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除；saved 收尾/artifact/指针语义由 report/test_report_settlement.py::test_saved_operation_exposes_artifact_and_source_to_failure_guard、test_summary_mentions_old_report_only_when_the_pointer_exists 承接；MySQL 持久化级全链断言无用例，需补"
 
   - id: SAVE-02
     carrier: contract
@@ -24,19 +24,19 @@ entries:
 
   - id: SAVE-03
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_contract_recovery.py
+    target: Agent/tests/contract/planning/test_working_draft.py
     assertion: 查询/写作阶段失败时不发布新成功版本；旧报告正文可继续读取；原工作稿可找回。
     current: partial
-    evidence: test_mysql_report_contract_recovery.py::test_typed_action_d1_d2_recovery_saves_v1_then_v2_and_retains_v2_on_failure 的 FailureModel 段（表达故障注入→latest incomplete、无 artifact、last_saved 指回 v2、v2 正文逐字可读）；api/test_report_workflow.py::test_report_tool_delegates_delivery_to_same_run_without_private_research[failure/empty/cancel]（失败/空/取消均不 saved、审阅未触发）。
-    note: 「失败后原工作稿可找回」未在失败路径显式复读断言（仅失败前 GET /working-plan 取用）；补查（查询）阶段失败的专门场景无用例。
+    evidence: "Agent/tests/contract/planning/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision"
+    note: "原指向的 integration/test_mysql_report_contract_recovery.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；工作稿找回语义由 planning/test_working_draft.py 承接；「失败后显式复读工作稿/补查阶段失败场景」仍无用例，需补"
 
   - id: SAVE-04
     carrier: contract
-    target: Agent/tests/integration/test_candidate_transitions.py
+    target: Agent/tests/contract/report/test_simplified_report.py
     assertion: 渲染失败不产生 saved 操作、不留下无正文半状态、latest 指针不前移、无虚假已保存事件。
-    current: covered
-    evidence: test_candidate_transitions.py::TestFinalizeReportLinkage::test_r4_render_failure_rolls_back_commit_and_artifact；api/test_planning_reports_api.py::TestFinalizeCompensation::test_r5a_render_failure_rolls_back_everything；api/test_report_workflow.py::test_report_tool_delegates_delivery_to_same_run_without_private_research[failure]（渲染异常不 saved、committed 指针不变）。
-    note: 旧写链用例与新链工具级用例互补；需隔离 MySQL（candidate_transitions）。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_simplified_report.py::test_save_simplified_blocks_unresolved_edit_failure"
+    note: "原指向的 integration/test_candidate_transitions.py 已随 51f65e5（refactor(agent): remove retired candidate generation chain，候选生成链退役） 删除（已核实不存在）；失败不报成功由 report/test_simplified_report.py::test_save_simplified_blocks_unresolved_edit_failure 承接；MySQL 事务级回滚断言无同源用例"
 
   - id: SAVE-05
     carrier: contract
@@ -83,7 +83,7 @@ entries:
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 提交前取消：发布被 RUN_CANCELLED 拒绝、无新 ready Artifact、操作落 cancelled；执行租约随后释放，旧成果仍可读。
     current: covered
-    evidence: test_mysql_report_operations.py::test_cancellation_before_publish_blocks_and_after_commit_cannot_unsave（RUN_CANCELLED、operation cancelled、artifact 0）；integration/test_mysql_persistent_harness.py::TestMySqlExecutionLeaseGuard::test_cancel_keeps_lease_until_task_converges_model_window（取消收敛后租约释放）；contract/test_persistent_harness.py::TestPersistentHarnessCancel::test_cancel_local_cooperative。
+    evidence: test_mysql_report_operations.py::test_cancellation_before_publish_blocks_and_after_commit_cannot_unsave（RUN_CANCELLED、operation cancelled、artifact 0）；integration/test_mysql_persistent_harness.py::TestMySqlExecutionLeaseGuard::test_cancel_keeps_lease_until_task_converges_model_window（取消收敛后租约释放）；contract/persistence/test_persistent_harness.py::TestPersistentHarnessCancel::test_cancel_local_cooperative。
     note: 「旧成果可用」由失败保留纵切（last_saved 指回上一成功版）承接，本用例无既有版本场景。
 
   - id: SAVE-11
@@ -104,11 +104,11 @@ entries:
 
   - id: SAVE-13
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_delivery.py
+    target: Agent/tests/contract/persistence/test_report_download.py
     assertion: 保存成功后进程/组合根重建，正文、report_version、操作与归属（draft/plan 指针）全部读回。
-    current: covered
-    evidence: test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation（aclose 后 rebuilt：latest artifact_id、旧正文逐字、draft collecting、working_revision 不变）；test_mysql_report_operations.py::test_actual_worker_process_exit_has_atomic_commit_boundary[after_commit]（子进程 exit 71 后 saved+正文可读）；integration/test_canonical_persistent_e2e.py::TestCanonicalPersistentEndToEnd::test_restart_rebuild_readback_via_api。
-    note: 需隔离 MySQL。
+    current: partial
+    evidence: "Agent/tests/contract/persistence/test_report_download.py::test_host_download_behavior"
+    note: "原指向的 integration/test_mysql_report_delivery.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；下载契约由 persistence/test_report_download.py::test_host_download_behavior 承接；MySQL 隔离级断言无用例，需补"
 
   - id: SAVE-14
     carrier: contract
@@ -120,11 +120,11 @@ entries:
 
   - id: SAVE-15
     carrier: contract
-    target: Agent/tests/integration/test_mysql_report_policy.py
+    target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 未核实核心排期等合法缺口可保存且核心未落实评估独立为 partial；真正结构矛盾阻断发布；全程无 CONFIRMED/总体知悉伪造写入。
-    current: covered
-    evidence: test_mysql_report_policy.py::test_review_unsupported_core_requirement_saves_honest_partial；test_mysql_report_policy.py::test_gap_only_insufficient_saves_partial_and_never_complete；test_mysql_report_policy.py::test_insufficient_with_contradiction_blocks_like_conflict；test_mysql_report_policy.py::test_review_conflict_blocks_publish_and_allows_exactly_one_bounded_fix（两次冲突计数、第三次 compose 拒绝、零 artifact）；integration/test_candidate_transitions.py::TestLegacyConfirmedDataFailClosed::test_legacy_confirmed_rejects_all_actions_and_keeps_data。
-    note: 「结构矛盾保持工作稿」经由阻断发布+零 artifact 体现，冲突路径未显式断言 working_revision 不变。需隔离 MySQL。
+    current: partial
+    evidence: "Agent/tests/contract/report/test_report_settlement.py::test_incomplete_without_budget_reason_is_rejected"
+    note: "原指向的 integration/test_mysql_report_policy.py 已随 22d3cd8（refactor(report): replace C71 report core with simplified hybrid pipeline，旧报告链退役） 删除（已核实不存在）；incomplete 结算由 report/test_report_settlement.py::test_incomplete_without_budget_reason_is_rejected 承接；「结构矛盾保持工作稿」仍未显式断言 working_revision 不变，需补"
 
   - id: SAVE-16
     carrier: contract
@@ -147,5 +147,5 @@ entries:
     target: Agent/tests/integration/test_mysql_persistence.py
     assertion: 新迁移可从旧版本链升级、重复执行幂等；迁移语句白名单受限（拒绝缩窄/注入/白名单外操作）；迁移故障 fail-closed；旧报告正文不受迁移影响；回退限制有实证（forward-only 账本）。
     current: covered
-    evidence: test_mysql_persistence.py::TestSchemaMigrationChain::test_versions_recorded_forward_only / test_apply_pending_idempotent_after_v2 / test_existing_1_2_database_upgrades_to_v3_v4_v5；integration/test_mysql_persistent_harness.py::TestMySqlMigrationChain::test_apply_pending_idempotent_covers_full_chain；contract/test_persistence_schema.py::test_rejects_alter_drop_column / test_constraint_replacement_does_not_allow_any_other_drop / test_rerun_after_full_migration_is_noop；test_mysql_report_operations.py::test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill（迁移后旧报告正文不变）；contract/test_persistence_composition.py::TestMigrationFailureClosesPool::test_migrator_failure_closes_pool_and_reraises。
+    evidence: test_mysql_persistence.py::TestSchemaMigrationChain::test_versions_recorded_forward_only / test_apply_pending_idempotent_after_v2 / test_existing_1_2_database_upgrades_to_v3_v4_v5；integration/test_mysql_persistent_harness.py::TestMySqlMigrationChain::test_apply_pending_idempotent_covers_full_chain；contract/persistence/test_persistence_schema.py::test_rejects_alter_drop_column / test_constraint_replacement_does_not_allow_any_other_drop / test_rerun_after_full_migration_is_noop；test_mysql_report_operations.py::test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill（迁移后旧报告正文不变）；contract/persistence/test_persistence_composition.py::TestMigrationFailureClosesPool::test_migrator_failure_closes_pool_and_reraises。
     note: 语句级守卫在 contract 层（离线），链式幂等与升级在真实 MySQL；开发库未迁移（按约只动隔离实例）。

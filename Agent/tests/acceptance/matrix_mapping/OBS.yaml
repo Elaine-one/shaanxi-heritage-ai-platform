@@ -4,24 +4,24 @@ carrier_default: contract
 entries:
   - id: OBS-01
     carrier: contract
-    target: Agent/tests/contract/test_execution_stages.py
+    target: Agent/tests/contract/checkpointing/test_execution_stages.py
     assertion: 所有工具和阶段的成功/失败/取消可还原父 Run→阶段→attempt→调用→结果：阶段 intent/outcome 指纹围栏，工具回执覆盖 scope/参数/工具契约指纹，未知与旧尝试拒绝。
     current: covered
-    evidence: Agent/tests/contract/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced + Agent/tests/contract/test_tool_execution_journal.py::test_fingerprint_covers_scope_call_parameters_and_tool_contract、test_receipt_replay_conflict_unknown_and_stale_completion
+    evidence: Agent/tests/contract/checkpointing/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced + Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_fingerprint_covers_scope_call_parameters_and_tool_contract、test_receipt_replay_conflict_unknown_and_stale_completion
 
   - id: OBS-02
     carrier: contract
-    target: Agent/tests/contract/test_tool_execution_journal.py
+    target: Agent/tests/contract/checkpointing/test_tool_execution_journal.py
     assertion: 失败前实际等待一段受控时长：记录非零真实耗时，重试次数与每次耗时可辨。
     current: missing
-    note: ToolReceipt/阶段记录无 duration/elapsed 字段（已核对 Agent/runtime/tool_journal.py 与 stage_journal.py 结构）；重试次数可由 attempt 区分（contract/test_model_accounting.py 按 attempt 计费落回执），但无任何耗时断言。需在回执/阶段记录补耗时字段后再判定。
+    note: ToolReceipt/阶段记录无 duration/elapsed 字段（已核对 Agent/runtime/tool_journal.py 与 stage_journal.py 结构）；重试次数可由 attempt 区分（contract/models/test_model_accounting.py 按 attempt 计费落回执），但无任何耗时断言。需在回执/阶段记录补耗时字段后再判定。
 
   - id: OBS-03
     carrier: contract
-    target: Agent/tests/contract/test_runtime_loop.py
+    target: Agent/tests/contract/runtime/test_runtime_loop.py
     assertion: 一快一慢并行工具各自按 call_id 关联结果并汇合，模型按 call_id 而非完成序取结果，无假串行耗时。
     current: partial
-    note: 并行发射与按 call_id 汇合已测（test_parallel_tool_calls_emitted 断言两个 TOOL_CALL 事件的 correlation_id 集合）；journal 侧并行失败等待兄弟完成（contract/test_tool_execution_journal.py::test_parallel_failure_waits_for_siblings_and_blocks_uncertain_replay）；但「快慢工具各自结束时间准确/无假串行耗时」无时间断言（与 OBS-02 同源缺口）。
+    note: 并行发射与按 call_id 汇合已测（test_parallel_tool_calls_emitted 断言两个 TOOL_CALL 事件的 correlation_id 集合）；journal 侧并行失败等待兄弟完成（contract/checkpointing/test_tool_execution_journal.py::test_parallel_failure_waits_for_siblings_and_blocks_uncertain_replay）；但「快慢工具各自结束时间准确/无假串行耗时」无时间断言（与 OBS-02 同源缺口）。
 
   - id: OBS-04
     carrier: contract
@@ -35,25 +35,25 @@ entries:
     target: Agent/tests/api/test_error_redaction.py
     assertion: 注入凭据、原始响应、内部思考哨兵不出现在普通日志/前端事件：路径/run/cursor 哨兵不回显，SSE 错误事件不含内部信息，事件语义无隐藏思考正文。
     current: covered
-    evidence: Agent/tests/api/test_error_redaction.py::test_path_thread_id_sentinel_not_echoed、test_run_id_path_sentinel_not_echoed、test_cursor_sentinel_not_echoed + Agent/tests/api/test_canonical_sse.py::test_error_event_does_not_leak_internal + Agent/tests/contract/test_events.py::test_no_hidden_reasoning_semantics
+    evidence: Agent/tests/api/test_error_redaction.py::test_path_thread_id_sentinel_not_echoed、test_run_id_path_sentinel_not_echoed、test_cursor_sentinel_not_echoed + Agent/tests/api/test_canonical_sse.py::test_error_event_does_not_leak_internal + Agent/tests/contract/runtime/test_events.py::test_no_hidden_reasoning_semantics
 
   - id: OBS-06
     carrier: contract
-    target: Agent/tests/contract/test_model_accounting.py
+    target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 模型用量、重试、辅助调用与落库汇总对拍：每次请求有且仅有一份用量归属（未知尝试+成功净额不双计），缺失 usage 标失败不编数字，审阅并入同一 Run，多审阅累计一账本。
     current: covered
-    evidence: Agent/tests/contract/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_success_uses_net_usage_without_double_counting_failed_attempts、test_multiple_reviews_accumulate_in_one_run_ledger
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_success_uses_net_usage_without_double_counting_failed_attempts、test_multiple_reviews_accumulate_in_one_run_ledger
 
   - id: OBS-07
     carrier: contract
-    target: Agent/tests/contract/test_completion_projection.py
+    target: Agent/tests/contract/runtime/test_completion_projection.py
     assertion: 记录系统故障与核心工具成功同发生：按明确策略保留成功事实并暴露记录缺口，不悄悄伪造完整审计。
     current: partial
-    note: 投影失败保留已提交 Run 且重连可修复、事件故障不升级非 completed 状态（test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload、test_noncompleted_state_cannot_be_upgraded_by_a_completion_receipt）、阶段提交失败保留费用（contract/test_execution_stages.py::test_stage_commit_failure_retains_returned_cost_and_does_not_leak_exception）；但「按明确策略返回记录缺口/审计缺口标记」无直接用例。
+    note: 投影失败保留已提交 Run 且重连可修复、事件故障不升级非 completed 状态（test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload、test_noncompleted_state_cannot_be_upgraded_by_a_completion_receipt）、阶段提交失败保留费用（contract/checkpointing/test_execution_stages.py::test_stage_commit_failure_retains_returned_cost_and_does_not_leak_exception）；但「按明确策略返回记录缺口/审计缺口标记」无直接用例。
 
   - id: OBS-08
     carrier: contract
-    target: Agent/tests/contract/test_persistent_harness.py
+    target: Agent/tests/contract/persistence/test_persistent_harness.py
     assertion: 保存响应丢失、操作未完成、孤儿占用可定位：孤儿 executing 显式结算、租约 CAS 释放、跨实例取消被模型检查点观察、强杀后恢复不重复写、不永久 busy。
     current: covered
-    evidence: Agent/tests/contract/test_persistent_harness.py::TestPersistentHarnessOrphanPolicy::test_fail_orphaned_executing_runs_explicit、TestPersistentHarnessExecutionLease::test_cancel_keeps_lease_until_task_converges + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/test_tool_execution_journal.py::test_two_site_instances_cannot_execute_same_run_concurrently
+    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::TestPersistentHarnessOrphanPolicy::test_fail_orphaned_executing_runs_explicit、TestPersistentHarnessExecutionLease::test_cancel_keeps_lease_until_task_converges + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_two_site_instances_cannot_execute_same_run_concurrently

@@ -1,7 +1,7 @@
 # REG 组映射（源：攻略交付与工具可靠性-测试矩阵.md §10，7 条）
 # 映射日期：2026-11-01。判定纪律见同目录 README.md。
 # §10 提到的历史测试文件已逐条核实存在性：unit/test_travel_read_tools.py、
-# contract/test_runtime_tools.py、test_budget_report_working_draft.py、
+# contract/runtime/test_runtime_tools.py、test_budget_report_working_draft.py、
 # test_report_renderer.py、api/test_report_workflow.py、test_planning_reports_api.py、
 # test_planning_api.py、integration/test_report_workflow_mysql.py、
 # test_canonical_persistent_e2e.py、e2e/test_report_workflow_surface.py、
@@ -36,7 +36,7 @@ entries:
     target: frontend/tests/unit/frontend-sse-replay-behavior.test.cjs
     assertion: 前端渲染、SSE 重放与无关浏览量回归：Markdown、安全、重放、浏览量原业务未被输入/报告改动破坏
     current: covered
-    evidence: Node 门 48 passed（…node-final3.log）：frontend/tests/unit/assistant-markdown.test.cjs（repair/extractBlocks/schedulePaint）、view-counts.test.cjs（竞态/失败重试）、sse-stream.test.cjs、report-session.test.cjs；frontend/tests/unit/frontend-sse-replay-behavior.test.cjs 2 项；contract/test_frontend_rendering_safety.py 11 项（sanitizer/降级/XSS）
+    evidence: Node 门 48 passed（…node-final3.log）：frontend/tests/unit/assistant-markdown.test.cjs（repair/extractBlocks/schedulePaint）、view-counts.test.cjs（竞态/失败重试）、sse-stream.test.cjs、report-session.test.cjs；frontend/tests/unit/frontend-sse-replay-behavior.test.cjs 2 项；contract/surface/test_frontend_rendering_safety.py 11 项（sanitizer/降级/XSS）
     note: —
   - id: REG-05
     carrier: contract
@@ -47,7 +47,7 @@ entries:
     note: 最近几轮（C71 收尾）未触碰 backend，Django 门实跑记录止于 B07-C18 批次
   - id: REG-06
     carrier: contract
-    target: Agent/tests/contract/test_skills_wiring.py
+    target: Agent/tests/contract/runtime/test_skills_wiring.py
     assertion: Skills、目标能力映射、正式规格、API、生产调用图一致性：旧审批保存/stop_ids 分日/内部自主循环退出有守卫，无保名字的永久兼容写链
     current: partial
     evidence: 已有守卫：test_skills_wiring.py 10 项（目录/工具名/资源读取边界）；test_capability_contracts.py（ToolDescriptor/HarnessDependencies 契约）；test_errors.py、test_events.py（与正式规格 §8 逐字一致守卫）；test_composition_replay_wiring.py + test_canonical_composition.py（生产装配三态/退役模块守卫）；test_travel_planner_engine.py::stop_ids 分日（:1120）；test_task_policy.py 12 项（无进展识别/预扣收束/RUN_LIMIT→incomplete）；旧审批链 test_candidate_transitions.py（integration）

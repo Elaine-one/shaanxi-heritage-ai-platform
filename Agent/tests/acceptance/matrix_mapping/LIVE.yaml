@@ -25,10 +25,10 @@ entries:
     assertion: 六个已装配 MCP 白名单工具各一个正常公开查询：真实 schema 与 provider 返回可用；无匹配可接受但不代替正常命中分支
     current: missing
     evidence: 无
-    note: 无真实 MCP 探针脚本；contract/test_amap_mcp_adapter.py、test_amap_mcp_client.py、test_amap_mcp_thin_tools.py 均为离线假件（evaluation/ 目录 grep mcp 无结果）
+    note: 无真实 MCP 探针脚本；contract/planning/test_amap_mcp_adapter.py、test_amap_mcp_client.py、test_amap_mcp_thin_tools.py 均为离线假件（evaluation/ 目录 grep mcp 无结果）
   - id: LIVE-04
     carrier: live
-    target: Agent/tests/contract/test_live_travel_advisor.py
+    target: Agent/tests/contract/planning/test_live_travel_advisor.py
     assertion: 地点、天气、驾车路线、交通候选各自真实查询：地点/日期/方向正确、有来源及估算范围（不要求固定数值）
     current: partial
     evidence: 有 opt-in 探针 HERITAGE_LIVE_ADVISOR_SMOKE=1（真实模型+真实地点解析），但文件头自述 weather 为合成、非真实天气供应方 E2E
@@ -39,7 +39,7 @@ entries:
     assertion: 非遗结构化查询、附近、图谱、发布 RAG 实际命中与发布/来源正确，无隐式同步/重建
     current: missing
     evidence: 无
-    note: 无真实部署语料探针；contract/test_heritage_query_source.py、test_graph_near_and_sync_state.py、test_knowledge_capability.py 与 integration/test_mysql_knowledge_binding.py 均用隔离/合成语料
+    note: 无真实部署语料探针；contract/knowledge/test_heritage_query_source.py、test_graph_near_and_sync_state.py、test_knowledge_capability.py 与 integration/test_mysql_knowledge_binding.py 均用隔离/合成语料
   - id: LIVE-06
     carrier: live
     target: Agent/tests/acceptance/run_scenario.py
@@ -73,5 +73,5 @@ entries:
     target: Agent/tests/acceptance/run_scenario.py
     assertion: 每个启用工具与全旅程对照审计：清单无漏项，错误/耗时/用量可追溯，敏感值不进导出证据
     current: partial
-    evidence: run_scenario 全程捕获 /api/ 请求落盘（api-log.json，temp/live-browser/）；用量侧 contract/test_quota_spend_boundary.py 7 项 + 隔离库逐 call_id 终态重算对拍（ACT-14，2,088,803 tokens 实测）；check_provider.py 自检不打印密钥值
+    evidence: run_scenario 全程捕获 /api/ 请求落盘（api-log.json，temp/live-browser/）；用量侧 contract/runtime/test_quota_spend_boundary.py 7 项 + 隔离库逐 call_id 终态重算对拍（ACT-14，2,088,803 tokens 实测）；check_provider.py 自检不打印密钥值
     note: 「每启用工具无漏项」的旅程级对照审计步骤未固化（api-log 只记 HTTP 层，工具级清单需从 Run 事件对账）；敏感值不进证据有口径无旅程级断言
