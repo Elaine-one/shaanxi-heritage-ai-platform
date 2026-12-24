@@ -1,3 +1,4 @@
+"""非遗主域视图：项目/资讯/政策公开查询与用户收藏管理。"""
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -23,7 +24,6 @@ class CustomPagination(PageNumberPagination):
     page_size_query_param = 'page_size'
     max_page_size = 100  # 最大单页100条（防止一次请求过多数据）
 
-# Create your views here.
 class HeritageViewSet(viewsets.ModelViewSet):
     """
     非遗项目视图集
@@ -167,7 +167,6 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
         return queryset
 
     def perform_create(self, serializer):
-        # 创建收藏时，自动将当前登录用户设置为收藏者
         serializer.save(user=self.request.user)
 
     @action(detail=False, methods=['post'], url_path='add')
@@ -323,7 +322,7 @@ class NewsViewSet(viewsets.ModelViewSet):
         return Response(sorted(list(all_tags)))
 
 
-# 创作相关视图
+# 政策法规视图
 class PolicyViewSet(viewsets.ModelViewSet):
     """
     政策法规视图集

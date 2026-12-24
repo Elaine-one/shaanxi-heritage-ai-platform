@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""C9：真实 Django Session/CSRF HTTP 边界 → canonical API/SSE 跨栈测试。
+"""真实 Django Session/CSRF HTTP 边界 → canonical API/SSE 跨栈测试。
 
 默认跳过：本测试在 Django 测试进程内导入 Agent 栈（langgraph/fastapi 等），
 backend 默认虚拟环境只有 Django 依赖，直接运行会 1 error。只在显式设置

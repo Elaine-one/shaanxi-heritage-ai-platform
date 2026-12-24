@@ -14,7 +14,7 @@ from ...models.forum import (
 from .common import AdminUserPagination, log_admin_operation
 
 
-# ==================== 论坛标签管理 API ====================
+# 论坛标签管理 API
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAdminUser])
@@ -88,7 +88,7 @@ def admin_forum_tag_detail(request, pk):
         return Response({'message': '删除成功'})
 
 
-# ==================== 论坛公告管理 API ====================
+# 论坛公告管理 API
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAdminUser])
@@ -157,7 +157,7 @@ def admin_forum_announcement_detail(request, pk):
         return Response({'message': '删除成功'})
 
 
-# ==================== 论坛版规管理 API ====================
+# 论坛版规管理 API
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAdminUser])
@@ -219,7 +219,7 @@ def admin_forum_rule_detail(request, pk):
         return Response({'message': '删除成功'})
 
 
-# ==================== 举报管理 API ====================
+# 举报管理 API
 
 def serialize_admin_report(report, *, detail=False):
     comment = report.comment if report.comment_id else None
@@ -282,7 +282,7 @@ def admin_forum_report_detail(request, pk):
     return Response({'message': '处理成功'})
 
 
-# ==================== 帖子管理 API ====================
+# 帖子管理 API
 
 @api_view(['GET'])
 @permission_classes([IsAdminUser])

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""论坛域计数与统计的原子写入（D8）。
+"""论坛域计数与统计的原子写入。
 
 论坛帖子/评论/标签/用户关注与用户统计及浏览计数的所有反规范化字段
 更新集中在本模块：``transaction.atomic`` + ``F()`` 表达式 + 必要的
@@ -33,8 +33,7 @@ def _locked_user_stats(user):
 def _decrement_stats(user, field):
     """仅当统计行存在且计数值大于 0 时原子扣减，防止下溢。
 
-    对应原实现中 ``if hasattr(user, 'forum_stats'): max(0, count - 1)``
-    的语义：不存在的统计行不会被凭空创建。
+    不存在的统计行不会被凭空创建。
     """
     return ForumUserStats.objects.filter(user=user, **{f'{field}__gt': 0}).update(
         **{field: F(field) - 1})

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """heritage_api 模型聚合面。
 
-按域拆分的模型定义（core/user/forum/creation）在此统一注册；消费方
+按域组织的模型定义（core/user/forum/creation）在此统一注册；消费方
 一律 ``from heritage_api.models import <Model>``，保持与迁移注册表
 一致（见 tests/test_models_registry.py）。
 """

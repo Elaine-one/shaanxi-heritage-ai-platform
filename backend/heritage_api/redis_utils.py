@@ -11,7 +11,7 @@ class RedisClient:
     
     def __init__(self):
         self.redis_client = None
-        # 延迟连接，避免Django启动时设置未完全加载
+        # 惰性建连：模块导入时不连接，首次使用时才建连，Redis 不可达时不阻塞启动。
     
     def _connect(self):
         """连接Redis"""

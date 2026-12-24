@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Creation / comment / interaction API regression tests (isolated SQLite)."""
+"""创作/评论/互动 API 回归测试（隔离 SQLite）。"""
 from datetime import timedelta
 
 from django.contrib.auth.models import User

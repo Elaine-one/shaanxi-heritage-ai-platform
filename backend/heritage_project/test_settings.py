@@ -7,7 +7,8 @@
     DJANGO_SETTINGS_MODULE=heritage_project.test_settings \
         python manage.py test tests
 
-说明：旧 ``/api/agent/`` 代理已退役；测试配置不再设置 legacy Agent 上游。
+测试配置不设置 legacy Agent 上游（旧 /api/agent/ 代理已退役，
+路由中仅保留显式 404 端点，防止开发服务器 SPA fallback 返回 200）。
 """
 
 from .settings import *  # noqa: F401,F403

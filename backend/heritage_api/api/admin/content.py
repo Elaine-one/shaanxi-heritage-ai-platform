@@ -1,4 +1,4 @@
-"""Staff content CRUD: includes inactive records and never increments public view counts."""
+"""管理端内容 CRUD：包含未发布记录，且不增加公开浏览计数。"""
 from django.db.models import Q
 from django.core.validators import URLValidator
 from django.core.exceptions import ValidationError
@@ -11,7 +11,7 @@ from .common import AdminUserPagination, log_admin_operation
 
 
 class AdminImageURLField(serializers.CharField):
-    """Stored image references may be local media paths or external HTTP URLs."""
+    """图片引用可为本地 media 路径或外部 HTTP URL。"""
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
         if any(char.isspace() for char in value) or '\\' in value:

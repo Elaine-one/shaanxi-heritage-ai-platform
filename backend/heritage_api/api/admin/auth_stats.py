@@ -19,7 +19,7 @@ from .common import log_admin_operation
 logger = logging.getLogger(__name__)
 
 
-# ==================== 认证 API ====================
+# 认证 API
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -106,7 +106,7 @@ def admin_login(request):
     })
 
 
-# ==================== 统计 API ====================
+# 统计 API
 
 @api_view(['GET'])
 @permission_classes([IsAdminUser])

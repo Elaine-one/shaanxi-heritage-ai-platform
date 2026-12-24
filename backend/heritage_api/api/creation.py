@@ -153,7 +153,6 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def perform_create(self, serializer):
-        # 创建创作时，自动将当前登录用户设置为作者
         serializer.save(author=self.request.user)
 
     def _authorize_owner_or_staff(self, instance):
@@ -331,28 +330,23 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     def trending_tags(self, request):
         """获取热门标签"""
         try:
-            # 获取最近30天内的已发布创作
             thirty_days_ago = timezone.now() - timedelta(days=30)
 
-            # 获取所有标签并统计使用次数
             creations = UserCreation.objects.filter(
                 created_at__gte=thirty_days_ago,
                 status='published',
                 is_public=True
             ).values_list('tags', flat=True)
 
-            # 统计标签使用次数
             tag_counts = {}
             for tags_list in creations:
-                if tags_list:  # 确保标签列表不为空
+                if tags_list:
                     for tag in tags_list:
-                        if tag:  # 确保标签不为空
+                        if tag:
                             tag_counts[tag] = tag_counts.get(tag, 0) + 1
 
-            # 按使用次数排序，取前20个
             sorted_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:20]
 
-            # 格式化结果
             result = [
                 {
                     'name': tag_name,
@@ -411,7 +405,6 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
         return CreationLike.objects.filter(user=self.request.user).order_by('-created_at')
 
     def perform_create(self, serializer):
-        # 创建点赞时，自动将当前登录用户设置为点赞者
         serializer.save(user=self.request.user)
 
     @action(detail=False, methods=['post'], url_path='toggle')
@@ -578,7 +571,6 @@ class CreationViewHistoryViewSet(viewsets.ModelViewSet):
         return CreationViewHistory.objects.filter(user=self.request.user)
 
     def perform_create(self, serializer):
-        # 创建浏览记录时，自动将当前登录用户设置为浏览者
         serializer.save(user=self.request.user)
 
     @action(detail=False, methods=['delete'])
@@ -640,7 +632,6 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         ).order_by('-created_at')
 
     def perform_create(self, serializer):
-        # 创建收藏时，自动将当前登录用户设置为收藏者
         serializer.save(user=self.request.user)
 
     @action(detail=False, methods=['post'], url_path='toggle')

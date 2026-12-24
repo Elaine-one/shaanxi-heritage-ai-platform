@@ -216,8 +216,8 @@ class CanonicalProxyTests(TestCase):
 class CanonicalProxyPatchTests(TestCase):
     """PATCH 同源转发：规划草稿受控更新经网关抵达 canonical。
 
-    缺陷回归背景：旧白名单仅 GET/POST，前端 PATCH 被网关 405 拦截，
-    规划条件/勾选更新无法抵达 canonical FastAPI。
+    同源转发白名单必须支持 PATCH，否则规划条件/勾选更新会被网关
+    405 拦截，无法抵达 canonical FastAPI。
     """
 
     def _mock_client(self, handler):

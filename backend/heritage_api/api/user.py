@@ -200,12 +200,10 @@ class UserAnalyticsView(APIView):
         """导出用户数据"""
         try:
             user = request.user
-            
-            # 创建内存中的zip文件
+
             zip_buffer = io.BytesIO()
-            
+
             with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-                # 用户基本信息
                 user_data = {
                     'username': user.username,
                     'email': user.email,
@@ -214,8 +212,7 @@ class UserAnalyticsView(APIView):
                     'date_joined': user.date_joined.isoformat(),
                     'last_login': user.last_login.isoformat() if user.last_login else None
                 }
-                
-                # 用户创作
+
                 creations = UserCreation.objects.filter(author=user)
                 creations_data = []
                 for creation in creations:
@@ -231,8 +228,7 @@ class UserAnalyticsView(APIView):
                         'thumbnail_url': creation.thumbnail.url if creation.thumbnail else None
                     }
                     creations_data.append(creation_dict)
-                
-                # 用户收藏
+
                 favorites = UserFavorite.objects.filter(user=user)
                 favorites_data = []
                 for favorite in favorites:
@@ -242,8 +238,7 @@ class UserAnalyticsView(APIView):
                         'created_at': favorite.created_at.isoformat()
                     }
                     favorites_data.append(favorite_dict)
-                
-                # 浏览历史
+
                 history = UserHistory.objects.filter(user=user)
                 history_data = []
                 for record in history:
@@ -253,8 +248,7 @@ class UserAnalyticsView(APIView):
                         'visit_time': record.visit_time.isoformat()
                     }
                     history_data.append(history_dict)
-                
-                # 创作互动
+
                 likes = CreationLike.objects.filter(user=user)
                 likes_data = [{'creation_id': like.creation.id, 'created_at': like.created_at.isoformat()} for like in likes]
                 
@@ -268,8 +262,7 @@ class UserAnalyticsView(APIView):
                         'like_count': comment.like_count
                     }
                     comments_data.append(comment_dict)
-                
-                # 将所有数据写入zip文件
+
                 export_data = {
                     'user_info': user_data,
                     'creations': creations_data,
@@ -280,8 +273,7 @@ class UserAnalyticsView(APIView):
                 }
                 
                 zip_file.writestr('user_data.json', json.dumps(export_data, ensure_ascii=False, indent=2))
-                
-                # 添加创作的文件和缩略图
+
                 for creation in creations:
                     if creation.media_file:
                         try:
@@ -296,8 +288,7 @@ class UserAnalyticsView(APIView):
                                 zip_file.writestr(f'creations/images/{creation.id}_{creation.thumbnail.name}', thumbnail.read())
                         except Exception as e:
                             logger.warning("导出创作缩略图失败 id=%s: %s", creation.id, e)
-            
-            # 准备响应
+
             zip_buffer.seek(0)
             response = HttpResponse(zip_buffer.read(), content_type='application/zip')
             response['Content-Disposition'] = f'attachment; filename="user_data_{user.username}_{timezone.now().strftime("%Y%m%d")}.zip"'
@@ -312,8 +303,7 @@ class UserAnalyticsView(APIView):
         """删除用户账户"""
         try:
             user = request.user
-            
-            # 删除用户的创作文件和缩略图
+
             creations = UserCreation.objects.filter(author=user)
             for creation in creations:
                 if creation.media_file:

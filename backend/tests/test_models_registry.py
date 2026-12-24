@@ -3,7 +3,7 @@
 
 拆分后 heritage_api 的模型必须与迁移保持一致：
 - 应用注册的模型集合精确匹配预期（防止拆分引入模型漂移）；
-- ``models.py`` 显式再导出创作模型且与定义模块为同一类对象；
+- ``models/__init__.py`` 显式再导出创作模型且与定义模块为同一类对象；
 - MigrationAutodetector 对 heritage_api 检测不到任何待生成迁移。
 """
 from django.apps import apps
@@ -18,15 +18,15 @@ from heritage_api.models import creation as creation_models
 
 
 EXPECTED_MODEL_NAMES = frozenset({
-    # models.py 本体定义
+    # models/core.py（经 models/__init__.py 显式导入注册）
     "AdminOperationLog", "Heritage", "UserFavorite", "UserHistory", "News", "Policy",
-    # user_models.py
+    # models/user.py（经 models/__init__.py 显式导入注册）
     "UserProfile",
-    # forum_models.py（经 models.py 星号导入注册）
+    # models/forum.py（经 models/__init__.py 星号导入注册）
     "ForumPost", "ForumComment", "ForumTag", "ForumPostLike", "ForumCommentLike",
     "ForumPostFavorite", "ForumUserFollow", "ForumReport", "ForumUserStats",
     "ForumAnnouncement", "ForumRule",
-    # creation_models.py（经 models.py 显式导入注册）
+    # models/creation.py（经 models/__init__.py 显式导入注册）
     "UserCreation", "CreationLike", "CreationComment", "CreationViewHistory",
     "CreationFavorite",
 })

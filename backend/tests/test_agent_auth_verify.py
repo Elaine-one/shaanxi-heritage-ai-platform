@@ -103,7 +103,7 @@ class VerifyAgentIdentityTests(TestCase):
         """合法 session + 合法 CSRF + 同源 Origin → 200 返回 user_id 与
         自身 username。
 
-        （安全修正后 POST 需携带可验证浏览器来源；Agent 转发白名单保证
+        （POST 需携带可验证浏览器来源；Agent 转发白名单保证
         浏览器 Origin 被透传，真实浏览器对 unsafe 请求总会携带 Origin。）"""
         user = self._make_user()
         client = self._csrf_client(user)
@@ -155,7 +155,7 @@ class VerifyAgentOriginTests(TestCase):
         return client, user, response.json()["csrfToken"]
 
     def test_post_bad_origin_rejected_by_middleware_403(self):
-        """⑦' Origin 不受信任 → CsrfViewMiddleware trusted-origin 校验 403。
+        """Origin 不受信任 → CsrfViewMiddleware trusted-origin 校验 403。
 
         中间件对携带 Origin 的 unsafe 请求无论 hop 是否 secure 都执行
         ``_origin_verified``（请求自身 origin 精确匹配或
@@ -184,7 +184,7 @@ class VerifyAgentOriginTests(TestCase):
             self.assertEqual(response.status_code, 403, bad_origin)
 
     def test_post_same_origin_succeeds_200(self):
-        """⑧' 同源 Origin（请求自身 origin 精确匹配分支）→ 200。"""
+        """同源 Origin（请求自身 origin 精确匹配分支）→ 200。"""
         client, user, token = self._logged_in_client_with_token()
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token,
                                HTTP_ORIGIN="http://testserver")
@@ -193,7 +193,7 @@ class VerifyAgentOriginTests(TestCase):
                                            "username": user.get_username()})
 
     def test_post_https_origin_on_http_hop_rejected_403(self):
-        """⑦' scheme 不匹配的同 host Origin（https://testserver）在内部
+        """scheme 不匹配的同 host Origin（https://testserver）在内部
         http hop 下被拒——``_origin_verified`` 的 good_origin 按 Django
         实际 scheme（http）构造，scheme 参与精确匹配。"""
         client, user, token = self._logged_in_client_with_token()
@@ -213,11 +213,11 @@ class VerifyAgentOriginTests(TestCase):
                                            "username": user.get_username()})
 
     def test_post_missing_origin_and_referer_403(self):
-        """⑥' 有效 session + 有效 CSRF 但 Origin 与 Referer 均缺失 → 403。
+        """有效 session + 有效 CSRF 但 Origin 与 Referer 均缺失 → 403。
 
         内部 http hop 下中间件不执行 secure 专属的 Referer 回退分支；
-        verify view 补齐同语义来源存在性门控（403），使来源检查不被
-        内部 hop 绕过。修正前该场景返回 200（来源检查被 hop 绕过的反例）。"""
+        verify view 补齐同语义来源存在性门控，来源检查不得被内部
+        hop 绕过——该场景必须拒绝（403）。"""
         client, user, token = self._logged_in_client_with_token()
         response = client.post(VERIFY_URL, HTTP_X_CSRFTOKEN=token)
         self.assertEqual(response.status_code, 403)

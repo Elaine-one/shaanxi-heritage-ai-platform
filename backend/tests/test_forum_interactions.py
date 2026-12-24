@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""论坛互动与计数治理测试（D8）。
+"""论坛互动与计数治理测试。
 
 覆盖：点赞/收藏/评论点赞切换与作者统计、评论创建/删除计数、
 帖子创建标签计数与经验值、帖子软删除统计扣减、浏览量会话去重与
@@ -317,7 +317,7 @@ class CounterDriftRepairTests(ForumInteractionTestCase):
         self.assertEqual(self.post.like_count, 0)
         self.assertEqual(ForumPostLike.objects.filter(post=self.post).count(), 0)
 
-        # 修复后重新点赞，回到干净的一致状态
+        # 重新点赞，回到干净的一致状态
         is_liked, like_count = counters.toggle_post_like(self.user, self.post)
         self.assertTrue(is_liked)
         self.assertEqual(like_count, 1)

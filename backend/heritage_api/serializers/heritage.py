@@ -10,8 +10,7 @@ class HeritageSerializer(serializers.ModelSerializer):
     # 为列表视图添加主图片 URL 字段
     main_image_url = serializers.SerializerMethodField()
     gallery_image_urls = serializers.JSONField()
-    # level, category, and region are CharFields in the model and will be serialized by default
-    # when included in Meta.fields. Explicit StringRelatedField is not necessary for them.
+    # level/category/region 为模型 CharField，纳入 Meta.fields 即默认序列化，无需显式 StringRelatedField
     # 添加别名字段，保持与前端代码一致
     lat = serializers.FloatField(source='latitude')
     lng = serializers.FloatField(source='longitude')
@@ -21,7 +20,6 @@ class HeritageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Heritage
-        # 更新字段列表以匹配 models.py 中的 Heritage 模型
         fields = [
             'id', 'name', 'pinyin_name', 'level', 'category', 'region', 'batch',
             'description', 'history', 'features', 'value', 'status',

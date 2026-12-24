@@ -15,9 +15,7 @@ from .models.forum import (
 )
 
 
-# ============================================
 # 内联类定义
-# ============================================
 
 class UserProfileInline(admin.StackedInline):
     model = UserProfile
@@ -123,9 +121,7 @@ class CreationFavoriteInline(admin.TabularInline):
     extra = 0
 
 
-# ============================================
-# 第一部分：用户管理
-# ============================================
+# 用户管理相关 ModelAdmin
 
 # 先取消注册User，再重新注册
 admin.site.unregister(User)
@@ -145,9 +141,7 @@ class UserAdmin(BaseUserAdmin):
     )
 
 
-# ============================================
-# 第二部分：非遗管理
-# ============================================
+# 非遗管理
 
 @admin.register(Heritage)
 class HeritageAdmin(admin.ModelAdmin):
@@ -227,9 +221,7 @@ class UserHistoryAdmin(admin.ModelAdmin):
         return False
 
 
-# ============================================
-# 第三部分：资讯管理
-# ============================================
+# 资讯管理
 
 @admin.register(News)
 class NewsAdmin(admin.ModelAdmin):
@@ -305,9 +297,7 @@ class PolicyAdmin(admin.ModelAdmin):
     readonly_fields = ('view_count', 'created_at', 'updated_at')
 
 
-# ============================================
-# 第四部分：论坛管理
-# ============================================
+# 论坛管理
 
 @admin.register(ForumPost)
 class ForumPostAdmin(admin.ModelAdmin):
@@ -459,9 +449,7 @@ class ForumReportAdmin(admin.ModelAdmin):
     readonly_fields = ('created_at', 'handled_at')
 
 
-# ============================================
-# 第五部分：创作管理
-# ============================================
+# 创作管理
 
 @admin.register(UserCreation)
 class UserCreationAdmin(admin.ModelAdmin):
@@ -501,9 +489,7 @@ class UserCreationAdmin(admin.ModelAdmin):
     readonly_fields = ('view_count', 'like_count', 'comment_count', 'share_count', 'created_at', 'updated_at', 'published_at')
 
 
-# ============================================
-# 第六部分：隐藏的中间表（仅通过URL访问）
-# ============================================
+# 隐藏的中间表（仅通过URL访问）
 
 @admin.register(ForumCommentLike)
 class ForumCommentLikeAdmin(admin.ModelAdmin):

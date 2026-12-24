@@ -58,7 +58,6 @@ class PublicUserSerializer(serializers.ModelSerializer):
         """检查当前用户是否关注了该用户"""
         request = self.context.get('request')
         if request and request.user.is_authenticated:
-            # 使用ForumUserFollow模型检查关注状态
             from ..models.forum import ForumUserFollow
             return ForumUserFollow.objects.filter(
                 follower=request.user,

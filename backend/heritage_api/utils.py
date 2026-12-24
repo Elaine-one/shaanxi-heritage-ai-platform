@@ -103,8 +103,7 @@ def handle_view_count_increase(instance, content_type='generic'):
     Returns:
         更新后的浏览量数值
     """
-    # News/Policy are low-volume editorial content: persist each read atomically.
-    # Existing Redis increments remain readable and can be drained by the legacy task.
+    # News/Policy 为低频编辑内容：每次阅读直接在数据库原子递增（F() 更新），不经 Redis。
     if content_type in ('news', 'policy'):
         from django.db.models import F
         type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
@@ -133,7 +132,7 @@ def generate_captcha(length=4, width=390, height=45):
     Args:
         length: 验证码字符长度，默认4位
         width: 验证码图片宽度，默认390px
-        height: 验证码图片高度，默认60px
+        height: 验证码图片高度，默认45px
     
     Returns:
         tuple: (验证码文本, 验证码图片字节流)
