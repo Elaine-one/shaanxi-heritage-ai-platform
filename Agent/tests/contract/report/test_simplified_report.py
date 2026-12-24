@@ -1026,7 +1026,8 @@ def test_destination_label_excludes_departure_and_strips_ethnic_suffix():
 def test_report_title_normalizes_whitespace_without_rewriting_content():
     from Agent.orchestration.report.report_delivery import _clean_report_title
     assert _clean_report_title("  延安两日  ") == "延安两日"
-    assert _clean_report_title("延安两日\n（意向预览）") == "延安两日 （意向预览）"
+    assert _clean_report_title("延安两日\n（意向预览）") == "延安两日（意向预览）"
+    assert _clean_report_title("延安两日   行程") == "延安两日 行程"
     assert _clean_report_title("延安两日") == "延安两日"
     assert _clean_report_title("   ") == "旅行攻略"
     assert len(_clean_report_title("长" * 200)) == 120
