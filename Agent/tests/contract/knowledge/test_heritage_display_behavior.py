@@ -201,6 +201,25 @@ def test_graph_fields_keep_priority_over_rag_in_both_orders():
         assert info["level"] == "市级" and info["category"] == "曲艺"
 
 
+def test_removed_private_env_paths_do_not_change_runtime(monkeypatch, tmp_path):
+    missing = tmp_path / "missing.json"
+    monkeypatch.setenv("HERITAGE_VERIFICATION_REGISTRY", str(missing))
+    monkeypatch.setenv("AGENT_KNOWLEDGE_ENTITY_CATALOG", str(missing))
+    graph = _graph_call(mode="inheritors", heritage_id="heritage-7")
+    assert graph["items"] == [
+        {"name": "张三", "level": "省级", "birth_year": 1950, "biography": "师从王五"}]
+    content = "《测试项目甲》\n" + "".join(NATURAL_SENTENCES)
+    item = KnowledgeEvidence(
+        source_type="vector", heritage_id="heritage-7", content=content,
+        provenance={"doc_id": "doc-7", "chunk_id": "heritage-7::c0001",
+                    "scope": "public", "title": "测试项目甲"},
+        score=0.9, status=EvidenceStatus.FRESH,
+    )
+    result = _rag_call((item,))
+    assert result["evidence"][0]["content"] == content
+    assert "fact_credibility" not in result
+
+
 def test_report_facts_and_html_keep_normal_project_data_for_any_dataset():
     payload = {"schema_version": 10, "requested_days": 1,
                "departure": {"name": "西安市", "place_id": "西安市"},

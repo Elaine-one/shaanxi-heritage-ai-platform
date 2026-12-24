@@ -12,7 +12,6 @@ from Agent.orchestration.report.professional_report import (
 )
 from Agent.orchestration.report.simplified_report import (
     _dedupe_heritage_notes,
-    _rag_heritage_notes,
     _smart_excerpt,
     build_report_days,
     build_report_meta,
