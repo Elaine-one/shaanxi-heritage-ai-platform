@@ -10,7 +10,6 @@ class SearchService:
     FIELD_WEIGHTS = {
         'title': 3.0,
         'summary': 2.0,
-        'content': 1.0,
         'tags': 2.5,
         'author': 1.5,  # 仅新闻
         'source': 1.2,  # 仅新闻

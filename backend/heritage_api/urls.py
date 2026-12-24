@@ -44,8 +44,7 @@ class ChineseDefaultRouter(DefaultRouter):
         
         class APIRoot(APIView):
             _ignore_model_permissions = True
-            exclude_from_schema = True
-            
+
             def get(self, request, *args, **kwargs):
                 # 构建API根响应，包含中文描述
                 ret = {}
