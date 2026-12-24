@@ -3,8 +3,9 @@
 
 职责（通用机制，不含针对单个查询案例的特判）：
 
-- **目录来源**：治理 JSON（env ``AGENT_KNOWLEDGE_ENTITY_CATALOG``，
-  私有数据，不进仓库）；未配置时目录为空，检索使用通用语义。
+- **目录来源**：调用方显式提供的条目（项目官方名、别名、地域/类别元数据
+  与概念分组）；未提供时目录为空，检索使用通用语义。目录生成属于数据
+  建设/索引构建的一部分，不在运行时读取私有文件。
 - **轻量规范化**：全半角（NFKC）、大小写、空白与常见标点剔除；只做
   形态层规范化，不做任何单案例硬编码改写。
 - **主体识别**：对查询片段做实体消解（整片别名/官方名匹配 > 项目官方
@@ -14,28 +15,22 @@
 - **歧义**：同一词面对应多个项目（或概念条目含多个成员项目）→
   ``candidates`` 非空，由检索层给出 ambiguous 反馈与候选证据。
 
-本模块只做查询分析与目录管理，不做检索、不做任何 IO（JSON 加载除外）。
+本模块只做查询分析与目录管理，不做检索、不做任何 IO。
 """
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Sequence
 
 __all__ = [
-    "ENTITY_CATALOG_ENV_KEY",
     "EntityEntry",
     "SubjectMatch",
     "SubjectAnalysis",
     "EntityCatalog",
     "normalize_name",
 ]
-
-#: 治理目录的可选 env 键（路径指向私有 JSON；缺失/空白 = 仅基础目录）。
-ENTITY_CATALOG_ENV_KEY = "AGENT_KNOWLEDGE_ENTITY_CATALOG"
 
 _ENTITY_KINDS = frozenset({"project", "concept"})
 
@@ -190,42 +185,6 @@ class EntityCatalog:
             ids = self._by_surface.setdefault(norm, [])
             if entry.entity_id not in ids:
                 ids.append(entry.entity_id)
-
-    # -- 加载 --
-
-    @classmethod
-    def from_json(cls, path: str | Path) -> "EntityCatalog":
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        if not isinstance(raw, Mapping):
-            raise ValueError("实体目录 JSON 顶层必须是对象")
-        entities_raw = raw.get("entities")
-        if not isinstance(entities_raw, list):
-            raise ValueError("实体目录 JSON 缺少 entities 列表")
-        entries: list[EntityEntry] = []
-        for index, item in enumerate(entities_raw):
-            if not isinstance(item, Mapping):
-                raise ValueError(f"实体目录第 {index} 条必须是对象")
-            try:
-                entries.append(EntityEntry(
-                    entity_id=str(item.get("entity_id", "")).strip(),
-                    name=str(item.get("name", "")).strip(),
-                    kind=str(item.get("kind", "project")).strip(),
-                    aliases=tuple(str(a).strip() for a in item.get("aliases", ()) if str(a).strip()),
-                    region=(str(item["region"]).strip() if item.get("region") else None),
-                    category=(str(item["category"]).strip() if item.get("category") else None),
-                    level=(str(item["level"]).strip() if item.get("level") else None),
-                    members=tuple(str(m).strip() for m in item.get("members", ()) if str(m).strip()),
-                ))
-            except ValueError as exc:
-                raise ValueError(f"实体目录第 {index} 条非法: {exc}") from exc
-        return cls(entries)
-
-    @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> "EntityCatalog":
-        path = str(env.get(ENTITY_CATALOG_ENV_KEY, "") or "").strip()
-        if not path:
-            return cls()
-        return cls.from_json(path)
 
     def split_context(self, query: str) -> tuple[str, str]:
         """按换行切分拼接查询：最后一段为当前问题，其余为上下文。"""

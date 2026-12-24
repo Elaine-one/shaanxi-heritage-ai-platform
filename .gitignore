@@ -9,7 +9,7 @@ test.env.*
 # 集成测试本地环境指针（各开发者自行创建，不入库）
 Agent/tests/integration/.db_env_file
 
-# Compose 未设置 HERITAGE_PRIVATE_DIR 时使用的本地核验、评测和快照目录。
+# 本地私有数据目录（核验资料、评测数据与快照）。
 /private-data/
 
 # 日志文件

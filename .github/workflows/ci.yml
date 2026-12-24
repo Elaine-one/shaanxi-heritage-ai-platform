@@ -25,7 +25,7 @@ jobs:
             test ! -e "$file"
             cp "$file.example" "$file"
           done
-          for path in private-data/eval/entity_catalog.json Agent/tests/e2e/test.env \
+          for path in private-data/probe.json Agent/tests/e2e/test.env \
               backend/media/new.jpg backend/staticfiles/probe.css docker/nginx/certs/privkey.pem; do
             git check-ignore -q "$path"
           done

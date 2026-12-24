@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 
+from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
 from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
 from Agent.knowledge.indexes.index_provenance import build_index_provenance, file_sha256
 from Agent.knowledge.evaluation.evaluation_metrics import (
@@ -52,6 +55,26 @@ def test_region_only_query_is_generic_not_subject():
     analysis = _catalog().analyze("西安市有哪些项目")
     assert analysis.subjects == ()
     assert analysis.region_terms == ("西安市",)
+
+
+def test_runtime_does_not_load_private_catalog_from_environment(tmp_path, monkeypatch):
+    path = tmp_path / "entity_catalog.json"
+    path.write_text(json.dumps({"entities": [
+        {"entity_id": "p-1", "name": "甲项目", "aliases": ["甲别名"]}]}),
+        encoding="utf-8")
+    monkeypatch.setenv("AGENT_KNOWLEDGE_ENTITY_CATALOG", str(path))
+    assert not hasattr(EntityCatalog, "from_env")
+    assert not hasattr(EntityCatalog, "from_json")
+    retriever = CorpusKnowledgeRetriever(
+        embedding_provider=SimpleNamespace(),
+        index=SimpleNamespace(),
+    )
+    assert retriever._catalog_is_governed is False
+    injected = CorpusKnowledgeRetriever(
+        embedding_provider=SimpleNamespace(), index=SimpleNamespace(),
+        catalog=_catalog(),
+    )
+    assert injected._catalog_is_governed is True
 
 
 def _evidence(heritage_id: str, content: str) -> KnowledgeEvidence:

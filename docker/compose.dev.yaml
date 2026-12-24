@@ -45,7 +45,6 @@ services:
       - ./Agent/skills:/app/Agent/skills:ro
       - ./Agent/data:/app/Agent/data
       - ./Agent/logs:/app/Agent/logs
-      - ${HERITAGE_PRIVATE_DIR:-./private-data}/eval:/private/eval:ro
     ports:
       - "127.0.0.1:8011:8010"  # direct agent access for debugging
 

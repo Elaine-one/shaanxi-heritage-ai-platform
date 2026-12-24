@@ -38,8 +38,6 @@ python -m Agent.scripts.base_data_pack --help
 python -m Agent.scripts.index_provenance --help
 ```
 
-- 实体目录（可选）：`AGENT_KNOWLEDGE_ENTITY_CATALOG` 指向私有实体/别名目录；未配置时
-  退化为旧的通用检索语义（不构建主体目录），不影响基础 RAG 可用性。
 - 恢复/部署命令（默认 dry-run；显式隔离目标，拒绝 `heritage_db`/`heritage_agent_v1`/当前索引）：
   - `python -m Agent.scripts.base_data_pack validate --pack-dir <pack>`
   - `python -m Agent.scripts.base_data_pack restore-media --pack-dir <pack> --target-media-dir <目标backend/media> --apply`（仅复制缺失文件，不覆盖不同内容）

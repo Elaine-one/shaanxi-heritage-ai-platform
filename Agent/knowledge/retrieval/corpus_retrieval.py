@@ -8,8 +8,6 @@ plus graph, not lexical/vector fusion. Errors propagate to the Harness boundary.
 from __future__ import annotations
 
 import asyncio
-import logging
-import os
 import re
 
 from Agent.knowledge.capability import (
@@ -57,7 +55,7 @@ class CorpusKnowledgeRetriever:
         self._embedding = embedding_provider
         self._index = index
         injected = entity_catalog if entity_catalog is not None else catalog
-        self._catalog = injected if injected is not None else self._load_catalog()
+        self._catalog = injected if injected is not None else EntityCatalog()
         self._allowed_scopes = (
             allowed_scopes if allowed_scopes is not None else DEFAULT_ALLOWED_SCOPES
         )
@@ -75,22 +73,10 @@ class CorpusKnowledgeRetriever:
 
     @property
     def _catalog_is_governed(self) -> bool:
-        """是否存在治理目录条目；空基础目录使用通用检索语义。"""
+        """是否注入了实体目录条目；空目录使用通用检索语义。"""
         return bool(getattr(self._catalog, "_entries", None))
 
     # ── 实体目录与主体分析 ──────────────────────────────────────────────
-
-    @staticmethod
-    def _load_catalog() -> EntityCatalog | None:
-        """按环境变量加载私有实体目录；缺失/损坏时退化为空目录（不崩溃）。"""
-        try:
-            # 没有治理目录时保留空基础目录：查询主体仍是 raw，可按正文
-            # 覆盖/缺失规则处理；目录损坏同样退化为空目录而不击穿检索。
-            return EntityCatalog.from_env(os.environ)
-        except Exception:  # noqa: BLE001 — 目录只是增强项，损坏不应击穿检索
-            logging.getLogger(__name__).warning(
-                "私有一个实体目录不可用，按基础目录降级")
-            return EntityCatalog()
 
     @staticmethod
     def _raw_subject_relevant(surface: str, *, query: str, has_projects: bool) -> bool:
@@ -624,12 +610,9 @@ class CorpusKnowledgeRetriever:
     def _structured_entity_ids(self, analysis: SubjectAnalysis | None, query: str) -> tuple[str, ...]:
         """区域 + 官方类别 + 级别齐全的泛化查询，用目录元数据做结构化筛选。
 
-        仅当查询显式包含目录类别/级别且带区域词时启用；不对“民俗类”等
-        日常上位说法做窄化，避免把跨类别项目排除。
+        仅当查询显式包含目录类别/级别且带区域词时启用。
         """
         if self._catalog is None or analysis is None or not analysis.region_terms:
-            return ()
-        if "民俗" in query:
             return ()
         category_synonyms = {
             "传统音乐": "传统音乐", "民间音乐": "传统音乐",
