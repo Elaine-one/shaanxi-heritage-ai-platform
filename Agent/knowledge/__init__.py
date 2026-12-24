@@ -32,7 +32,11 @@ from .config import (
     load_knowledge_base_config,
 )
 from .indexes.bge_embedding import LocalBgeEmbeddingProvider
-from .indexes.chroma_index import LEGACY_CHROMA_DIR, ChromaVectorIndex
+from .indexes.chroma_index import (
+    LEGACY_CHROMA_DIR,
+    ChromaVectorIndex,
+    assert_chroma_isolated,
+)
 from .indexes.embeddings import EmbeddingProvider, HashingEmbeddingProvider
 from .indexes.vector_index import ChunkHit, InMemoryVectorIndex, VectorKnowledgeIndex
 from .ingestion.ingest import (
@@ -91,6 +95,7 @@ __all__ = [
     "VectorKnowledgeIndex",
     "InMemoryVectorIndex",
     "LEGACY_CHROMA_DIR",
+    "assert_chroma_isolated",
     "ChromaVectorIndex",
     "DEFAULT_ALLOWED_SCOPES",
     "CorpusKnowledgeRetriever",

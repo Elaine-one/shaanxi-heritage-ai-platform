@@ -14,7 +14,7 @@ from typing import Sequence
 from Agent.knowledge.models import KnowledgeChunk
 from Agent.knowledge.indexes.vector_index import ChunkHit
 
-__all__ = ["LEGACY_CHROMA_DIR", "ChromaVectorIndex"]
+__all__ = ["LEGACY_CHROMA_DIR", "assert_chroma_isolated", "ChromaVectorIndex"]
 
 #: Agent 包根锚点：本文件位于 ``Agent/knowledge/indexes/`` 下，
 #: ``parents[2]`` 即 ``Agent/``。目录迁移时须同步核对该深度——
@@ -25,8 +25,12 @@ _AGENT_ROOT = Path(__file__).resolve().parents[2]
 LEGACY_CHROMA_DIR = _AGENT_ROOT / "data" / "legacy" / "chromadb"
 
 
-def _assert_isolated(resolved: Path) -> None:
-    """fail-closed：新路径不得等于或位于旧系统 Chroma 目录内。"""
+def assert_chroma_isolated(resolved: Path) -> None:
+    """fail-closed：新路径不得等于或位于旧系统 Chroma 目录内。
+
+    所有建立 Chroma 客户端或执行任何业务状态变更的入口（含运维脚本
+    的直接访问）都必须在任何客户端建立之前调用本函数。
+    """
     legacy = LEGACY_CHROMA_DIR
     if resolved == legacy or legacy in resolved.parents:
         raise ValueError(
@@ -85,7 +89,7 @@ class ChromaVectorIndex:
         from chromadb.config import Settings
 
         resolved = Path(persist_dir).expanduser().resolve()
-        _assert_isolated(resolved)
+        assert_chroma_isolated(resolved)
         if not isinstance(collection, str) or not collection.strip():
             raise ValueError("collection 名称不得为空")
         if not create and not (resolved / "chroma.sqlite3").is_file():

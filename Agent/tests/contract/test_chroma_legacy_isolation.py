@@ -32,11 +32,11 @@ def test_legacy_chroma_dir_matches_independent_anchor():
     assert chroma_index.LEGACY_CHROMA_DIR == _EXPECTED_LEGACY_DIR, (
         "LEGACY_CHROMA_DIR 锚点漂移：生产常量指向 "
         f"{chroma_index.LEGACY_CHROMA_DIR}，独立锚为 {_EXPECTED_LEGACY_DIR}"
-        "——旧系统 Chroma 隔离基准失效，_assert_isolated 将放行真实旧库路径"
+        "——旧系统 Chroma 隔离基准失效，assert_chroma_isolated 将放行真实旧库路径"
     )
 
 
-def test_assert_isolated_rejects_legacy_tree(tmp_path, monkeypatch):
+def test_chroma_isolated_rejects_legacy_tree(tmp_path, monkeypatch):
     """隔离决策：等于基准、位于基准内 → 拒绝；无关路径 → 放行。"""
     fake_legacy = tmp_path / "legacy" / "chromadb"
     (fake_legacy / "collection").mkdir(parents=True)
@@ -45,18 +45,18 @@ def test_assert_isolated_rejects_legacy_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(chroma_index, "LEGACY_CHROMA_DIR", fake_legacy.resolve())
 
     with pytest.raises(ValueError):
-        chroma_index._assert_isolated(fake_legacy.resolve())
+        chroma_index.assert_chroma_isolated(fake_legacy.resolve())
     with pytest.raises(ValueError):
-        chroma_index._assert_isolated((fake_legacy / "collection").resolve())
+        chroma_index.assert_chroma_isolated((fake_legacy / "collection").resolve())
     with pytest.raises(ValueError):
-        chroma_index._assert_isolated((fake_legacy / "collection" / "x").resolve())
+        chroma_index.assert_chroma_isolated((fake_legacy / "collection" / "x").resolve())
 
     outside = tmp_path / "kb-v2" / "published"
     outside.mkdir(parents=True)
-    chroma_index._assert_isolated(outside.resolve())
+    chroma_index.assert_chroma_isolated(outside.resolve())
 
 
-def test_assert_isolated_rejects_lookalike_sibling(tmp_path, monkeypatch):
+def test_chroma_isolated_rejects_lookalike_sibling(tmp_path, monkeypatch):
     """同型陷阱回归：错误基准（如 Agent/knowledge/data/...）放不出真实旧库。
 
     生产回归形态：迁移后 parents 少一层时基准变为 Agent/knowledge/data/
@@ -69,11 +69,11 @@ def test_assert_isolated_rejects_lookalike_sibling(tmp_path, monkeypatch):
     real_shape.mkdir(parents=True)
     monkeypatch.setattr(chroma_index, "LEGACY_CHROMA_DIR", wrong_base)
     # 错误基准下，"真实旧库形态"的路径不被拦截（复现回归）
-    chroma_index._assert_isolated(real_shape.resolve())
+    chroma_index.assert_chroma_isolated(real_shape.resolve())
     # 正确基准下，同一路径被拦截
     monkeypatch.setattr(
         chroma_index, "LEGACY_CHROMA_DIR",
         tmp_path / "data" / "legacy" / "chromadb",
     )
     with pytest.raises(ValueError):
-        chroma_index._assert_isolated(real_shape.resolve())
+        chroma_index.assert_chroma_isolated(real_shape.resolve())

@@ -37,6 +37,7 @@ from Agent.knowledge import (
     ChromaVectorIndex,
     CorpusIngestionService,
     LocalBgeEmbeddingProvider,
+    assert_chroma_isolated,
     corpus_collection_name,
 )
 from Agent.knowledge.evaluation.evaluation import CorpusQualityEvaluator
@@ -75,13 +76,21 @@ def _persist_dir(config: dict[str, str]) -> Path:
 
 
 def _chroma_client(persist_dir: Path):
-    if not persist_dir.is_dir():
+    """唯一 Chroma 客户端建立入口；隔离校验先于任何客户端建立。
+
+    本脚本全部 Chroma 直接访问（_index_count/_remove_index）都经此函数，
+    在 import chromadb 与 PersistentClient 之前 fail-closed 校验，杜绝
+    运维配置误指旧系统 Chroma 目录（含其子目录）时打开或删除旧库。
+    """
+    resolved = persist_dir.expanduser().resolve()
+    assert_chroma_isolated(resolved)
+    if not resolved.is_dir():
         return None
     import chromadb
     from chromadb.config import Settings
 
     return chromadb.PersistentClient(
-        path=str(persist_dir),
+        path=str(resolved),
         settings=Settings(anonymized_telemetry=False, allow_reset=False),
     )
 
