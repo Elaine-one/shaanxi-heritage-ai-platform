@@ -50,7 +50,7 @@ function generateCacheKey(apiMethod, params) {
 // 分页变量
 let currentPage = 1;
 const itemsPerPage = 12; // 每页显示12个项目（4列3行）
-let actualTotalPages = 1; // 新增：存储实际总页数
+let actualTotalPages = 1;
 
 // 页面加载完成后执行
     document.addEventListener('DOMContentLoaded', function() {

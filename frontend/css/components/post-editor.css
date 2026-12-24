@@ -26,8 +26,7 @@
     right: 0;
     bottom: 0;
     background: rgba(0, 0, 0, 0.6);
-    /* 移除模糊效果，避免影响通知弹窗 */
-    /* backdrop-filter: blur(4px); */
+    /* 不用 blur：避免影响通知弹窗 */
 }
 
 .post-editor-container {

@@ -4,7 +4,6 @@ const escapeHtml = (value) => Sanitizer.escapeText(value);
 const safeMediaUrl = (value) => Sanitizer.sanitizeMediaURL(value);
 
 document.addEventListener('DOMContentLoaded', async function() {
-    // 获取DOM元素
     const userAvatar = document.getElementById('user-avatar');
     const username = document.getElementById('username');
     const userEmail = document.getElementById('user-email');
@@ -39,23 +38,17 @@ document.addEventListener('DOMContentLoaded', async function() {
     const user = { id: backendUser.id, username: backendUser.username, email: backendUser.email };
     try { localStorage.setItem('user', JSON.stringify(user)); } catch (e) { /* 存储不可用不影响页面 */ }
     
-    // 获取用户信息
     fetchUserInfo();
-    
-    // 获取用户收藏列表
+
     fetchUserFavorites();
-    
-    // 获取浏览历史
+
     clearHistoryBtn?.addEventListener('click', clearBrowsingHistory);
     fetchBrowsingHistory();
-    
-    // 获取关注列表
+
     fetchFollowingList();
-    
-    // 获取粉丝列表
+
     fetchFollowersList();
-    
-    // 加载用户统计数据
+
     loadUserStats();
     
     // 初始化头像显示（从本地存储）

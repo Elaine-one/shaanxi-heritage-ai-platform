@@ -29,7 +29,7 @@ function formatStandardDateTime() {
     return {
         date: dateInfo.formatted,
         weekday: dateInfo.weekday,
-        lunar: dateInfo.lunar_date, // 修正属性名，与date-utils.js保持一致
+        lunar: dateInfo.lunar_date, // 字段名与 date-utils.js 对齐
         solarTerm: dateInfo.solar_term
     };
 }
@@ -76,7 +76,7 @@ if (typeof window !== 'undefined') {
     window.utils.formatStandardDateTime = formatStandardDateTime;
     window.utils.getCookie = getCookie;
     
-    // 也直接暴露getCookie到全局，以兼容旧代码
+    // 供以 window.getCookie 调用的非模块化脚本使用（如 core/api.js 的 CSRF 读取）
     if (!window.getCookie) {
         window.getCookie = getCookie;
     }

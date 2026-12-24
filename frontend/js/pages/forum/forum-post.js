@@ -1188,14 +1188,12 @@ class ForumPostManager {
     showUserMention() {
         // TODO: 实现用户搜索和选择功能
     }
-    
-    // 工具方法
+
     updatePageTitle(title) {
         document.title = `${title} - 非遗传承网`;
     }
-    
+
     updatePageMeta(post) {
-        // 更新页面meta信息
         const description = post.content.replace(/<[^>]*>/g, '').substring(0, 150);
         
         let metaDesc = document.querySelector('meta[name="description"]');
@@ -1558,7 +1556,5 @@ class ForumPostManager {
         return csrfToken;
     }
 }
-
-// 初始化代码已移至HTML文件中
 
 // 使用全局utils中的getCookie函数

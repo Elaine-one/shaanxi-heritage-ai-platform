@@ -94,7 +94,7 @@
     padding: 0;
 }
 
-/* 帖子标题和内容 - 丰富展示 */
+/* 帖子标题与内容 */
 
 .post-content {
     font-size: 0.95rem;
@@ -124,7 +124,7 @@
     text-decoration: underline;
 }
 
-/* 评论区 - 紧凑设计 */
+/* 评论区 */
 .comments-section {
     background: white;
     border-radius: var(--radius-md);
@@ -230,7 +230,7 @@
     color: var(--primary-color);
 }
 
-/* 评论表单 - 紧凑设计 */
+/* 评论表单 */
 .comment-form-container {
     background: white;
     border-radius: var(--radius-md);
@@ -374,7 +374,7 @@
     transform: translateY(-3px);
 }
 
-/* 模态框样式优化 */
+/* 模态框 */
 .modal {
     position: fixed;
     top: 0;
@@ -706,7 +706,7 @@
     }
 }
 
-/* ========== 帖子底部交互栏 ========== */
+/* 帖子底部交互栏 */
 .post-interaction-bar {
     position: relative;
     display: flex;
@@ -883,7 +883,7 @@
 
 }
 
-/* ========== 评论发布动画和加载指示器 ========== */
+/* 评论发布动画和加载指示器 */
 
 .submit-btn {
     position: relative;
@@ -1000,7 +1000,7 @@
     font-size: 1rem;
 }
 
-/* ========== 评论项紧凑布局 ========== */
+/* 评论项 */
 
 .comment-item {
     padding: 0.8rem 1rem;

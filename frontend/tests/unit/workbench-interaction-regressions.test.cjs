@@ -1,5 +1,5 @@
 'use strict';
-/* Phase 0 交互收敛回归：分页、输入草稿、Ask 唯一输入所有权、空报告卡与恢复细节。 */
+/* 工作台交互收敛回归：分页、输入草稿、Ask 唯一输入所有权、空报告卡与恢复细节。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

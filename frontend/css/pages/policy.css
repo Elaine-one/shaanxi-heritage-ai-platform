@@ -1294,7 +1294,7 @@ nav {
     }
 }
 
-/* 打印样式优化 */
+/* 打印样式 */
 @media print {
     .page-header,
     .search-filter-section,

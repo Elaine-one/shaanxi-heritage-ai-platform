@@ -9,7 +9,6 @@
     <!-- Font Awesome 图标库 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261203-map11">
-    <!-- 新增：统一组件样式 -->
     <link rel="stylesheet" href="/css/components/modal.css">
     <link rel="stylesheet" href="/css/components/notification.css">
     <!-- 百度地图API引用 -->
@@ -17,17 +16,16 @@
     <script src="/lib/vendor/LunarSolarConverter.js" defer></script>
     <!-- 日期时间工具模块 -->
     <script src="/js/utils/date-utils.js" defer></script>
-    <!-- 基础工具和数据 (depends on date-utils) -->
+    <!-- 基础工具与数据（依赖 date-utils） -->
     <script src="/js/utils/utils.js" defer></script>
     <script src="../js/utils/notify.js" defer></script>
-    <!-- API客户端 Core -->
+    <!-- API 客户端核心 -->
     <script src="/js/core/api.js" defer></script>
-    <!-- Heritage Specific API (may be used by api-utils or others) -->
+    <!-- 非遗领域 API（可能被 api-utils 等其他模块使用） -->
     <script src="/js/api/heritage-api.js" defer></script>
-    <!-- API Utilities (depends on heritage-api, potentially api.js) -->
+    <!-- API 工具模块（依赖 heritage-api，可能用到 api.js） -->
     <!-- 用户认证脚本 -->
     <script src="/js/core/auth.js" defer></script>
-    <!-- 新增：统一组件脚本 -->
     <script src="/js/core/auth-redirect.js" defer></script>
     <script src="/js/components/modal-manager.js" defer></script>
     <script src="/js/components/notification-manager.js" defer></script>
@@ -347,18 +345,14 @@
     <!-- 侧边栏功能 -->
     <script src="/js/pages/heritage/heritage-map-sidebar.js?v=20261203-map11" defer></script>
     
-    <!-- 应用初始化脚本 (逻辑已移至新的地图加载回调中) -->
-    
-    <!-- 移除调试信息栏 -->
-    
+    <!-- 应用初始化 -->
+
     <script>
         // DOMContentLoaded 保证元素已渲染再操作
         document.addEventListener('DOMContentLoaded', function() {
             // 更新API协议信息
             var protocolEl = document.getElementById('api-protocol');
             if(protocolEl) protocolEl.textContent = window.location.protocol;
-
-            // API status is now updated by the map loading functions.
 
             // 为刷新按钮添加点击事件
             var refreshBtn = document.getElementById('refresh-map');

@@ -715,7 +715,7 @@ body.is-resizing * {
 .source-chip i { font-size: 11px; color: #b08d4f; }
 
 /* 受控块（timeline / compare / steps / flow / choice）与代码块 chrome 的 样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */
-/* .cancel-run-button 已于 #6 移除：取消与发送合并成同一个 .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
+/* .cancel-run-button 不存在：取消与发送合并成同一个 .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
 
 /* 一问一答卡片固定层（在 .composer-annex 内）：层内超高自滚时卡片吸附在可视底部，保证「正在问的那一张」始终可见。 */
 .planning-cards { position: sticky; bottom: 0; z-index: 2; }

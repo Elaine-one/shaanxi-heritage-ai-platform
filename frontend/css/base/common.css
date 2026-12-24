@@ -77,8 +77,8 @@ nav {
     background-color: var(--dark-gold);
     border-bottom: 1px solid rgba(255, 255, 255, 0.2);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    padding: 0; /* 移除内边距 */
-    margin-bottom: 0; /* 移除底部边距 */
+    padding: 0;
+    margin-bottom: 0;
 }
 
 .main-nav {
@@ -101,7 +101,7 @@ nav {
     text-decoration: none;
     font-size: 18px;
     font-weight: bold;
-    padding: 15px 15px; /* 调整内边距 */
+    padding: 15px 15px;
     border-radius: 4px;
     transition: all 0.3s ease;
     display: block;
@@ -284,7 +284,7 @@ main {
     min-height: 4.5em;
 }
 
-/* 添加装饰元素到特色项目 */
+/* 特色项目装饰元素 */
 .featured-item::before {
     content: '';
     position: absolute;
@@ -401,12 +401,12 @@ main {
 
 /* 页脚样式 */
 footer {
-    background: linear-gradient(135deg, var(--shaanxi-red) 0%, #a52a2a 100%);/* 渐变背景增加层次感 */
-    color: var(--gold);/* 设置文字颜色为金色 */
-    padding: 30px 20px 25px;/* 减少内边距，上30px，左右20px，下25px */
-    margin-top: 40px;/* 增加顶部边距，与主内容区域分离 */
+    background: linear-gradient(135deg, var(--shaanxi-red) 0%, #a52a2a 100%);
+    color: var(--gold);
+    padding: 30px 20px 25px;
+    margin-top: 40px;
     position: relative;
-    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.15);/* 添加向上的阴影效果 */
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.15);
 }
 
 /* 页脚前的过渡区域 */
@@ -423,17 +423,17 @@ footer::before {
 
 .footer-content {
     display: flex;
-    justify-content: space-between;/* 改为space-between，更均匀分布 */
+    justify-content: space-between;
     flex-wrap: wrap;
     max-width: 1200px;
     margin: 0 auto;
-    gap: 30px;/* 添加间距 */
+    gap: 30px;
 }
 
 .footer-section {
-    margin-bottom: 15px;/* 减少底部边距 */
-    min-width: 200px;/* 减少最小宽度，让布局更灵活 */
-    flex: 1;/* 让各部分平均分配空间 */
+    margin-bottom: 15px;
+    min-width: 200px;
+    flex: 1;
 }
 
 .footer-section h4 {
@@ -581,11 +581,11 @@ footer::before {
     }
 }
 
-/* 添加内容区域样式 */
+/* 内容区域样式 */
 .additional-content {
     width: 100%;
     max-width: 1200px;
-    margin: 20px auto 20px;/* 减少底部边距，让页面更紧凑 */
+    margin: 20px auto 20px;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 30px;
@@ -723,7 +723,7 @@ footer::before {
     text-decoration: underline;
 }
 
-/* 添加错误提示样式 */
+/* 错误提示样式 */
 .error-message {
     color: #721c24;
     background-color: #f8d7da;

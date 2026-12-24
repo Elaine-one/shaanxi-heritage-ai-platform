@@ -37,10 +37,8 @@ async function apiRequest(endpoint, options = {}) {
         }
     }
     
-    // 构建完整URL
     const url = `${COMMON_API_BASE_URL}${endpoint}`;
-    
-    // 发送请求
+
     try {
         const response = await fetch(url, {
             ...options,
@@ -48,9 +46,7 @@ async function apiRequest(endpoint, options = {}) {
             credentials: 'include' // 包含cookies以支持session认证
         });
         
-        // 检查响应状态
         if (!response.ok) {
-            // 尝试解析错误信息
             let errorData;
             try {
                 errorData = await response.json();
@@ -66,7 +62,6 @@ async function apiRequest(endpoint, options = {}) {
             throw error;
         }
         
-        // 检查是否为无内容响应（204）
         if (response.status === 204) {
             return null;
         }
@@ -80,7 +75,6 @@ async function apiRequest(endpoint, options = {}) {
 
 // 非遗项目相关API
 const heritageAPI = {
-    // 获取所有非遗项目（支持分页）
     getAllItems: async (params = {}) => {
         const buildQueryString = (p) => {
             const query = new URLSearchParams();
@@ -102,27 +96,22 @@ const heritageAPI = {
         throw new Error('非遗列表接口返回格式不正确');
     },
     
-    // 获取单个非遗项目详情
     getItemDetail: (itemId) => {
         return apiRequest(`/items/${itemId}/`); // Correct path already includes /api via COMMON_API_BASE_URL
     },
     
-    // 获取所有类别
     getCategories: () => {
         return apiRequest('/items/categories/');
     },
     
-    // 获取所有级别
     getLevels: () => {
         return apiRequest('/items/levels/');
     },
     
-    // 获取所有地区
     getRegions: () => {
         return apiRequest('/items/regions/');
     },
     
-    // 添加收藏
     addFavorite: (heritageId) => {
         return apiRequest('/favorites/add/', {
             method: 'POST',
@@ -130,7 +119,6 @@ const heritageAPI = {
         });
     },
     
-    // 取消收藏
     removeFavorite: (heritageId) => {
         return apiRequest('/favorites/remove/', {
             method: 'POST',
@@ -138,18 +126,15 @@ const heritageAPI = {
         });
     },
     
-    // 检查收藏状态
     checkFavoriteStatus: (heritageId) => {
         return apiRequest(`/favorites/check/?heritage_id=${heritageId}`);
     },
     
-    // 获取用户收藏
     getUserCollections: () => {
         return apiRequest('/favorites/');
     }
 };
 
-// 导出API模块
 window.API = {
     heritage: heritageAPI
 };

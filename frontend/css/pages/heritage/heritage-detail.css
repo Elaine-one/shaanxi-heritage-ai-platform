@@ -12,7 +12,7 @@
     transition: all 0.3s ease;
 }
 
-/* 添加装饰元素 */
+/* 容器顶部装饰 */
 .heritage-detail-container::before {
     content: '';
     position: absolute;
@@ -23,7 +23,7 @@
     background: linear-gradient(to right, var(--shaanxi-red), var(--gold), var(--shaanxi-red));
 }
 
-/* 标题样式优化 */
+/* 标题样式 */
 .heritage-title {
     font-size: 38px;
     color: var(--shaanxi-red);

@@ -102,7 +102,7 @@ nav {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-/* 主内容区域 - 移除顶部边距 */
+/* 主内容区域 */
 .list-main {
     max-width: 100%;
     width: 96%;
@@ -120,7 +120,7 @@ nav {
     border-top: none;
 }
 
-/* 大屏幕优化 - 1400px以上 */
+/* 大屏幕 */
 @media (min-width: 1400px) {
     .list-main {
         max-width: 95%;
@@ -136,7 +136,7 @@ nav {
     }
 }
 
-/* 超大屏幕优化 - 1800px以上 */
+/* 超大屏幕 */
 @media (min-width: 1800px) {
     .list-main {
         max-width: 90%;
@@ -814,10 +814,5 @@ nav {
         padding: 6px 15px;
     }
 }
-
-/* 
- 
- 
- 
 
 

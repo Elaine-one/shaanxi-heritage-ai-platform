@@ -75,7 +75,7 @@
 
 
 
-/* 左侧边栏样式 - 优化宽度 */
+/* 左侧边栏样式 */
 .creation-sidebar {
     width: 30%;
     max-width: 260px;
@@ -226,7 +226,7 @@ footer {
     color: #666;
 }
 
-/* 发布创作按钮 - 优化字体大小 */
+/* 发布创作按钮 */
 .create-btn {
     width: 100%;
     padding: 18px;
@@ -252,7 +252,7 @@ footer {
     background: var(--shaanxi-dark-red);
 }
 
-/* 创作者中心入口 - 优化样式，与其他按钮保持一致 */
+/* 创作者中心入口 */
 .creator-center-section {
     margin-bottom: 20px;
 }
@@ -284,7 +284,7 @@ footer {
     box-shadow: 0 2px 8px rgba(188, 46, 36, 0.15);
 }
 
-/* 创作分类 - 优化布局和按钮样式 */
+/* 创作分类 */
 .category-section {
     background: white;
     border-radius: 8px;
@@ -349,7 +349,7 @@ footer {
     color: white;
 }
 
-/* 热门标签和创作指南容器 - 优化布局 */
+/* 热门标签和创作指南容器 */
 .trending-guide-container {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -357,7 +357,7 @@ footer {
     margin-bottom: 20px;
 }
 
-/* 热门标签 - 优化样式 */
+/* 热门标签 */
 .trending-tags {
     background: white;
     border-radius: 8px;
@@ -415,7 +415,7 @@ footer {
     transform: translateY(-1px);
 }
 
-/* 创作指南 - 优化样式 */
+/* 创作指南 */
 .creation-guide {
     background: white;
     border-radius: 8px;
@@ -1315,7 +1315,7 @@ footer {
     box-shadow: none;
 }
 
-/* 优化文本域样式 */
+/* 文本域样式 */
 .form-group textarea {
     resize: vertical;
     min-height: 120px;
@@ -1323,7 +1323,7 @@ footer {
     line-height: 1.6;
 }
 
-/* 优化选择框样式 */
+/* 选择框样式 */
 .form-group select {
     cursor: pointer;
     appearance: none;
@@ -1333,7 +1333,7 @@ footer {
     padding-right: 40px;
 }
 
-/* 优化标签选择器输入框 */
+/* 标签选择器输入框 */
 #tagInput {
     background: #fafafa;
     border: 2px solid #e0e0e0;
@@ -1391,7 +1391,7 @@ footer {
     border-radius: 8px;
 }
 
-/* 空状态样式 - 优化布局和按钮样式 */
+/* 空状态样式 */
 .empty-state {
     text-align: center;
     padding: 60px 30px;
