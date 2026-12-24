@@ -15,6 +15,7 @@ from ..models.creation import (
     CreationViewHistory, CreationFavorite,
 )
 from ..utils import format_datetime
+from .fields import StrictPositiveIDRelatedField, StrictPositiveIntIDField
 from .user import PublicUserSerializer
 
 
@@ -167,8 +168,8 @@ class CreationLikeSerializer(serializers.ModelSerializer):
     creation = UserCreationSerializer(read_only=True)
     # 点赞身份以 request.user 为唯一权威；user_id 仅作旧调用兼容的
     # 可选字段，显式传入他人 user_id 一律拒绝（防历史代建漏洞）。
-    user_id = serializers.IntegerField(write_only=True, required=False)
-    creation_id = serializers.IntegerField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True, required=False)
+    creation_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
         model = CreationLike
@@ -203,7 +204,7 @@ class CreationCommentSerializer(serializers.ModelSerializer):
     creation = UserCreationSerializer(read_only=True)
 
     # 回复相关字段
-    parent_comment = serializers.PrimaryKeyRelatedField(
+    parent_comment = StrictPositiveIDRelatedField(
         source='parent', queryset=CreationComment.objects.all(), required=False, allow_null=True)
     reply_to_user = serializers.SerializerMethodField()
 
@@ -239,8 +240,8 @@ class CreationViewHistorySerializer(serializers.ModelSerializer):
     """创作浏览历史序列化器"""
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True)
-    creation_id = serializers.IntegerField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True)
+    creation_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
         model = CreationViewHistory
@@ -266,8 +267,8 @@ class CreationFavoriteSerializer(serializers.ModelSerializer):
     """创作收藏序列化器"""
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True)
-    creation_id = serializers.IntegerField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True)
+    creation_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
         model = CreationFavorite

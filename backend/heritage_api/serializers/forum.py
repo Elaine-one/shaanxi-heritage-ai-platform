@@ -12,6 +12,7 @@ from ..models.forum import (
     ForumUserStats, ForumAnnouncement, ForumRule
 )
 from ..services import counters
+from .fields import StrictPositiveIDRelatedField
 
 
 class UserBasicSerializer(serializers.ModelSerializer):
@@ -59,6 +60,8 @@ class ForumTagSerializer(serializers.ModelSerializer):
 class ForumCommentSerializer(serializers.ModelSerializer):
     """论坛评论序列化器"""
     author = UserBasicSerializer(read_only=True)
+    parent = StrictPositiveIDRelatedField(
+        queryset=ForumComment.objects.all(), required=False, allow_null=True)
     replies = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
     level = serializers.SerializerMethodField()
@@ -281,6 +284,10 @@ class ForumPostCreateSerializer(serializers.ModelSerializer):
 class ForumReportSerializer(serializers.ModelSerializer):
     """举报序列化器"""
     reporter = UserBasicSerializer(read_only=True)
+    post = StrictPositiveIDRelatedField(
+        queryset=ForumPost.objects.all(), required=False, allow_null=True)
+    comment = StrictPositiveIDRelatedField(
+        queryset=ForumComment.objects.all(), required=False, allow_null=True)
     post_title = serializers.CharField(source='post.title', read_only=True)
 
     class Meta:

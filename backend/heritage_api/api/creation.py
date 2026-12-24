@@ -20,16 +20,9 @@ from ..serializers.creation import (
     UserCreationSerializer, CreationLikeSerializer, CreationCommentSerializer,
     CreationViewHistorySerializer, CreationFavoriteSerializer,
 )
+from ..utils import parse_positive_int_id
 
 logger = logging.getLogger(__name__)
-
-
-def _positive_int(value):
-    try:
-        parsed = int(str(value).strip())
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
 
 
 def _visible_creations(user):
@@ -86,7 +79,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         # 用户筛选（对外参数 user_id；非法值返回空集）
         user_filter = self.request.query_params.get('user_id')
         if user_filter:
-            author_id = _positive_int(user_filter)
+            author_id = parse_positive_int_id(user_filter)
             if author_id is None:
                 return queryset.none()
             queryset = queryset.filter(author_id=author_id)
@@ -411,7 +404,7 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
     def toggle_like(self, request):
         """切换点赞状态"""
         user = request.user
-        creation_id = _positive_int(request.data.get('creation_id'))
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -443,7 +436,7 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='check')
     def check_like(self, request):
         """检查是否已点赞"""
-        creation_id = _positive_int(request.query_params.get('creation_id'))
+        creation_id = parse_positive_int_id(request.query_params.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         is_liked = CreationLike.objects.filter(user=request.user, creation_id=creation_id).exists()
@@ -477,13 +470,13 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
         # 创作/用户筛选
         creation_filter = self.request.query_params.get('creation_id')
         if creation_filter:
-            creation_id = _positive_int(creation_filter)
+            creation_id = parse_positive_int_id(creation_filter)
             if creation_id is None:
                 return queryset.none()
             queryset = queryset.filter(creation_id=creation_id)
         user_filter = self.request.query_params.get('user_id')
         if user_filter:
-            user_id = _positive_int(user_filter)
+            user_id = parse_positive_int_id(user_filter)
             if user_id is None:
                 return queryset.none()
             queryset = queryset.filter(user_id=user_id)
@@ -495,7 +488,7 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         """创建评论；评论数原子递增，父评论须属于同一创作。"""
-        creation_id = _positive_int(request.data.get('creation_id'))
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -589,7 +582,7 @@ class CreationViewHistoryViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def record_view(self, request):
         """记录创作浏览（更新已有记录的最后浏览时间）"""
-        creation_id = _positive_int(request.data.get('creation_id'))
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -637,7 +630,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='toggle')
     def toggle_favorite(self, request):
         """切换收藏状态"""
-        creation_id = _positive_int(request.data.get('creation_id'))
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -661,7 +654,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='check')
     def check_favorite(self, request):
         """检查是否已收藏"""
-        creation_id = _positive_int(request.query_params.get('creation_id'))
+        creation_id = parse_positive_int_id(request.query_params.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         is_favorited = CreationFavorite.objects.filter(

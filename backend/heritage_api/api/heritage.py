@@ -14,6 +14,7 @@ from ..serializers.heritage import (
 from rest_framework.permissions import IsAuthenticated
 from ..permissions import IsPublicReadOnly
 from ..services.search import SearchService
+from ..utils import parse_positive_int_id
 
 logger = logging.getLogger(__name__)
 
@@ -172,9 +173,14 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='add')
     def add_favorite(self, request):
         user = request.user
-        heritage_id = request.data.get('heritage_id')
-        if not heritage_id:
+        raw_heritage_id = request.data.get('heritage_id')
+        if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
+
+        heritage_id = parse_positive_int_id(raw_heritage_id)
+        if heritage_id is None:
+            return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             heritage = Heritage.objects.get(id=heritage_id)
         except Heritage.DoesNotExist:
@@ -190,9 +196,14 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='remove')
     def remove_favorite(self, request):
         user = request.user
-        heritage_id = request.data.get('heritage_id')
-        if not heritage_id:
+        raw_heritage_id = request.data.get('heritage_id')
+        if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
+
+        heritage_id = parse_positive_int_id(raw_heritage_id)
+        if heritage_id is None:
+            return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             favorite = UserFavorite.objects.get(user=user, heritage_id=heritage_id)
             favorite.delete()
@@ -203,10 +214,14 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='check')
     def check_favorite(self, request):
         user = request.user
-        heritage_id = request.query_params.get('heritage_id')
-        if not heritage_id:
+        raw_heritage_id = request.query_params.get('heritage_id')
+        if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
-        
+
+        heritage_id = parse_positive_int_id(raw_heritage_id)
+        if heritage_id is None:
+            return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
+
         is_favorited = UserFavorite.objects.filter(user=user, heritage_id=heritage_id).exists()
         return Response({'is_favorited': is_favorited}, status=status.HTTP_200_OK)
 

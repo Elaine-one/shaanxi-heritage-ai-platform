@@ -3,6 +3,7 @@ from shared.fact_policy import sanitize_heritage_record
 from ..models import Heritage, UserFavorite, UserHistory, News, Policy
 from django.contrib.auth.models import User
 from ..utils import format_datetime
+from .fields import StrictPositiveIntIDField
 from .user import PublicUserSerializer
 
 class HeritageSerializer(serializers.ModelSerializer):
@@ -49,8 +50,8 @@ class HeritageSerializer(serializers.ModelSerializer):
 class UserFavoriteSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
     heritage = HeritageSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True, required=False)
-    heritage_id = serializers.IntegerField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True, required=False)
+    heritage_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
         model = UserFavorite
@@ -100,8 +101,8 @@ class UserHistorySerializer(serializers.ModelSerializer):
     """用户浏览历史序列化器"""
     user = PublicUserSerializer(read_only=True)
     heritage = HeritageSerializer(read_only=True)
-    user_id = serializers.IntegerField(write_only=True)
-    heritage_id = serializers.IntegerField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True)
+    heritage_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
         model = UserHistory

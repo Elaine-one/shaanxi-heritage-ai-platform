@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from ..models import Heritage, UserHistory
 from ..serializers.heritage import HeritageSerializer, UserHistorySerializer
+from ..utils import parse_positive_int_id
 from django.utils import timezone
 
 class UserHistoryViewSet(viewsets.ModelViewSet):
@@ -28,11 +29,14 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def add(self, request):
         """添加浏览历史记录"""
-        heritage_id = request.data.get('heritage_id')
-        
-        if not heritage_id:
+        raw_heritage_id = request.data.get('heritage_id')
+        if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
-        
+
+        heritage_id = parse_positive_int_id(raw_heritage_id)
+        if heritage_id is None:
+            return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             heritage = Heritage.objects.get(id=heritage_id)
         except Heritage.DoesNotExist:
@@ -76,15 +80,17 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['delete'])
     def remove(self, request):
         """删除特定的浏览历史记录"""
-        heritage_id = request.data.get('heritage_id')
-
-        if not heritage_id:
+        raw_heritage_id = request.data.get('heritage_id')
+        if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
+        heritage_id = parse_positive_int_id(raw_heritage_id)
+        if heritage_id is None:
+            return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
-            history_record = self.get_queryset().get(heritage=int(heritage_id))
+            history_record = self.get_queryset().get(heritage_id=heritage_id)
             history_record.delete()
             return Response({'message': '浏览历史记录已删除'})
-        except (TypeError, ValueError, UserHistory.DoesNotExist):
-            # 非数字 id 在查询期抛 ValueError，与记录不存在统一按 404 处理
+        except UserHistory.DoesNotExist:
             return Response({'error': '浏览历史记录不存在'}, status=status.HTTP_404_NOT_FOUND)

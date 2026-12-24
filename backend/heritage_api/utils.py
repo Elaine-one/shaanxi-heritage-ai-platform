@@ -2,8 +2,46 @@
 通用工具函数模块
 """
 import logging
+import re
 
 logger = logging.getLogger(__name__)
+
+_POSITIVE_INT_ID_PATTERN = re.compile(r'[1-9][0-9]*')
+
+
+def parse_positive_int_id(value):
+    """严格解析正整数 ID，拒绝一切隐式类型转换。
+
+    接受：
+    - 非 bool 的 int 且大于 0（如 ``1``）；
+    - 完全匹配 ``^[1-9][0-9]*$`` 的纯数字字符串（如 ``"1"``）：
+      不允许正负号、空白或前导零。
+
+    拒绝（返回 None）：
+    - bool（``True``/``False``；Python 中 bool 是 int 子类，须显式排除）；
+    - float（含 ``1.0``，不做截断）；
+    - ``None``、空串、非数字字符串、负数、0、``"0"``、``"01"``
+      （前导零语义歧义）；
+    - list/dict/tuple/bytes 等非 int/str 结构；
+    - 超出 Python 整数转换长度上限的纯数字字符串。
+
+    Args:
+        value: 待解析的原始输入值
+
+    Returns:
+        解析后的正整数 int；不符合上述规则时返回 None
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and _POSITIVE_INT_ID_PATTERN.fullmatch(value):
+        try:
+            return int(value)
+        except ValueError:
+            # Python 3.11+ 对超长数字串的 int 转换上限
+            return None
+    return None
 
 
 def format_datetime(dt, format_str='%Y-%m-%d %H:%M'):
