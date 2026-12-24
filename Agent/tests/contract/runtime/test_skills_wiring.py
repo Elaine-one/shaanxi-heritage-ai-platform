@@ -306,46 +306,6 @@ class TestProgressiveDisclosure:
         assert text == ""
 
 
-class TestReportSpecSingleSource:
-    """报告撰写规格的唯一来源是技能资源（属 workflow Skill + template）。
-
- 这是"技能真的被使用"的**确定性**一例：叙述器不是靠模型选中技能，而是必然
- 在执行报告撰写——该流程的规格就该来自技能资源，而不是在提示词模块里另存
- 一份（两份文本必然漂移）。
- """
-
-    def test_report_prompt_renders_the_skill_resource(self):
-        from Agent.prompts.travel_report_v1 import build_report_prompt
-
-        spec = FileSystemSkillLoader().read_resource(
-            "export-preview", "references/report-writing-spec.md",
-        )
-        assert spec.strip()
-        assert spec.strip() in build_report_prompt("骨架"), (
-            "报告提示词必须由技能资源渲染；此处若失败，说明文本又被复制回了提示词模块"
-        )
-
-    def test_missing_spec_fails_closed(self, tmp_path):
-        """技能缺撰写规格 = 报告规格不可知：宁可失败，不静默降级。"""
-        from Agent.prompts import travel_report_v1
-
-        empty_root = tmp_path
-        skill_dir = empty_root / "export-preview"
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text(
-            "---\nname: export-preview\ndescription: 说明足够长足够长足够长足够长"
-            "足够长足够长足够长足够长\n---\n正文\n",
-            encoding="utf-8",
-        )
-        original = travel_report_v1.FileSystemSkillLoader
-        travel_report_v1.FileSystemSkillLoader = lambda: FileSystemSkillLoader(empty_root)
-        try:
-            with pytest.raises(RuntimeError, match="撰写规格缺失"):
-                travel_report_v1._writing_spec()
-        finally:
-            travel_report_v1.FileSystemSkillLoader = original
-
-
 class TestCorePromptSplit:
     """常驻与技能的边界（core = 身份/安全/状态与交互/**工具使用**/边界）。
 

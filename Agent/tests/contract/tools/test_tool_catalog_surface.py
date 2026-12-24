@@ -1,51 +1,14 @@
 # -*- coding: utf-8 -*-
-"""工具目录与辅助阶段分流的装配表面（原 test_guide_builder 的活用例）。
+"""工具目录的装配表面（原 test_guide_builder 的活用例）。
 
 GuideBuilder 已随 退役（组合根 generation_runner=None；模块零生产引用），
-原文件里它的 7 个用例是 false green，已删除；这里只保留仍被生产使用的三组：
-辅助阶段流式分流、延迟工具目录、search_tools。
+原文件里它的 7 个用例是 false green，已删除；这里只保留仍被生产使用的两组：
+延迟工具目录、search_tools。
 """
 import asyncio
 import json
 
 import pytest
-
-class TestAuxiliaryStageHonorsStreamingConfig:
-    """辅助阶段（攻略构建/分日规划/主线选择）必须按 ``LLM_STREAMING`` 分流。
-
- 真机教训：判别式是"有 step 且无 stream 才直接用模型"，而
- ``ProviderRuntimeModel`` 两者都有 → 必然落进 else 分支被二次包装，且
- ``use_streaming=True`` 是**硬编码**的。后果：①``LLM_STREAMING=0`` 在辅助
- 阶段不生效；②``stream()`` 是**直通无重试**的（docstring 明写"不经 step"），
- 于是辅助阶段一次瞬时失败就整段重来。
- """
-
-    def test_dispatch_uses_config_not_method_presence(self):
-        """分流必须看配置，不能看"有没有 stream 方法"。
-
- 生产模型 ``ProviderRuntimeModel`` 同时有 ``step``（含重试链）与
- ``stream``（直通无重试）。若按方法有无分流，它必然落进流式分支。
- """
-        from Agent.runtime.loop.controlled_model_stage import _dispatch_model
-
-        class _Both:
-            async def step(self, request): ...
-            def stream(self, request): ...
-
-        class _StepOnly:
-            async def step(self, request): ...
-
-        # 有 step 的模型：无论 streaming 取什么都直接用（不二次包装）
-        assert _dispatch_model(_Both(), catalog=None, streaming=False) is not None
-        assert _dispatch_model(_StepOnly(), catalog=None, streaming=True) is not None
-
-    def test_streaming_flag_defaults_true_without_env(self, monkeypatch):
-        """无 ``LLM_STREAMING`` 时按缺省 True（与主路径一致）。"""
-        from Agent.runtime.loop.controlled_model_stage import _streaming_enabled
-
-        monkeypatch.delenv("LLM_STREAMING", raising=False)
-        assert _streaming_enabled() is True
-
 
 class TestDeferredToolCatalog:
     """工具延迟加载：低频工具只暴露名字，核心工具常驻。

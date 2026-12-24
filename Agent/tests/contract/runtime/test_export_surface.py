@@ -42,7 +42,6 @@ def test_all_names_sorted_unique(module_path: str) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("module_path", (
     "Agent.runtime.model_provider",
-    "Agent.runtime.loop.controlled_model_stage",
     "Agent.runtime.loop",
     "Agent.runtime",
     "Agent.bootstrap.composition",

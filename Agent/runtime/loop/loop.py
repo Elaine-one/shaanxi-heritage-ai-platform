@@ -60,8 +60,7 @@ __all__ = ["LoopResult", "ControlledLoop"]
 def _kernel():
     """内核惰性导入（反向边：model_provider → loop.model_history → 本包
     __init__ → 本模块；若顶层急切导入 agent_kernel，其 execution 依赖
-    run_context → model_provider 会在首导入时形成环——与既有
-    ``complete_model_stage`` 惰性导出同一约束）。"""
+    run_context → model_provider 会在首导入时形成环）。"""
     from .agent_kernel import KernelContext, build_agent_loop_graph
 
     return KernelContext, build_agent_loop_graph

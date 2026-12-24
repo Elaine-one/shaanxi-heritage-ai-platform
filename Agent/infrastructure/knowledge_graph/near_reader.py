@@ -8,20 +8,7 @@
 
 from __future__ import annotations
 
-__all__ = ["read_near_relations", "read_imported_near_relations", "delete_near_relation"]
-
-
-def read_near_relations(driver) -> dict[tuple[int, int], float | None]:
-    """读出全部 ``(:Heritage)-[:NEAR]->(:Heritage)`` 边，键为 ``(from_id, to_id)``。"""
-    with driver.session() as session:
-        records = session.run(
-            "MATCH (a:Heritage)-[r:NEAR]->(b:Heritage) "
-            "RETURN a.id AS from_id, b.id AS to_id, r.distance_km AS distance_km"
-        )
-        return {
-            (int(record["from_id"]), int(record["to_id"])): record["distance_km"]
-            for record in records
-        }
+__all__ = ["read_imported_near_relations", "delete_near_relation"]
 
 
 def read_imported_near_relations(driver) -> dict[tuple[int, int], float | None]:
