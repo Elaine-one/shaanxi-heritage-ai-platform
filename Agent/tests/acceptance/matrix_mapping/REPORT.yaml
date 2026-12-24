@@ -62,7 +62,7 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 下载 HTML 得到报告正文而非当前页面视图；报告无外链/站内相对资源（无 http(s) 引用、无 img/lightbox），离线打开不破图。
     current: partial
-    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（下载 href 指向 v2 artifact，下载正文含当前报告标题「非遗三日攻略」）；Agent/tests/contract/report/test_simplified_report.py::test_professional_template_is_self_contained_and_retired_template_is_gone（模板无 http(s) 引用、自包含、script 常量）；Agent/tests/contract/report/test_simplified_report.py::test_supplementary_html_escapes_injection_and_hides_internal_terms（注入含 img 被转义、不出现 img 标签）
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（下载 href 指向 v2 artifact，下载正文含当前报告标题「非遗三日攻略」）；Agent/tests/contract/report/test_simplified_report.py::test_professional_template_is_self_contained_and_retired_template_is_gone（模板无 http(s) 引用、自包含、script 常量）；Agent/tests/contract/report/test_simplified_report.py::test_supplementary_html_escapes_injection（注入含 img 被转义、不出现 img 标签）
     note: 原 evidence 引用的 test_report_renderer.py 已随 51f65e5 删除、e2e test_report_download_is_the_report_not_the_current_view 已随 22d3cd8/51f65e5 删除（已核实不存在）；下载正文由 journey 下载 artifact 断言承接，模板自包含/无外部资源由 test_professional_template_is_self_contained_and_retired_template_is_gone 承接；现行报告含高德地图 a 外链（非外部资源加载）且旧 img/lightbox 渲染链退役，原「无 http(s) 引用」口径不再同源，故降 partial
 
   - id: REPORT-09
@@ -70,7 +70,7 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: XSS/注入文本全转义；报告脚本仅为固定常量且 CSP hash 绑定、禁止 storage/network；浏览器 CSP 放行自身脚本、阻断注入脚本，授权不放宽。
     current: partial
-    evidence: Agent/tests/contract/report/test_simplified_report.py::test_render_escapes_model_html_and_fills_template、test_supplementary_html_escapes_injection_and_hides_internal_terms、test_professional_template_is_self_contained_and_retired_template_is_gone；Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_rendering_safety（工作台/简略入口 XSS 载荷零执行）
+    evidence: Agent/tests/contract/report/test_simplified_report.py::test_render_escapes_model_html_and_fills_template、test_supplementary_html_escapes_injection、test_professional_template_is_self_contained_and_retired_template_is_gone；Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_rendering_safety（工作台/简略入口 XSS 载荷零执行）
     note: 原 evidence 引用的 e2e test_report_csp_allows_own_script_and_blocks_injected 与 contract/test_report_renderer.py 已随 51f65e5/22d3cd8 删除、旧注 test_report_evidence.py 已随 22d3cd8 删除（均已核实不存在）；XSS 转义与模板 script/CSP hash 推导由 test_simplified_report.py 现用例承接；浏览器侧 CSP 放行自身/阻断注入与脚本禁 storage/network 无同源用例（test_browser_rendering_safety 只覆盖工作台/简略入口），故降 partial
 
   - id: REPORT-10
