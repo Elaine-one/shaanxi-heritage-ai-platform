@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from heritage_api.models.creation import UserCreation
 from heritage_api.models.forum import ForumPost
-from heritage_api.models import Heritage, UserFavorite
+from heritage_api.models import Heritage, UserFavorite, UserHistory
 
 
 class ForumPostSanitizeTests(TestCase):
@@ -43,9 +43,14 @@ class CreationApiRegressionTests(TestCase):
         )
 
     def test_creation_detail_ok_and_increments_view_count(self):
+        # 详情响应含 view_count 且请求详情使其 +1（测试环境无 Redis，走数据库降级更新）。
+        # news/policy 的完整 view_count 覆盖见 tests/test_news_policy_view_counts.py。
         response = self.client.get(f"/api/creations/{self.work.pk}/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["title"], "回归作品")
+        self.assertEqual(response.json()["view_count"], 1)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.view_count, 1)
 
     def test_owner_can_publish_and_unpublish_own_work(self):
         draft = UserCreation.objects.create(
@@ -78,14 +83,31 @@ class CreationApiRegressionTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_list_supports_hot_featured_and_tag_filters(self):
+        # 后创建的作品在默认 -created_at 排序下必排第一，可用来区分
+        # hot/featured 排序是否真正生效（而非碰巧与默认顺序一致）。
+        newer = UserCreation.objects.create(
+            author=self.user, title="较新作品", description="说明", type="article",
+            status="published", tags=["剪纸"],
+        )
+
+        # hot 排序语义：like_count 降序优先
+        UserCreation.objects.filter(pk=self.work.pk).update(like_count=5)
         hot = self.client.get("/api/creations/?sort=hot&status=published")
         self.assertEqual(hot.status_code, 200)
+        self.assertEqual(hot.json()["results"][0]["id"], self.work.pk)
+
+        # featured 排序语义：is_featured 置顶优先，不受发布时间影响
+        UserCreation.objects.filter(pk=self.work.pk).update(is_featured=True)
         featured = self.client.get("/api/creations/?sort=featured&status=published")
         self.assertEqual(featured.status_code, 200)
+        self.assertEqual(featured.json()["results"][0]["id"], self.work.pk)
+        self.assertIn(newer.pk, [item["id"] for item in featured.json()["results"]])
+
         tagged = self.client.get("/api/creations/?tag=皮影")
         self.assertEqual(tagged.status_code, 200)
         ids = [item["id"] for item in tagged.json()["results"]]
-        self.assertIn(self.work.pk, ids)
+        # 仅"回归作品"带"皮影"标签，按标签过滤后应精确命中
+        self.assertEqual(ids, [self.work.pk])
 
     def test_my_favorites_returns_favorited_creations(self):
         from heritage_api.models.creation import CreationFavorite
@@ -97,9 +119,12 @@ class CreationApiRegressionTests(TestCase):
         self.assertEqual([row["id"] for row in rows], [self.work.pk])
 
     def test_analytics_export_and_user_stats(self):
+        from heritage_api.models.creation import CreationLike
+        CreationLike.objects.create(user=self.user, creation=self.work)
         analytics = self.client.get("/api/analytics/?range=7")
         self.assertEqual(analytics.status_code, 200)
-        self.assertIn("interactions", analytics.json())
+        # 关键数值断言：该用户仅有这一条点赞互动，无评论、无分享
+        self.assertEqual(analytics.json()["interactions"], {"likes": 1, "comments": 0, "shares": 0})
 
         export = self.client.post("/api/export-data/")
         self.assertEqual(export.status_code, 200)
@@ -108,7 +133,11 @@ class CreationApiRegressionTests(TestCase):
 
         stats = self.client.get("/api/user/stats/")
         self.assertEqual(stats.status_code, 200)
-        self.assertIn("favorites_count", stats.json())
+        stats_data = stats.json()
+        self.assertEqual(stats_data["favorites_count"], 0)
+        self.assertEqual(stats_data["comments_count"], 0)
+        self.assertEqual(stats_data["following_count"], 0)
+        self.assertEqual(stats_data["followers_count"], 0)
 
 
 class FavoriteContractRegressionTests(TestCase):
@@ -133,3 +162,46 @@ class FavoriteContractRegressionTests(TestCase):
         data = response.json()
         rows = data.get("results", data) if isinstance(data, dict) else data
         self.assertEqual(rows[0]["heritage"]["id"], self.heritage.pk)
+
+
+class HistoryRemoveContractTests(TestCase):
+    """浏览历史删除契约：非法/不存在的 heritage_id 统一 404，不抛 500。"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="history-user", password="test-only")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.heritage = Heritage.objects.create(
+            name="测试项目", category="传统技艺", level="国家级", region="西安市",
+            description="说明", history="历史",
+        )
+        self.other_heritage = Heritage.objects.create(
+            name="另一项目", category="传统戏剧", level="省级", region="咸阳市",
+            description="说明", history="历史",
+        )
+        UserHistory.objects.create(user=self.user, heritage=self.heritage)
+
+    def test_remove_with_non_numeric_id_returns_404(self):
+        response = self.client.delete(
+            "/api/history/remove/", {"heritage_id": "abc"}, format="json"
+        )
+        self.assertEqual(response.status_code, 404, response.content)
+
+    def test_remove_with_unknown_id_returns_404_and_keeps_existing_record(self):
+        response = self.client.delete(
+            "/api/history/remove/", {"heritage_id": self.other_heritage.pk}, format="json"
+        )
+        self.assertEqual(response.status_code, 404, response.content)
+        # 未命中的删除不得误删既有记录
+        self.assertTrue(
+            UserHistory.objects.filter(user=self.user, heritage=self.heritage).exists()
+        )
+
+    def test_remove_existing_record_returns_200_and_deletes(self):
+        response = self.client.delete(
+            "/api/history/remove/", {"heritage_id": self.heritage.pk}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(
+            UserHistory.objects.filter(user=self.user, heritage=self.heritage).exists()
+        )
