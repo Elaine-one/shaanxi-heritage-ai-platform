@@ -7,15 +7,20 @@ import re
 logger = logging.getLogger(__name__)
 
 _POSITIVE_INT_ID_PATTERN = re.compile(r'[1-9][0-9]*')
+# heritage_api 模型主键均为 BigAutoField（64 位有符号）；django.contrib.auth.User
+# 主键为 AutoField（32 位）。本函数统一服务所有 ID 参数，按最宽字段取上界，
+# 即 MySQL BIGINT / SQLite INTEGER 可表示的最大正整数；超出后在 SQLite/驱动层
+# 会触发 OverflowError，须在此处直接拒绝。
+_MAX_POSITIVE_INT_ID = 2**63 - 1
 
 
 def parse_positive_int_id(value):
-    """严格解析正整数 ID，拒绝一切隐式类型转换。
+    """严格解析正整数 ID，拒绝一切隐式类型转换与越界值。
 
     接受：
-    - 非 bool 的 int 且大于 0（如 ``1``）；
-    - 完全匹配 ``^[1-9][0-9]*$`` 的纯数字字符串（如 ``"1"``）：
-      不允许正负号、空白或前导零。
+    - 非 bool 的 int 且 ``0 < value <= 2**63 - 1``（如 ``1``）；
+    - 完全匹配 ``^[1-9][0-9]*$`` 的纯数字字符串（如 ``"1"``）且解析值
+      不超过 ``2**63 - 1``：不允许正负号、空白或前导零。
 
     拒绝（返回 None）：
     - bool（``True``/``False``；Python 中 bool 是 int 子类，须显式排除）；
@@ -23,7 +28,8 @@ def parse_positive_int_id(value):
     - ``None``、空串、非数字字符串、负数、0、``"0"``、``"01"``
       （前导零语义歧义）；
     - list/dict/tuple/bytes 等非 int/str 结构；
-    - 超出 Python 整数转换长度上限的纯数字字符串。
+    - 超出数据库有符号 64 位整数上界 ``2**63 - 1`` 的 int/数字串，以及
+      超出 Python 整数转换长度上限的纯数字字符串。
 
     Args:
         value: 待解析的原始输入值
@@ -34,13 +40,14 @@ def parse_positive_int_id(value):
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value if value > 0 else None
+        return value if 0 < value <= _MAX_POSITIVE_INT_ID else None
     if isinstance(value, str) and _POSITIVE_INT_ID_PATTERN.fullmatch(value):
         try:
-            return int(value)
+            parsed = int(value)
         except ValueError:
             # Python 3.11+ 对超长数字串的 int 转换上限
             return None
+        return parsed if parsed <= _MAX_POSITIVE_INT_ID else None
     return None
 
 

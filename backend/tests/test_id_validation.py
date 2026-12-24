@@ -51,6 +51,22 @@ class ParsePositiveIntIdTests(SimpleTestCase):
     def test_rejects_overlong_digit_string_without_raising(self):
         self.assertIsNone(parse_positive_int_id("9" * 5000))
 
+    def test_accepts_signed_64_bit_upper_bound(self):
+        upper = 2**63 - 1
+        for value in (upper, str(upper)):
+            with self.subTest(value=value):
+                parsed = parse_positive_int_id(value)
+                self.assertEqual(parsed, upper)
+                self.assertIs(type(parsed), int)
+
+    def test_rejects_ids_above_signed_64_bit_upper_bound(self):
+        upper = 2**63 - 1
+        for value in (
+            upper + 1, str(upper + 1), 10**100, str(10**100), "9" * 100,
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(parse_positive_int_id(value))
+
 
 class HistoryIdValidationTests(TestCase):
     def setUp(self):
@@ -141,6 +157,22 @@ class HistoryIdValidationTests(TestCase):
         self.assertEqual(response.status_code, 404, response.content)
         self.assertEqual(self._snapshot(), before)
 
+    def test_add_and_remove_reject_oversized_ids_without_500(self):
+        before = self._snapshot()
+        for value in (10**100, str(10**100), "9" * 100):
+            with self.subTest(action="add", value=value):
+                response = self.client.post(
+                    "/api/history/add/", {"heritage_id": value}, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn("error", response.json())
+                self.assertEqual(self._snapshot(), before)
+            with self.subTest(action="remove", value=value):
+                response = self.client.delete(
+                    "/api/history/remove/", {"heritage_id": value}, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn("error", response.json())
+                self.assertEqual(self._snapshot(), before)
+
 
 class FavoriteIdValidationTests(TestCase):
     def setUp(self):
@@ -197,6 +229,17 @@ class FavoriteIdValidationTests(TestCase):
             "/api/favorites/remove/", {"heritage_id": 2}, format="json")
         self.assertEqual(response.status_code, 404, response.content)
         self.assertEqual(self._snapshot(), before)
+
+    def test_add_and_remove_reject_oversized_ids_without_500(self):
+        before = self._snapshot()
+        for value in (10**100, str(10**100), "9" * 100):
+            for url in ("/api/favorites/add/", "/api/favorites/remove/"):
+                with self.subTest(url=url, value=value):
+                    response = self.client.post(
+                        url, {"heritage_id": value}, format="json")
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertIn("error", response.json())
+                    self.assertEqual(self._snapshot(), before)
 
     def test_check_rejects_non_strict_query_ids(self):
         before = self._snapshot()
@@ -316,6 +359,22 @@ class CreationIdValidationTests(TestCase):
             user=self.owner, creation=self.work_one, content="合法评论").exists())
         self.work_one.refresh_from_db()
         self.assertEqual(self.work_one.comment_count, 1)
+
+    def test_toggle_record_and_comment_endpoints_reject_oversized_ids(self):
+        before = self._snapshot()
+        calls = [
+            ("/api/creation-likes/toggle/", {}),
+            ("/api/creation-favorites/toggle/", {}),
+            ("/api/creation-history/record_view/", {}),
+            ("/api/creation-comments/", {"content": "不应创建评论"}),
+        ]
+        for url, extra in calls:
+            for value in (10**100, str(10**100), "9" * 100):
+                with self.subTest(url=url, value=value):
+                    response = self.client.post(
+                        url, {"creation_id": value, **extra}, format="json")
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(self._snapshot(), before)
 
     def test_check_endpoints_reject_non_strict_query_ids(self):
         before = self._snapshot()
