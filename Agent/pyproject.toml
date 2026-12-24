@@ -32,6 +32,7 @@ dependencies = [
 knowledge = [
     "chromadb>=0.4",
     "sentence-transformers>=2.2",
+    "torch>=2.15,<2.16",
 ]
 
 [dependency-groups]
@@ -46,3 +47,14 @@ dev = [
 # The service runs from the source tree; ``python -m Agent...`` with the
 # repository root as working directory (also in the container).
 package = false
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+# 本地 BGE 嵌入只使用 CPU 推理（见 knowledge/indexes/bge_embedding.py）；从
+# PyTorch CPU 索引解析 torch，避免 Linux 上 PyPI wheel 传递带入 CUDA 运行库
+# 依赖。
+torch = [{ index = "pytorch-cpu" }]
