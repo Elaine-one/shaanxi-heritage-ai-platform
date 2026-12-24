@@ -2,8 +2,8 @@
 FROM python:3.11-slim
 
 # Knowledge retrieval (local BGE + Chroma) is part of the product; it pulls a
-# large CPU torch stack. Set INSTALL_KNOWLEDGE=0 only for a slim, retrieval-off
-# image.
+# large torch stack (on Linux the default PyPI wheels bring NVIDIA CUDA runtime
+# dependencies). Set INSTALL_KNOWLEDGE=0 only for a slim, retrieval-off image.
 ARG INSTALL_KNOWLEDGE=1
 
 # uv from PyPI (avoids a second registry dependency during builds).

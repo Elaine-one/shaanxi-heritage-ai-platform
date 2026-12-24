@@ -144,7 +144,7 @@
         }
     });
 
-    /** 获取地图统计数据 */
+    /** 获取地图统计数据（后端暂无对应端点：可达时返回 JSON 404 并原样传给 callback；仅网络或解析异常时回调 null）。 */
     function loadMapStatistics(callback) {
         fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/statistics/`)
             .then(response => response.json())
