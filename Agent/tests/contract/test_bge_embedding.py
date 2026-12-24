@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """本地 BGE 语义嵌入 provider 契约测试（用户选型 bge-small-zh）。
 
-固化事实（批次验收条件）：
+锁定事实：
 - ``LocalBgeEmbeddingProvider`` 是当前唯一声明
  ``production_semantic_embedding = True`` 的真实语义嵌入实现；仅当真实
  本地模型成功加载且冒烟编码通过后实例才存在；
@@ -11,7 +11,7 @@
 - 同一输入 embedding 逐位确定（批量与单条同路径）；维度稳定（512）、
  输出 L2 归一化、全有限值；空/纯空白输入显式拒绝；超长输入安全截断；
 - 工厂接线：五键配置构造本地 BGE provider → 再创建 Chroma（配置失败
- 零持久化副作用）；注入与 env 双源拒绝；hashing/未标记仍被 C5.1 校验
+ 零持久化副作用）；注入与 env 双源拒绝；hashing/未标记仍被生产级校验
  拒绝；
 - synthetic 中文语义检索（互不混淆的测试夹具语料）：真实 BGE 排序把
  语义相关条目排高于无关条目，且与 hashing 字面替身的排序不同——
@@ -123,7 +123,7 @@ def _kb_env(persist_dir, *, model_path=_MODEL_DIR):
 
 class TestLocalBgeProvider:
     async def test_production_marker_declared(self, bge):
-        """生产标记为 True 且经 C5.1 校验（真实加载成功后实例才存在）。"""
+        """生产标记为 True 且通过生产级校验（真实加载成功后实例才存在）。"""
         assert LocalBgeEmbeddingProvider.production_semantic_embedding is True
         assert bge.production_semantic_embedding is True
         assert has_production_marker(bge, PRODUCTION_EMBEDDING_MARKER) is True
@@ -227,7 +227,7 @@ class TestBgeFactoryWiring:
         assert isinstance(retriever, CorpusKnowledgeRetriever)
         assert isinstance(retriever._index, ChromaVectorIndex)
         assert retriever.production_semantic_embedding is True
-        require_production_knowledge_retrieval(retriever)  # C5.1 两关通过
+        require_production_knowledge_retrieval(retriever)  # 两道生产级校验通过
         retriever._embedding.close()  # 释放本测试构造的模型
 
     async def test_three_key_env_with_injected_bge(self, tmp_path, bge):
@@ -271,7 +271,7 @@ class TestBgeFactoryWiring:
         assert not list(tmp_path.iterdir())
 
     async def test_hashing_stub_still_rejected(self, tmp_path):
-        """C5.1 边界不回归：hashing 替身经注入路径仍被拒绝。"""
+        """生产级校验边界不回归：hashing 替身经注入路径仍被拒绝。"""
         env = {
             "AGENT_KB_BACKEND": "chroma",
             "AGENT_KB_PERSIST_DIR": str(tmp_path),

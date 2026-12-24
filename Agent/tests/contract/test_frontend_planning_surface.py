@@ -14,7 +14,7 @@
 
  追加：个人中心简略入口为**纯对话**（无面板、无接管分支），完整
 工作台是独立整页（无站点 header/nav/footer、高度不寄生外壳）、卡片一次
-一张、草稿界面只在右栏快照（ 起；此前是对话面板顶部的草稿条）。
+一张、草稿界面只在右栏快照。
 
 文件路径以测试文件位置反推仓库根，不依赖工作目录。
 """
@@ -156,9 +156,9 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
  """
     workbench = _read(WORKBENCH_HTML)
     profile = _read(PROFILE_HTML)
-    # #6：对话取消与发送合并成同一个按钮（GPT 做法，同一位置只
-    # 换图标）。取消入口不再是独立元素，断言随之改为「发送键存在且不再有
-    # 第二个取消钮 + 停止态由 JS 切换 + 取消端点仍被调用」。
+    # 对话取消与发送合并成同一个按钮：同一位置只换图标，取消入口
+    # 不再是独立元素。断言锁「发送键存在且不再有第二个取消钮 +
+    # 停止态由 JS 切换 + 取消端点仍被调用」。
     assert 'id="send-button"' in workbench, "工作台缺发送按钮"
     assert 'cancel-run-button' not in workbench, (
         "工作台仍有独立的对话取消按钮（已合并进发送键）"
@@ -239,8 +239,8 @@ def test_c16_fixed_copy_vocabulary_present():
  "页面委托 + 共享模块持有全部终态码文案"。
  """
     workbench = _read(WORKBENCH_JS)
-    # #6：工作台的取消与发送合并成同一颗钮，该按钮的用户可见
-    # 文案由「取消生成」变为「停止生成」（title/aria-label）；「取消生成」
+    # 工作台的取消与发送合并成同一颗钮，该按钮的用户可见
+    # 文案是「停止生成」（title/aria-label）；「取消生成」
     # 在工作台只剩规划面板那个按钮，文案在 HTML 不在本 JS 里。
     for copy in ("正在取消…", "正在回复…",
                  "连接中断，正在重连…", "请先登录后再使用智能规划",
@@ -320,7 +320,7 @@ def test_c39_dead_frontend_preference_state_removed():
     assert "function favoriteChip(" not in source
 
 
-def test_c71_manual_save_flow_is_retired_and_report_card_present():
+def test_manual_save_flow_is_retired_and_report_card_present():
     """ §7 迁移：旧"预览 + 一次最终保存"前端链退役；报告卡承载
  查看/更新/下载，更新经 typed action，不由前端注入保存文字。"""
     source = _read(PLANNING_JS)
@@ -461,8 +461,8 @@ def test_c38_welcome_has_chat_example_not_service_activation():
     assert 'data-prompt="我想规划一次陕西非遗旅行' in html
     assert "startPlanningFromEntry" not in _read(WORKBENCH_JS)
     for path in (WORKBENCH_HTML, PROFILE_HTML):
-        # 只锁"接入了交互组件"，不锁具体 ?v= 版本串——版本号随批次递进
-        # （/ 起多次升版），钉死会每次升版误红。
+        # 只锁"接入了交互组件"，不锁具体 ?v= 版本串——版本串会随资源
+        # 升版变化，钉死会每次升版误红。
         assert "components/agent-interaction.js?v=" in _read(path)
 
 REPORTS_CSS = FRONTEND / "css" / "pages" / "planning-reports.css"
@@ -470,7 +470,7 @@ WORKBENCH_SHEETS = (WORKBENCH_CSS, PLANNING_CSS, REPORTS_CSS)
 
 
 def test_c19_workbench_does_not_load_site_shell_stylesheet():
-    """独立整页不加载站点外壳样式表（ 的实际生效口径）。
+    """独立整页不加载站点外壳样式表（工作台页的实际生效口径）。
 
  ``css/base/common.css`` 是站点首页样式表，其 ``main`` 元素规则
  （``padding: 20px 20px 40px``、``flex`` + ``align-items: center``、
@@ -825,7 +825,7 @@ def test_free_text_interaction_keeps_a_send_action_in_the_composer():
     assert "$('planning-compact-input').disabled = false;" in compact
 
 
-def test_c71_working_plan_is_rendered_as_the_right_panel_candidate():
+def test_working_plan_is_rendered_as_the_right_panel_candidate():
     """工作稿就是候选：右侧快照必须逐日展示，而不是只有“候选已就绪”状态。"""
     source = _read(PLANNING_JS)
     assert "state.workingPlan" in source

@@ -368,7 +368,7 @@ class TestCorePromptSplit:
     def test_core_tells_the_model_how_to_get_workflow_sop(self):
         """常驻提示词必须说明技能正文的取用方式。
 
- 真机教训：常驻提示词写着"按本轮注入的对应流程说明执行"，
+ 真实教训：常驻提示词写着"按本轮注入的对应流程说明执行"，
  但技能正文**没有任何自动注入路径**——唯一入口是模型主动调 `load_skill`，
  而常驻提示词**零次提到它**。模型据此可能认为 SOP 已在上下文而不去取，
  或以为无事可做。
@@ -384,7 +384,7 @@ class TestCorePromptSplit:
         )
 
     def test_core_pins_the_answer_language(self):
-        """回复语言必须显式约束：真机里模型用英文回中间说明。
+        """回复语言必须显式约束：真实运行中模型曾用英文回中间说明。
 
  提示词全程中文但**从未要求用中文回复**，模型（DeepSeek）在工具调用前
  的说明句用了英文，用户在对话流里直接看到 "I'll start by reviewing..."。
@@ -396,9 +396,9 @@ class TestCorePromptSplit:
         assert "简体中文" in core, "常驻提示词未约束回复语言"
 
     def test_core_bans_internal_identifiers_in_user_facing_text(self):
-        """P-C：常驻提示词必须禁止正文复述内部编号/系统词汇。
+        """常驻提示词必须禁止正文复述内部编号/系统词汇。
 
- 真机里模型把 heritage-22、草稿编号、"知识库/图谱"写进了面向用户的
+ 模型曾把 heritage-22、草稿编号、"知识库/图谱"写进面向用户的
  回复——内部定位词汇不该让用户看到（来源明细由界面"参考来源"承载）。
  """
         from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
@@ -409,9 +409,9 @@ class TestCorePromptSplit:
         )
 
     def test_core_pins_answer_structure_rules(self):
-        """/常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
+        """常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
 
- 真机缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
+ 真实缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
  以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
  正文。前端已有兜底修复，但根因侧要靠这里压住。
  """

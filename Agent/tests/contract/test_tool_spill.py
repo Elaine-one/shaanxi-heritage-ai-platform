@@ -86,7 +86,7 @@ class TestApplyToolSpill:
         outgoing = apply_tool_spill(_stub_rt(store), _stub_ctx(), [captured])
         preview = outgoing[0].content
         assert isinstance(preview, dict)
-        # 组二审核 -8：record_id 保留在结构化字段，后续结算的
+        # record_id 保留在结构化字段，后续结算的
         # research_record_id 链不断（省略注仍能引用回读凭据）
         assert preview["record_id"] == "rec-9f"
         assert "read_thread_research" in preview["preview"]
@@ -128,7 +128,7 @@ class TestApplyToolSpill:
             f"tool_{index}" for index in range(8))
 
     def test_read_tools_are_exempt(self, tmp_path):
-        """组二审核 -1：读取类工具豁免——读回通道本身不得被二次 spill。"""
+        """读取类工具豁免——读回通道本身不得被二次 spill。"""
         store = _store(tmp_path)
         from Agent.runtime.loop.agent_kernel.spill import SPILL_EXEMPT_TOOLS
 
@@ -141,7 +141,7 @@ class TestApplyToolSpill:
         assert not (store.root / "t1").exists()
 
     def test_capture_preview_mid_window_no_tail_duplication(self, tmp_path):
-        """组二第三轮 -3：capture 预览中窗（原文 ≤ head+tail）给全文 +
+        """capture 预览中窗（原文 ≤ head+tail）给全文 +
  指引，不切尾窗（与 SpillStore 预览口径同型）。"""
         from Agent.runtime.checkpointing.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
 
@@ -276,7 +276,7 @@ class TestKernelSettlementMount:
 
 
 class TestReadBackChain:
-    """组二审核 -1 端到端：spill → read_spill 读回 → 全文进模型视图、
+    """端到端：spill → read_spill 读回 → 全文进模型视图、
  文件数不增长（读回结果不再被二次 spill）。"""
 
     def test_spill_then_read_back_returns_full_content_once(self, tmp_path):
@@ -337,7 +337,7 @@ class TestReadBackChain:
 
 
 class TestStoreFactory:
-    """组二审核 -7：threshold=0 = 关闭 → 组合根不构造 store。"""
+    """threshold=0 = 关闭 → 组合根不构造 store。"""
 
     def test_zero_threshold_builds_none(self):
         from Agent.core.contracts import for_testing as _ft
@@ -351,7 +351,7 @@ class TestStoreFactory:
 
 
 class TestLoadSkillRescue:
-    """组二审核 -8：大技能正文经内核后仍被 _skills 资产区救援。"""
+    """大技能正文经内核后仍被 _skills 资产区救援。"""
 
     def test_large_skill_body_reaches_assets_not_spill(self, tmp_path):
         store = _store(tmp_path)
@@ -399,7 +399,7 @@ class TestLoadSkillRescue:
         assert body not in str(projection.model_history)
 
     def test_oversized_skill_body_stays_readable_in_history(self, tmp_path):
-        """组二审核 -8 收尾：预算外技能正文不落盘、不谎报 manifest、
+        """收尾：预算外技能正文不落盘、不谎报 manifest、
  保留在历史可读（无条件 stub 会让它在两处同时消失）。"""
         store = _store(tmp_path)
         body = "技能正文" * 4000  # 16k 字符（超出 skill_tokens=8000）

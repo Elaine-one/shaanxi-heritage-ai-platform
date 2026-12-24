@@ -196,7 +196,7 @@ def _yaml_scalar(value: str) -> str:
 
 def render_yaml(entries: list[MatrixEntry]) -> str:
     lines = [
-        "# T5-0 / 8.0.1 生成物：248 业务矩阵 ID 映射（**勿手工编辑**）。",
+        "# 生成物：248 业务矩阵 ID 映射（**勿手工编辑**）。",
         "# 重新生成：python -m Agent.tests.acceptance.build_matrix_map",
         "# 来源：《攻略交付与工具可靠性-测试矩阵.md》（只取合成化描述，已脱敏）。",
         "version: 1",

@@ -394,13 +394,13 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
 
 
 @pytest.mark.parametrize("left,right,expected", [
-    # 同一地点的不同行政区写法（本轮 ACCEPT2 真实冲突）
+    # 同一地点的不同行政区写法（真实冲突案例）
     ("西安", "西安市", "same"),
     ("西安市雁塔区", "陕西省西安市雁塔区", "same"),
     ("宝鸡市陇县", "陕西省宝鸡市陇县", "same"),
     ("西安市", "陕西省西安市", "same"),
     ("咸阳市", "咸阳", "same"),
-    # 行政区前缀 + 自然名（复审指出的过严回归）
+    # 行政区前缀 + 自然名（匹配过严的回归案例）
     ("陕西省西安市碑林区城墙", "西安城墙", "same"),
     ("陕西省渭南市韩城市韩城古城", "韩城古城", "same"),
     # 上下级范围：城市 ⊃ 区县/POI，省 ⊃ 市
@@ -408,7 +408,7 @@ def test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodgin
     ("宝鸡市", "宝鸡青铜器博物院", "contains"),
     # 省名与市名之间没有显式行政归属：不猜测（由 provider 行政区证据判定）
     ("陕西省", "西安市", "unknown"),
-    # 同名异地的行政区（复审指出的过宽）
+    # 同名异地的行政区（匹配过宽的回归案例）
     ("北京市朝阳区", "长春市朝阳区", "different"),
     ("兰州市城关区", "拉萨市城关区", "different"),
     ("宝鸡市凤翔区", "宝鸡市陈仓区", "different"),

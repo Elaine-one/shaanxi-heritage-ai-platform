@@ -155,7 +155,7 @@ class TestApiE2EContextCapabilityBinding:
             "HTTP 启动的 Run 模型输入未经 ContextAssembler"
         assert request.context.thread_id == tid
         assert "当前问题" in request.context.ordered_text
-        # （ 修正批次）同 Thread 授权历史正文经 resolver 进入模型输入
+        # 同 Thread 授权历史正文经 resolver 进入模型输入
         assert "历史正文标记" in request.context.ordered_text
         assert request.allowed_tools == ("echo",)
 

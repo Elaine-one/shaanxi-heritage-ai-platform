@@ -63,7 +63,7 @@ entries:
     assertion: 模型参数不能覆盖注入身份，伪造 actor/越权 owner 在执行与持久化边界拒绝
     current: covered
     evidence: Agent/tests/contract/test_runtime_tools.py::TestExecutionContextInjection::test_model_arguments_cannot_override_injected_identity；Agent/tests/contract/test_agent_tools.py::TestUpdateDraftTool::test_owner_boundary_rejects_foreign_actor；Agent/tests/contract/test_planning_agent_state.py::test_forged_identity_arguments_are_rejected_and_tool_never_runs
-    note: 跨线程证据隔离由 test_b04_third_round.py::TestThreadOwnerIsolation 承接
+    note: 跨线程证据隔离由 test_context_knowledge_boundaries.py 承接
   - id: CORE-10
     carrier: contract
     target: Agent/tests/contract/test_amap_mcp_thin_tools.py

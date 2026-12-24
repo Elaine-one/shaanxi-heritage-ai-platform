@@ -391,7 +391,7 @@ class TestModelResponseCompat:
 
 
 class TestProbeRelease:
-    """组三审核 -1：半开探针被非 provider 异常退出时必须释放，
+    """半开探针被非 provider 异常退出时必须释放，
  否则熔断器永久 half_open、全部流量降级、进程级不可自愈。"""
 
     def test_abandon_probe_releases_marker(self):
@@ -433,13 +433,13 @@ class TestProbeRelease:
 
 
 class TestDegradeBudgetAndClock:
-    """组三审核 -1/-2/-3：降级路径的时间窗口、预算门、限流器。"""
+    """降级路径的时间窗口、预算门与限流器。"""
 
     def test_degraded_call_shrinks_remaining_window(self):
-        """-1：降级调用把主模型已耗时从次模型窗口扣减。
+        """降级调用把主模型已耗时从次模型窗口扣减。
 
  用捕获型次模型断言**真实传给次模型的** remaining 小于原始窗口、
- 且随主模型耗时缩短（此前用例自算扣减值、对逻辑零覆盖）。
+ 且随主模型耗时缩短（不在测试内自算扣减值，否则对扣减逻辑零覆盖）。
  """
         from dataclasses import replace as _replace
 

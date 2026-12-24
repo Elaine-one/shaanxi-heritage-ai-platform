@@ -192,7 +192,7 @@ class TestSkillRescue:
 
 
 class TestAbandonedReservationAccounting:
-    """组二审核 -9/-9：模型步记账与 provider charged 口径闭合。
+    """模型步记账与 provider charged 口径闭合。
 
  provider 返回的 ``token_usage = accounting.charged`` 已含其内部重试的
  全部净成本（reserve 即入 charged）——内核只在**跨 handler 失败边界**
@@ -319,13 +319,13 @@ class TestAbandonedReservationAccounting:
         # 首步账目对象被放弃：预留结转一次；重试步 charged=103。
         # total = failed_reserve + 103（两步净成本），恰补一次不双计。
         assert final["total_tokens"] == failed_reserve + 103
-        # 组二审核 -10：force 压缩的 checkpoint 随 Command 落账。
+        # force 压缩的 checkpoint 随 Command 落账。
         assert final["conversation_context_checkpoint"].get(
             "force_compacted") is True
 
 
 class TestReceiptRehydrationShape:
-    """组二审核 -14：事件载荷形态可直接喂回收据（resume 后首个模型步
+    """事件载荷形态可直接喂回收据（resume 后首个模型步
  的再水化路径）。"""
 
     def test_model_usage_event_payload_round_trips(self):

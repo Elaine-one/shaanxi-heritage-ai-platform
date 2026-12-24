@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Transcript 内容解析边界（TranscriptContextResolver）反例测试。
 
- 修正批次：锁定 ``OwnerBoundTranscriptResolver`` 的 fail-closed
+ 锁定 ``OwnerBoundTranscriptResolver`` 的 fail-closed
 语义——同 Thread 同 owner 显式引用才可解析正文；跨 Thread/跨 owner/
 伪造/不存在/重复/缺失/非法结构/仓储故障一律统一安全错误，不泄露
 受保护 ID 或正文；唯一真相源仍是 TranscriptRepository。

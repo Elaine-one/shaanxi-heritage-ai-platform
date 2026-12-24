@@ -143,7 +143,7 @@ class TestDirectValidation:
 
 
 class TestLoopDetectStringKeyAndCrossField:
-    """组二审核 -6/-16/overrides 环境链与基准阈值跨字段校验。"""
+    """overrides 环境链与基准阈值跨字段校验。"""
 
     _REQUIRED = {
         "AGENT_RUN_MAX_MODEL_STEPS": "35",

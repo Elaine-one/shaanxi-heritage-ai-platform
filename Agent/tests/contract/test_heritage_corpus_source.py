@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """heritage_db 只读语料源契约测试（allow-list/边界/预览/合成 e2e）。
 
-固化事实（批次验收条件）：
+锁定事实：
 
 - allow-list 边界：MySQL 抽取路径仅执行显式列清单 SELECT（无 ``*``、
  表名唯一且为登记表）、information_schema 列查询**参数化**；连接默认
@@ -16,9 +16,9 @@
  （``unfreeze_json`` 后可序列化）；
 - 预览纯函数与确定：同合成行集重复预览 manifest hash/字节数/chunk 数/
  聚合统计逐位一致（与抽取时间无关）；占位许可口径 ``manifest_bytes``
- 为 ``None``（fail-closed），确认许可后字节可产出且经 C5.4
- ``preview_manifest`` 对齐；许可门空白/超长拒绝；
-- 合成端到端（零真实库、零正式索引）：业务行 → 候选 manifest → C5.4
+ 为 ``None``（fail-closed），确认许可后字节可产出且经
+ ``preview_manifest`` 语料预检管线对齐；许可门空白/超长拒绝；
+- 合成端到端（零真实库、零正式索引）：业务行 → 候选 manifest → 语料
  预检 → 内存索引 → 发布 → 检索 evidence 回指 heritage_id 与
  provenance（corpus/revision/source/heritage_id）；scope fail-closed；
 - 版本与失效语义（合成）：更新/删除 → 新 manifest hash → 新 revision
@@ -449,7 +449,7 @@ class TestPreviewDeterminismAndLicenseGate:
         assert hashlib.sha256(confirmed.manifest_bytes).hexdigest() == (
             confirmed.manifest_hash
         )
-        # 与 C5.4 预检管线对齐
+        # 与语料预检管线对齐
         checked = preview_manifest(
             confirmed.manifest_bytes, corpus_id="heritage-c6-contract"
         )
@@ -504,7 +504,7 @@ class TestPreviewDeterminismAndLicenseGate:
         assert preview.stats.counted_rows == 3
 
 
-# ---- 合成端到端：业务行 → manifest → C5.4 管线 → 检索回指 ------------------
+# ---- 合成端到端：业务行 → manifest → 语料预检管线 → 检索回指 ------------------
 
 
 def _service() -> tuple[CorpusIngestionService, InMemoryCorpusRevisionStore, dict]:

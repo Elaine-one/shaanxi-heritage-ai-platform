@@ -9,7 +9,7 @@
  物理隔离边界；``ChromaVectorIndex`` 构造期已拒绝该路径）；
  本地存档存在时严格校验（**目录缺失则 skip**）：存档属于本地数据资产，不随
  公开仓库分发；公开/干净环境没有该目录是预期状态，不应阻塞测试。
-- **已知写入事实（ 只读排查结论）**：运行
+- **已知写入事实（只读排查结论）**：运行
  ``Agent/tests/evaluation/test_memory_evaluation.py::TestL3Stability``
  的两个用例会经 ``MemoryCoordinator()`` → ``get_vector_store()`` 以
  ``chromadb.PersistentClient`` 打开旧库——每次打开向 ``acquire_write``
@@ -23,7 +23,8 @@
 - 隔离规则：canonical 默认回归门为显式目录命令（``pytest Agent/tests/unit
  Agent/tests/api Agent/tests/contract``，不含
  evaluation）；``pytest Agent/tests``（全门）**会**触发上述 evaluation
- 写入——全门运行不属于零触碰口径，运行前后指纹对比见批次文档记录。
+ 写入——全门运行不属于零触碰口径；如需全门运行，运行前后需另行
+ 比对指纹确认无其他写入。
 """
 
 from __future__ import annotations

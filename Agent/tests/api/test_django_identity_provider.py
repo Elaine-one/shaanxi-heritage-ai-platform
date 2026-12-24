@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""``DjangoSessionIdentityProvider`` 转发与响应映射测试（；安全修正后契约）。
+"""``DjangoSessionIdentityProvider`` 转发与响应映射测试（当前安全契约）。
 
 以 httpx ``MockTransport`` 模拟 Django 内部验证 endpoint
 （``/api/agent-auth/verify/``），验证生产 provider 的行为契约：
 
-- 认证顺序（安全修正后）：所有请求先以 **GET** 验证 session；session 无效
+- 认证顺序：所有请求先以 **GET** 验证 session；session 无效
  （401）→ 直接终止，**不再发起 CSRF 调用**；session 有效且方法 unsafe →
  再以 **POST** 执行 Django 真实 CSRF 校验；safe 方法仅一次 GET；
 - 转发白名单：只转发 ``Cookie``/``X-CSRFToken``/``Origin``/``Referer``
- 四个头（Origin/Referer 供 Django CSRF 来源校验——修正前这两个头被丢弃，
- 反例在本类锁定）；绝不转发 ``X-Actor-User-Id``/``Authorization``/Host/
+ 四个头（Origin/Referer 供 Django CSRF 来源校验，丢弃即来源校验
+ 失效——反例在本类锁定）；绝不转发 ``X-Actor-User-Id``/``Authorization``/Host/
  其他任何自声明身份或"内部可信"头；
 - 响应映射（两段一致）：200+``user_id`` → ``ActorIdentity``（int 归一化
  为 str）；401 → ``UNAUTHENTICATED``；403 → ``CSRF_FAILURE``；其他状态/

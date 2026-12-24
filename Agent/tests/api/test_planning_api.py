@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""规划草稿 API 全链路契约测试（；canonical ``/api/v1/planning``）。
+"""规划草稿 API 全链路契约测试（canonical ``/api/v1/planning``）。
 
 以显式注入构建 app（与既有 API 测试同一身份替身/harness 替身），追加：
 
@@ -888,7 +888,7 @@ class TestPatchDraft:
 
 
 class TestSelectionClearingEndToEnd:
-    """取消全部手动勾选（空数组全量替换）端到端（ 修正）。
+    """取消全部手动勾选（空数组全量替换）端到端。
 
  缺陷回归背景：旧实现领域层以空序列真假值代替业务语义，提交
  ``selected_heritage_ids: []`` 后旧手动勾选被保留，且同一项目同时
@@ -1064,7 +1064,7 @@ class _SlowModel:
 
 
 class TestActiveRunEndpoint:
-    """GET /threads/{thread_id}/runs/active（ 刷新恢复基础）。"""
+    """GET /threads/{thread_id}/runs/active（前端刷新恢复基础）。"""
 
     def _start_run(self, client, thread_id, user_id="u1"):
         r = client.post(

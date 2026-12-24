@@ -18,8 +18,8 @@ def test_mid_text_internal_vocabulary_is_replaced():
 
 
 def test_leading_process_narration_is_dropped():
-    """：正文首句是「我先读取规划说明和你的收藏…」，
- 属于内部过程而非回答，用户明确反馈这是问题。"""
+    """正文首句是「我先读取规划说明和你的收藏…」这类内部过程叙述时
+ 整体丢弃——过程叙述不是回答，不得进入用户可见正文。"""
     text = redact_visible_text(
         "我先读取规划说明和你的收藏，再把行程排成可讨论的当前行程。\n\n"
         "## 三天行程已排好")
@@ -41,7 +41,7 @@ def test_real_machine_narration_phrasing_is_dropped():
 
 
 def test_same_chunk_remainder_after_narration_is_kept():
-    """对抗审核 -1：首句与后文落在同一块时，后文不得被吞。"""
+    """首句叙述与后文落在同一块时，后文不得被吞。"""
     redactor = VisibleTextRedactor()
     out = redactor.feed("我先看看条件。好的，三天可行，")
     out += redactor.feed("第一天去兵马俑。")
@@ -57,7 +57,7 @@ def test_non_streamed_multi_sentence_narration_keeps_body():
 
 
 def test_decimal_and_url_are_not_split_as_sentence_end():
-    """对抗审核 -1：半角句点不能腰斩小数/URL/缩写。"""
+    """半角句点不能腰斩小数/URL/缩写。"""
     assert redact_visible_text(
         "我先查一下，全程大约 3.5 小时。以下是安排：") == "以下是安排："
     assert redact_visible_text(

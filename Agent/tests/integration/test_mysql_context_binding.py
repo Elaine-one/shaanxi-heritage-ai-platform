@@ -5,8 +5,8 @@
 证明目标（如实边界）：
 - 经 MySQL 全持久化 owner（runs/transcript/threads）执行的 Run，模型收到的
  ``ModelRequest.context`` 由 ContextAssembler 组装（canonical 引用 + 同
- Thread 授权窗口正文—— 修正批次起； 起正文经精确读取
- 协议按显式 ID 集合取数，窗口外正文不进入模型输入），``allowed_tools``
+ Thread 授权窗口正文——窗口正文经精确读取协议按显式 ID 集合取数，
+ 窗口外正文不进入模型输入），``allowed_tools``
  来自 ToolCatalog capability 过滤；
 - 组装依赖异常时 Run 落统一 FAILED（VALIDATION_ERROR 固定文案），模型从未
  被调用，无部分 assistant Transcript 写入。
@@ -227,7 +227,7 @@ class TestMySqlContextCapabilityBinding:
         assert request.context is not None, "持久化路径模型输入未经组装"
         assert request.context.thread_id == tid
         assert "当前问题" in request.context.ordered_text
-        # （ 修正批次）同 Thread 授权历史正文经 resolver 进入模型输入
+        # 同 Thread 授权历史正文经 resolver 进入模型输入
         assert "历史正文标记" in request.context.ordered_text
         assert request.allowed_tools == ("echo",)
         assert model.steps_taken == 1

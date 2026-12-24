@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """问答来源引用投影（``sources`` 事件）契约测试。
 
-固化事实（批次验收条件）：
+锁定事实：
 
 - ``build_sources_payload`` 为**具名字段构造**（禁止按键过滤 provenance）：
  输出键集恰为白名单封闭子集——``source_type``/``heritage_id``（None 时

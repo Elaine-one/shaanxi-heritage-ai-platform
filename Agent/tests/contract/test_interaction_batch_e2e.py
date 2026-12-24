@@ -203,7 +203,7 @@ class TestFacadeBatchResume:
 
 
 class TestToolRoundRecoveryGuard:
-    """-7 / -N3（审核）：批量答案不得与工具轮恢复混用（否则静默丢弃）。"""
+    """批量答案不得与工具轮恢复混用（否则静默丢弃）。"""
 
     def test_resume_answers_with_restore_tool_round_rejected(self):
         from Agent.runtime.loop.loop import ControlledLoop

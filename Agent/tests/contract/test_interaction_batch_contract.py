@@ -294,10 +294,10 @@ class TestGuards:
 
 
 class TestReviewP1P2Fixes:
-    """ 审核整改（-1/-2/-3/-6）回归锁定。"""
+    """交互批次契约锁定：刷新恢复载荷字段 / strip 查重 / 假值 options 拒绝。"""
 
     def test_whitespace_variant_ids_are_duplicates(self):
-        """-3：查重用 strip 后 id——"a" 与 "a " 必须判重复。
+        """查重用 strip 后 id——"a" 与 "a " 必须判重复。
 
  未修时二者都通过、归一化后撞成同一 id，答案配对恒失败形成
  "永久不可答"交互。
@@ -308,7 +308,7 @@ class TestReviewP1P2Fixes:
         assert exc.value.reason == "question_id_duplicated"
 
     def test_falsy_options_are_rejected_not_zeroed(self):
-        """-6：options 为假值（""/0/False）不得静默当归零。"""
+        """options 为假值（""/0/False）不得静默当归零。"""
         for bad in ("", 0, False):
             with pytest.raises(InteractionAnswersInvalid) as exc:
                 normalize_questions([{"id": "q1", "prompt": "x",
@@ -316,7 +316,7 @@ class TestReviewP1P2Fixes:
             assert exc.value.reason == "question_options_invalid"
 
     def test_pending_interaction_brief_carries_questions_and_field(self):
-        """-1：刷新恢复载荷必须携带 questions/field（否则退化为单题卡、
+        """刷新恢复载荷必须携带 questions/field（否则退化为单题卡、
  用户按单题作答被整批拒绝 → 永久不可答）。"""
         from Agent.api_v1.schemas import PendingInteractionBrief
 

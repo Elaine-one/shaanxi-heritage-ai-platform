@@ -58,7 +58,7 @@ async def test_first_write_rejects_empty_revision_and_accepts_null(composition):
     [{"day_index": 1, "kind": "transport", "title": "未给两端的跨城移动"}],
     [{"day_index": 1, "kind": "poi", "title": "越过当天结束", "start_time": "23:30", "duration_minutes": 120}],
 ])
-async def test_c71_structurally_invalid_activity_proposal_has_no_revision(composition, activities):
+async def test_structurally_invalid_activity_proposal_has_no_revision(composition, activities):
     """CONS-02/03/05: regression oracle written before replacing the old path."""
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
@@ -1026,7 +1026,7 @@ def test_route_place_identity_rejects_city_versus_its_station():
     assert same_route_place("钟楼", "鼓楼") is False
     assert same_route_place("华清宫", "华清池") is False
     assert same_route_place("咸阳市", "咸阳") is True
-    # 同园区分支/不同门：路线数据不能跨段复用（对抗审核 -2）
+    # 同园区分支/不同门：路线数据不能跨段复用
     assert same_route_place("大雁塔南广场", "大雁塔北广场") is False
     assert same_route_place("陕西历史博物馆", "陕西历史博物馆(秦汉馆)") is False
     assert same_route_place("西安城墙(朝阳门)", "西安城墙(永宁门)") is False

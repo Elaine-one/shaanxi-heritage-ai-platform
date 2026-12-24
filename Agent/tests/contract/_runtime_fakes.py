@@ -142,7 +142,7 @@ def tool_call(call_id: str, name: str, **arguments: Any) -> ToolCallRequest:
 
 
 class SeededTranscriptContext:
-    """seed 同 Thread 授权历史并暴露接线好的 resolver（ 修正批次）。
+    """seed 同 Thread 授权历史并暴露接线好的 resolver。
 
  正文唯一真相源是 InMemory Transcript 仓储（owner 实现的真实路径）；
  ``refs`` 与已追加消息一一对应，供 ``ContextRequest.recent_window_refs``

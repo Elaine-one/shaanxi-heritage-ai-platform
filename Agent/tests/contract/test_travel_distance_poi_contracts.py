@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """真实路网测距与 POI 检索契约测试。
 
-覆盖（对应批次验证要求）：
+覆盖：
 
 - ``DistanceMeasurement``：测距口径受控词表、方向口径显式、数值形态与
  非负、``confirmed``/``unavailable`` 的互斥守卫、直线口径不得带时长；

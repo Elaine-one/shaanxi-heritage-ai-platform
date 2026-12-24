@@ -73,5 +73,5 @@ entries:
     target: Agent/tests/acceptance/run_scenario.py
     assertion: 每个启用工具与全旅程对照审计：清单无漏项，错误/耗时/用量可追溯，敏感值不进导出证据
     current: partial
-    evidence: run_scenario 全程捕获 /api/ 请求落盘（api-log.json，temp/live-browser/）；用量侧 contract/test_c71_spend_quota.py 7 项 + 隔离库逐 call_id 终态重算对拍（ACT-14，2,088,803 tokens 实测）；check_provider.py 自检不打印密钥值
+    evidence: run_scenario 全程捕获 /api/ 请求落盘（api-log.json，temp/live-browser/）；用量侧 contract/test_quota_spend_boundary.py 7 项 + 隔离库逐 call_id 终态重算对拍（ACT-14，2,088,803 tokens 实测）；check_provider.py 自检不打印密钥值
     note: 「每启用工具无漏项」的旅程级对照审计步骤未固化（api-log 只记 HTTP 层，工具级清单需从 Run 事件对账）；敏感值不进证据有口径无旅程级断言

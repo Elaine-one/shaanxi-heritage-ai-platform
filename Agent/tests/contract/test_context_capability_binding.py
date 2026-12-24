@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """canonical Harness 上下文与能力接线契约测试。
 
-固化事实（批次验收条件； 修正批次更新第一条并新增窗口边界）：
+锁定事实：
 - 同一 Thread、同一 owner 的授权窗口历史正文经 TranscriptContextResolver
  以受预算控制的形态进入模型输入（带 role/sequence/message_id
  provenance），ordered context 不含跨 Thread 正文；
@@ -101,7 +101,7 @@ def _wired_harness(
     permission_provider=None,
     deps_overrides=None,
 ):
-    """装配接线完成的最小内存 Harness（ 语义）。"""
+    """装配接线完成的最小内存 Harness。"""
     model = model or FakeModel([ModelResponse(content="回答", done=True)])
     executor = ToolExecutor(tools or [], default_timeout_seconds=10)
     thread_repo = InMemoryThreadRepository()
@@ -429,7 +429,7 @@ class TestRunContextWiring:
         assert request.context.thread_id == tid
         text = request.context.ordered_text
         assert "当前问题" in text                       # USER_INPUT
-        # （ 修正批次）同 Thread 授权窗口正文以受控形态进入模型输入
+        # 同 Thread 授权窗口正文以受控形态进入模型输入
         assert "历史正文" in text
         assert "user (seq=" in text                     # role/sequence provenance
         assert request.allowed_tools == ("echo",)
@@ -622,7 +622,7 @@ class TestAssemblyFailClosed:
         assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
         assert "组装失败" in snapshot.error_message
         # 无部分写入：没有 assistant 正文；失败通知是 system 事实行，
-        # 刷新后仍能看到本轮未完成（ 失败痕迹）。
+        # 刷新后仍能看到本轮未完成的失败痕迹。
         messages = tr.list_messages(tid)
         assert [m.role for m in messages] == [MessageRole.USER, MessageRole.SYSTEM]
         assert messages[-1].provenance["kind"] == "run_failure"
@@ -683,7 +683,7 @@ class TestAssemblyFailClosed:
         assert isinstance(output, ContextOutput)
 
 
-# ── Run 级窗口边界（ 修正批次） ───────────────────────────────────
+# ── Run 级窗口边界 ───────────────────────────────────
 
 
 class _FailingWindowResolver:

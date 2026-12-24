@@ -215,7 +215,7 @@ def test_fatal_tool_error_stops_the_run():
 
 
 def test_recovery_reject_helper_marks_stage_foreign_calls():
-    """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则（-1 回归）。"""
+    """恢复批次的 scheduled 调用与 planner 共用同一拒绝规则。"""
     from Agent.runtime.loop.agent_kernel.steps import _reject_disallowed_calls
     from Agent.runtime.models.model import ToolCallRequest
 

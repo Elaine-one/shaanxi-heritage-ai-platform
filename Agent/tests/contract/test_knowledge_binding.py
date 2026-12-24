@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Run 期知识检索接线契约测试（正式规格 §7.3 失败三态）。
 
-固化事实（批次验收条件）：
+锁定事实：
 - 三态①：检索器未装配（None）→ evidence 留空、Run 正常完成；空输入跳过
  检索（不调用检索）；
 - 三态②：检索器调用异常 / 返回非 RetrievalResult / evidence 结构非法
@@ -357,7 +357,7 @@ class TestPolicyKnowledgeGate:
         assert result == ()
 
     async def test_policy_disabled_with_retriever_skips_retrieval(self):
-        """ 修正：策略显式关闭时即使检索器在位也跳过装配期检索。
+        """策略显式关闭时即使检索器在位也跳过装配期检索。
 
  真机缺陷：检索器在位即无条件检索，default 工作台（策略 False）对
  任意消息（含规划闲聊）都投影弱相关 sources；ask_user 恢复还以答案

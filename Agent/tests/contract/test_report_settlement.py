@@ -183,7 +183,7 @@ def _summary(operation):
 @pytest.mark.parametrize("status", ["open", "failed", "cancelled", "incomplete"])
 def test_summary_does_not_invent_an_old_report_without_a_pointer(status):
     summary = _summary(_operation(status=status))
-    # 2026-11-08 措辞：报告→攻略。负向守卫锁"无指针不得宣称旧报告可看"。
+    # 用户可见措辞用「攻略」（非「报告」）。负向守卫锁"无指针不得宣称旧报告可看"。
     assert "上一份攻略仍可查看" not in summary
     assert "上一份报告仍可查看" not in summary
 

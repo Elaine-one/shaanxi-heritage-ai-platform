@@ -198,9 +198,9 @@ def test_authenticated_snapshot_filters_private_entries_and_failure_is_explicit(
 def test_guidance_builds_working_plan_before_report_declaration():
     """每步 guidance 只承载状态；工作流指令归核心指令/技能（单一来源）。
 
-    旧 guidance 写死"先用 edit_working_draft 形成工作稿"——在报告任务里与
-    阶段工具面直接矛盾（契约审计 2026-11-03 C1）。工作流规则已移回核心指令
-    与 export-preview 技能；guidance 只保留状态与交付边界。
+    guidance 不得写死"先用 edit_working_draft 形成工作稿"——在报告任务里
+    与阶段工具面直接矛盾。工作流规则由核心指令与 export-preview 技能
+    承担；guidance 只保留状态与交付边界。
     """
     store = FakeDraftStore()
     create(store, {"departure_location": "西安", "travel_days": 7})

@@ -212,11 +212,11 @@ def test_mutation_scope_guards_are_generic_and_do_not_run_conflicting_writes():
     assert not called and len(model.requests[1].pending_tool_results) == 2
 
 
-# ── 2026-10-24 第四轮：真实失败回归（反复研究不生成报告） ─────────────────
+# ── 真实失败回归：反复研究不生成报告 ─────────────────────────────────────
 #
-# 证据 run 24fe22df（卡片入口，400,000 预算、17 个模型步、60 次工具调用、
-# 53 次相同参数重复检索、0 次工作稿修改、0 次发布）与 run 53d10095（自然
-# 语言入口，普通段 12 万预算在报告任务激活前耗尽）。以下用例证明失败行为
+# 证据运行记录 24fe22df（卡片入口）：400,000 预算、17 个模型步、60 次工具调用、
+# 53 次相同参数重复检索、0 次工作稿修改、0 次发布；运行记录 53d10095（自然
+# 语言入口）的普通段 12 万预算在报告任务激活前耗尽。以下用例证明失败行为
 # 得到纠正，而不是让假模型照固定顺序返回成功。
 
 _RECORD = {"research_record_status": {"status": "persisted",
@@ -273,7 +273,7 @@ def test_task_without_draft_or_publish_progress_gets_one_sterile_round_note():
 
 
 def test_planning_turn_without_task_gets_sterile_note_after_research_only():
-    """2026-10-27 真实现场：普通规划轮没有报告任务，模型只查不落稿直到预算耗尽。
+    """真实失败场景：普通规划轮没有报告任务，模型只查不落稿直到预算耗尽。
 
     规划工具（读/改工作稿）成功用过之后，本轮已有工作稿交付义务，
     「连续只有检索」提示必须同样生效；提示不要求生成报告。
@@ -304,7 +304,7 @@ def test_planning_turn_without_task_gets_sterile_note_after_research_only():
 
 
 def test_planning_turn_without_revision_is_pushed_to_draft_before_more_research():
-    """2026-10-27 真实现场：模型查完所有候选详情才想起落稿，预算已耗尽。
+    """真实失败场景：模型查完所有候选详情才想起落稿，预算已耗尽。
 
     工作稿读出的真实返回没有 working_revision_id 时，应在第 2 轮之后
     提示「先落稿、再补细节」，每 Run 一次；已有版本时不再提示。

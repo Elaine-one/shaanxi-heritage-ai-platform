@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""真实旅行 Provider adapter 契约测试（-E；httpx MockTransport）。
+"""真实旅行 Provider adapter 契约测试（httpx MockTransport）。
 
 覆盖：成功路径 / 超时 / 429 / 5xx / 非 JSON / 缺字段 / 无效坐标 / 取消
 穿透 / aclose 幂等（不关外部 client）/ 配置 fail-closed（全缺=未装配、
@@ -101,7 +101,7 @@ class TestProviderConfig:
             })
 
 
-# ── 高德 MCP 配置（；纯增量能力，无"二选一"） ─────────────────────
+# ── 高德 MCP 配置（纯增量能力，无"二选一"） ─────────────────────
 
 _MCP_ENDPOINT = "https://mcp.amap.com/mcp"
 
@@ -354,7 +354,7 @@ class TestAmapGeocodingAdapter:
         assert len(resolution.candidates) == 2
 
     def test_same_name_district_candidates_resolve_to_city(self):
-        # 真实 ACCEPT2 候选形状：「西安」既可能是陕西省西安市，也可能是
+        # 真实候选形状：「西安」既可能是陕西省西安市，也可能是
         # 黑龙江/吉林的同名市辖区。地级市候选唯一可判定，不该整体判歧义。
         payload = {
             "status": "1", "count": "3",
@@ -738,7 +738,7 @@ class TestAmapRouteAdapter:
         assert calls["n"] == 1
 
 
-# ── 交通可达性 adapter（；TransitProvider 生产实现） ──────────────
+# ── 交通可达性 adapter（TransitProvider 生产实现） ──────────────
 
 def _transit_payload(transits: list) -> dict:
     return {"status": "1", "route": {"transits": transits}}

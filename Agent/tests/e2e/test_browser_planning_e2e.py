@@ -500,7 +500,7 @@ def test_browser_planning_full_journey(e2e_env):
                 {credentials: 'include'});
             return await response.json();
         }""", page.evaluate("() => window.__c71Debug.activeThreadId()"))
-        # 回归锁（集成审查 ）：saved 响应的 pending_count 必须真的
+        # 回归锁：saved 响应的 pending_count 必须真的
         # 计算出来（该分支曾因遗留的 if False 调试开关而不可达）。
         # 已知案例：假模型的三天计划有 1 条未测量交通 findings；
         # 它是服务端核实状态、不需用户动作，按新口径不计数，故为 0。
@@ -937,7 +937,7 @@ def test_browser_interaction_suspend_resume(e2e_env):
         + "\n".join(f"{item} {name}: {detail}" for item, name, _, detail in failures)
     )
 
-# ── 二次审核：断流后的活跃 Run 管理与两入口状态 ────────────────────
+# ── 断流后的活跃 Run 管理与两入口状态 ────────────────────
 
 _SLOW_TRIGGER = "断流测试：慢回答"
 _VERY_SLOW_TRIGGER = "断流测试：很慢回答"
@@ -1474,9 +1474,9 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
  覆盖：
  1. 一次中断渲染 N 题（3 题：2 题可选+自由输入、1 题仅限选项）；
  2. 逐题校验：缺答不提交并提示（禁止默认作答）；
- 3. **中途刷新**后仍重建为多题卡（ 审核 -1 回归——刷新丢 questions
- 会退化为单题卡、用户按单题作答被整批拒绝形成永久不可答）；
- 4. 主输入框逐条回复（ 审核 -2 回归——批量卡缺 answer() 会 TypeError）；
+ 3. **中途刷新**后仍重建为多题卡（刷新丢 questions 会退化为单题卡、
+ 用户按单题作答被整批拒绝形成永久不可答）；
+ 4. 主输入框逐条回复（批卡须暴露 answer()：缺失会 TypeError）；
  5. 统一提交 → 一次 resume 提交 answers[] → 终态正文。
  """
     context = e2e_env["context"]
@@ -1535,7 +1535,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert items.nth(2).locator(".agent-question-custom-input").count() == 0
             return "3 题按定义渲染；单题分步；仅限选项题无「其他」入口"
 
-        record("T3-①", "批量卡渲染 N 题（选项/自由输入入口/仅选项）",
+        record("①", "批量卡渲染 N 题（选项/自由输入入口/仅选项）",
                check_batch_renders)
 
         # ── 二 逐题校验：缺答不能提交 ──────────────────────────────
@@ -1560,10 +1560,10 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert "还有 2 题未答" in (progress or ""), progress
             return "可自由向后切换；最后一题缺答时提交禁用并提示缺口；零 resume"
 
-        record("T3-②", "逐题校验：缺答不可提交（禁止默认作答）",
+        record("②", "逐题校验：缺答不可提交（禁止默认作答）",
                check_missing_answer_blocked)
 
-        # ── 三 中途刷新：仍是多题卡（-1 回归） ────────────────────
+        # ── 三 中途刷新：仍是多题卡 ────────────────────
         def check_refresh_keeps_batch():
             page.reload(wait_until="commit")
             page.wait_for_function(
@@ -1571,7 +1571,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                 timeout=30000)
             page.wait_for_selector(".agent-question", timeout=15000)
             assert page.locator(".agent-question.is-batch").count() == 1, (
-                "刷新后退化为单题卡（T3 P1-1 回归：questions 未随 "
+                "刷新后退化为单题卡（questions 未随 "
                 "pending_interaction 返回）")
             assert page.locator(".agent-batch-item").count() == 3
             step_text = page.locator(
@@ -1589,10 +1589,10 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert page.locator(".agent-batch-item").count() == 3
             return "刷新后仍为 3 题批量卡并恢复草稿题号（runs/active 携带 questions）"
 
-        record("T3-③", "中途刷新：重建为多题卡（P1-1 回归）",
+        record("③", "中途刷新：重建为多题卡（多题状态保持回归）",
                check_refresh_keeps_batch)
 
-        # ── 四 Ask 卡唯一输入所有权（-2 回归） ──────────────────────
+        # ── 四 Ask 卡唯一输入所有权 ─────────────────────────────────
         def check_main_input_fills_first_unanswered():
             # 待回答时普通输入框隐藏，Ask 卡输入框是唯一输入入口；
             # 在卡片内填写当前题后按 Enter 前进到下一题，且不误提交。
@@ -1609,7 +1609,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
             assert len(resume_posts()) == 0, "填写当前题不应直接提交"
             return "Ask 卡输入框唯一入口；填写当前题按 Enter 前进且未误提交"
 
-        record("T3-④", "Ask 卡唯一输入所有权（P1-2 回归）",
+        record("④", "Ask 卡唯一输入所有权（主输入框不抢占批卡）",
                check_main_input_fills_first_unanswered)
 
         # ── 五 统一提交 → answers[] → 终态 ─────────────────────────
@@ -1677,7 +1677,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                 f"{[(i, n['role'], n['text'][:12]) for i, n in enumerate(nodes)]}")
             return "统一提交 1 次 answers[]；答案合并气泡位于最终回复之前；终态正文正确"
 
-        record("T3-⑤", "统一提交：answers[] 互斥载荷 + 终态",
+        record("⑤", "统一提交：answers[] 互斥载荷 + 终态",
                check_batch_submit)
 
         # ── 六 刷新后回看逐题勾选（回归锁：合并展示不得把
@@ -1711,7 +1711,7 @@ def test_browser_batch_questions_render_refresh_and_submit(e2e_env):
                 f"合并文本不得成为单个勾选项：{marks}")
             return "刷新后逐题勾选正确；合并文本未挤占逐题映射"
 
-        record("T3-⑥", "刷新后回看逐题勾选（question_id 映射回归锁）",
+        record("⑥", "刷新后回看逐题勾选（question_id 映射回归锁）",
                check_refresh_lookup_marks)
 
 

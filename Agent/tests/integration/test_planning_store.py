@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``MySqlPlanningDraftStore`` MySQL 集成测试（；v6 表）。
+"""``MySqlPlanningDraftStore`` MySQL 集成测试（v6 表）。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （缺环境变量时整体 skip，默认回归门不依赖 MySQL）。

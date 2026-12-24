@@ -166,7 +166,7 @@ class TestKernelOverflowRetry:
 
 
 class TestProductionWrapperChain:
-    """组二审核 -1：force 通道必须贯通生产 wrapper（PlanningStateModel
+    """force 通道必须贯通生产 wrapper（PlanningStateModel
  → ConversationContextModel），否则超窗恢复在生产装配下 TypeError。"""
 
     def test_planning_state_model_forwards_force(self):
@@ -194,7 +194,7 @@ class TestProductionWrapperChain:
         """内核调用的最外层 prepare_context(force=True) 逐层贯通：
  PlanningStateModel（本文件上例）→ ConversationContextModel（
  既有契约）→ RunContextManager。任何一层断链都会在生产装配下
- TypeError（组二审核 -1）。"""
+ TypeError。"""
         import inspect
 
         from Agent.runtime.session.conversation_context import ConversationContextModel

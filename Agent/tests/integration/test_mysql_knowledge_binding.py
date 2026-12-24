@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-""" MySQL 集成：persistent Harness（真实 heritage_agent_v1 库）的
+"""MySQL 集成：persistent Harness（真实 heritage_agent_v1 库）的
 Run 同样接入新版独立知识检索——synthetic corpus 经内存索引检索出的
 evidence 进入模型上下文（KNOWLEDGE 段带 provenance），检索失败按三态②
 安全 FAILED（KNOWLEDGE_DEGRADED 固定文案），问答 Profile 白名单经持久化
@@ -7,7 +7,7 @@ evidence 进入模型上下文（KNOWLEDGE 段带 provenance），检索失败�
 
 零触碰核验：迁移账本与代码迁移全集一致且库中不存在任何 knowledge 相关
 新表（知识索引正文不落 heritage_agent_v1——独立语料库经显式配置指向
-独立路径；C5.4 登记的 kb_* 语料元数据表为独立批次有意 DDL，不在本口径）。
+独立路径；kb_* 语料元数据表属于独立语料库的有意设计，不在本口径）。
 
 安全边界与既有 MySQL 集成测试一致：精确等于 ``heritage_agent_v1`` 库、
 随机前缀、结束定向 DELETE、绝不 TRUNCATE/DROP/ALTER。
@@ -389,8 +389,8 @@ class TestMySqlBgeKnowledgeBinding:
 class TestSchemaUnchanged:
     def test_migration_ledger_untouched_and_no_knowledge_tables(self, comps):
         """授权库账本核验：schema_migrations 与代码迁移全集一致（零伪造、
- 零缺漏）；库中无 knowledge 字样表（知识索引正文不落库；C5.4 的
- kb_* 语料元数据表为独立批次有意登记，不在本断言口径内）。"""
+ 零缺漏）；库中无 knowledge 字样表（知识索引正文不落库；kb_* 语料
+ 元数据表为独立语料库的有意设计，不在本断言口径内）。"""
         from Agent.infrastructure.persistence.schema import MIGRATIONS
 
         with comps.pool.connection() as conn:

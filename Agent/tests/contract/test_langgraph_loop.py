@@ -292,7 +292,7 @@ class TestWallClockAcrossPause:
 
         result = asyncio.run(_scenario())
         assert result.status is RunStatus.FAILED
-        # 模型步数是**执行上限**，不是"Run 已结束"——真机诊断曾被旧码误导
+        # 模型步数是**执行上限**，不是"Run 已结束"——诊断时曾因旧码误判
         assert result.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert model.steps_taken == 2  # 上限在恢复后的第 3 步生效
 
@@ -695,7 +695,7 @@ class TestSegmentBudget:
 class TestToolFailureNudge:
     """ 工具失败止损：同一工具连续失败 3 次才提示换方式。
 
- 真机事故：高德 QPS 被打满后模型并行重试 6 次，整轮拖到 92 秒被
+ 真实事故：高德 QPS 被打满后模型并行重试 6 次，整轮拖到 92 秒被
  provider 拒绝。工具本身允许多次调用（路线按段查），所以不硬禁，
  只在连续失败达到阈值时注入一次系统提示，成功一次即清零。
  """

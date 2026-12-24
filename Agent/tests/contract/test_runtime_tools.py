@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工具生命周期测试（正式规格 §7.2 / / P-TOOL-01）。
+"""工具生命周期测试（正式规格 §7.2）。
 
 覆盖：availability、timeout、retryable、input schema 最小校验、tool_call_id
 关联、乱序结果、并行工具、错误归一化；不使用真实工具。

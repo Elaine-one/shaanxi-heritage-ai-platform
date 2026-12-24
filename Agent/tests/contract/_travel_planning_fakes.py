@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""旅行规划契约测试替身（-D）：fake provider / planner / renderer。
+"""旅行规划契约测试替身：fake provider / planner / renderer。
 
 仅测试使用；不含任何真实网络、真实密钥、真实地图/天气/交通厂商 SDK。
 行为由 ``behavior`` 参数确定性驱动（成功/超时/降级/不可用窗口），用于

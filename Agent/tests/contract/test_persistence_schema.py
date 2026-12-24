@@ -156,7 +156,7 @@ class TestForwardSafety:
         "ALTER TABLE artifacts DROP INDEX uq_artifact_revision_format; DROP TABLE plans",
         "DROP INDEX uq_artifact_revision_format ON artifacts",
     ])
-    def test_c71_constraint_replacement_does_not_allow_any_other_drop(self, sql):
+    def test_constraint_replacement_does_not_allow_any_other_drop(self, sql):
         with pytest.raises(SchemaMigrationError):
             _assert_forward_safe([sql])
 

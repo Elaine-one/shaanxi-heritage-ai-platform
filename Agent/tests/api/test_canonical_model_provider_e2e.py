@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 端到端接线测试（；全 Mock 零真实网络）。
+"""canonical 模型 provider 端到端接线测试（全 Mock 零真实网络）。
 
 链路：canonical API → Session 认证 → Thread/Run → Context（含授权同 Thread
 Transcript 正文）+ Knowledge evidence → allowed tools → ``ProviderRuntimeModel``

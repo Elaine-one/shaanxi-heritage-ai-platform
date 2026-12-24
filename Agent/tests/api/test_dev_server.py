@@ -9,19 +9,13 @@ MySQL 全链路已由 integration e2e 覆盖，本文件不连真实数据库/Dj
 create_app 失败释放组合根与客户端、main 生命周期（先解析端口再装配、
 uvicorn 抛错仍清理、原始异常不掩盖）、幂等退出清理。
 
- 扩展（异步资源生命周期修复）：C3.6 曾把"运行中事件循环内
-同步关闭跳过、client 未关闭"误当成正确行为（``test_skips_sync_close_
-inside_running_loop`` 断言 closed=False 通过）——该错误契约已删除。
-现契约：同步入口在运行 loop 内**零资源 fail-closed**（创建任何资源
-之前拒绝）；异步入口 ``build_dev_composition_async`` 装配失败时局部
-client 在函数内真正关闭（不依赖调用方取得未返回的局部对象）；异步
-清理 ``close_dev_composition_async`` 幂等且无 pending task 残留。
+ 异步资源生命周期：同步入口在运行 loop 内**零资源 fail-closed**
+（创建任何资源之前拒绝）；异步入口 ``build_dev_composition_async``
+装配失败时局部 client 在函数内真正关闭（不依赖调用方取得未返回的
+局部对象）；异步清理 ``close_dev_composition_async`` 幂等且无
+pending task 残留。
 
-.1 扩展（同步清理入口收紧）：C3.7 曾把"loop 内误用同步
-``close_dev_composition`` → 组合根已关闭 + client 未关闭 + stderr
-警告后正常返回"的半完成状态断言为通过（``test_sync_close_inside_
-loop_reports_without_masking``）——仍属"未真正关闭 client 却表面
-成功"的错误契约，已删除。现契约：同步 close 在 loop 内**零部分清理
+ 同步清理入口收紧：同步 close 在 loop 内**零部分清理
 fail-closed**（执行任何清理之前直接抛出，两资源均未触碰），调用方
 随后经 ``await close_dev_composition_async(...)`` 在同一循环内真正
 完成清理；异步清理部分失败隔离（一资源失败另一资源仍实际关闭）。
@@ -90,7 +84,7 @@ class TestLoadModelFactory:
 
 
 class TestLoadDevTravelGeneration:
-    """旅行生成能力工厂解析（-E；缺省 None = 能力未装配）。"""
+    """旅行生成能力工厂解析（缺省 None = 能力未装配）。"""
 
     def test_unset_returns_none(self):
         assert dev_server._load_dev_travel_generation({}) is None
@@ -475,7 +469,7 @@ class TestBuildDevComposition:
 
 
 class TestDevPublishedKnowledgeConfig:
-    """C8：本地已发布 corpus 必须显式三键装配，不扫描或回退旧索引。"""
+    """本地已发布 corpus 必须显式三键装配，不扫描或回退旧索引。"""
 
     def test_absent_knowledge_config_means_capability_absent(self):
         assert dev_server._load_dev_knowledge_retrieval_factory({}) is None
@@ -545,7 +539,7 @@ class _FakeComposition:
 
     deps = object()
     # 组合根形状：dev 入口装配后读取 persistence.planning_store 填充
-    # update_draft 的惰性存储引用（ 二期）。
+    # update_draft 的惰性存储引用。
     persistence = SimpleNamespace(planning_store=None)
 
     def __init__(self, calls=None):

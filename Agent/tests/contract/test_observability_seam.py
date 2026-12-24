@@ -3,7 +3,7 @@
 
 固化 ``StructuredLogSink`` 协议形状与 ``NoopStructuredLogSink`` 空实现
 语义：默认注入零副作用、关联标识只经显式参数传入、词表级别可用。
-生产埋点与真实 provider 属独立后续批次（07-未来计划），本文件只锁接缝。
+生产埋点与真实 provider 的实装不在本文件范围，这里只锁接缝。
 """
 
 import pytest

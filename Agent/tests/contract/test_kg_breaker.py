@@ -173,7 +173,7 @@ class TestConfig:
 
 
 class TestProbeCancellationRelease:
-    """-N1（ 审核）：超时/取消必须释放半开探针。
+    """超时/取消必须释放半开探针。
 
  ToolExecutor 以 asyncio.timeout 包工具调用（图谱 descriptor 15s）；
  挂起型不可达被取消时抛 CancelledError（BaseException），若不释放探针，
@@ -201,7 +201,7 @@ class TestProbeCancellationRelease:
 
 
 class TestAutoRetirementWiring:
-    """-N0（ 审核）：自动退休必须在异步装配入口真正启动。"""
+    """自动退休必须在异步装配入口真正启动。"""
 
     def test_dev_server_async_entry_starts_scheduler(self):
         import inspect

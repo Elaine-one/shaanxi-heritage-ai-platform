@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """运维语料脚本 Chroma 入口的隔离行为测试（测试替身，零触碰真实旧库）。
 
-固化事实（对应外部审查的实际复现）：
+固化事实（真实缺陷复现）：
 
 - ``sync_heritage_corpus._chroma_client`` 是脚本内全部 Chroma 直接访问
   （_index_count 只读探测 / _remove_index 删除）的唯一客户端建立入口，

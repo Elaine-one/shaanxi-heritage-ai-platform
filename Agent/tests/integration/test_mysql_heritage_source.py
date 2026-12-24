@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """heritage_db 只读 integration 检查（真实库；只读；零写入）。
 
-边界与口径（批次验收条件）：
+边界与口径：
 
 - 仅通过 ``open_read_only_heritage_connection`` 建立连接：连接即设置并
  校验 session 只读事务模式（服务器强制，该连接任何写入/DDL 均报错）；

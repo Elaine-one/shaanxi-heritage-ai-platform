@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """语料版本管理 MySQL 集成测试（v5 ``kb_*`` 表 + 独立 Chroma）。
 
-覆盖（批次验收条件）：
+覆盖：
 - v5 迁移账本（[1..5] 已应用、幂等重放空、kb_* 三表与关键列存在）；
 - ``MySqlKnowledgeCorpusStore`` 真库全行为：corpus upsert（保留
  created_at）、revision 创建/重复主键拒绝、hash 查找（含 exclude_failed）、

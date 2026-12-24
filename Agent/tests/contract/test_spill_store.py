@@ -120,7 +120,7 @@ class TestConfigValidation:
 
 
 class TestFailClosedCleanup:
-    """组二审核 -2/-6：真实 owner 的失败必须显式抛出、读回内容
+    """真实 owner 的失败必须显式抛出、读回内容
  与 locator 自洽。"""
 
     def test_partial_delete_failure_raises_not_reports_success(self, store, monkeypatch):
@@ -152,7 +152,7 @@ class TestFailClosedCleanup:
 
 
 class TestMidWindowPreview:
-    """组二审核 -5/中窗（threshold < 原文 ≤ head+tail）给全文 +
+    """中窗（threshold < 原文 ≤ head+tail）给全文 +
  读回指引，不切尾窗（无重复、无"中间 0 字符"、预览短于原文+指引）。"""
 
     def test_mid_window_full_text_no_tail_duplication(self, tmp_path):

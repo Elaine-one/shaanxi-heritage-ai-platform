@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""第三阶段架构边界守卫：禁止已确认的反向/跨层 import 回归。"""
+"""架构边界守卫：禁止已确认的反向/跨层 import 回归。"""
 from __future__ import annotations
 
 import ast
@@ -122,8 +122,6 @@ def test_layer_imports_follow_target_boundaries(name, roots, forbidden):
     assert not violations, f"{name} 边界违例: {violations}"
 
 
-# ===== 第四阶段补强：已登记例外锁定、纯度守卫与层间环检测 =====
-
 def _rel_posix(path: Path) -> str:
     return str(path.relative_to(AGENT)).replace("\\", "/")
 
@@ -172,10 +170,8 @@ def _importfrom_targets(path: Path, prefix: str) -> set[str]:
 
 
 #: infrastructure→runtime 已登记例外（3 文件 4 条 ImportFrom，全部为
-#: 持久化 DTO/值模型/常量/校验器——阶段三遗留，见审计 13 号 D1；
-#: completion/execution_archive 两模块已于第四阶段下沉 core/contracts，
-#: 对应 5 条边与 execution_archive_store 条目随之清零收缩）。
-#: 守卫只拦"超出白名单的新增边"；例外边被下沉清零后请同步收缩白名单。
+#: 持久化 DTO/值模型/常量/校验器）。
+#: 守卫只拦"超出白名单的新增边"；例外边随依赖下沉清零后请同步收缩白名单。
 INFRA_RUNTIME_EXCEPTIONS = {
     "infrastructure/persistence/retirement_store.py":
         {"Agent.runtime.lifecycle.retirement"},
@@ -225,10 +221,10 @@ def test_infrastructure_runtime_edges_match_registered_allowlist():
         "infrastructure→runtime 例外登记与实际边不一致: " + "; ".join(problems))
 
 
-#: context↔runtime 双向边为已登记偏差（审计 13 号 D2）：目标契约为
+#: context↔runtime 双向边为已登记偏差：目标契约为
 #: CTX→core/domain、RT→CTX 单向；当前实现以 runtime 的 token 估算/
 #: 工具目录/名称表/历史模型支撑上下文组装。解依赖需搬迁行为模块，
-#: 本阶段以登记+精确锁定防扩大，解环留待后续专项。
+#: 现以登记+精确锁定防扩大，解环留待后续专项。
 CONTEXT_RUNTIME_EXCEPTIONS = {
     "context/planning_aware.py": {"Agent.runtime.models.token_estimation"},
     "context/step_context.py": {

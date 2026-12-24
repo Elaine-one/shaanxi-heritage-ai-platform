@@ -575,11 +575,10 @@ class TestCanonicalDepsInjectable:
 
 
 class TestSchemaMigrationChain:
-    """正式迁移链在真实授权库上的版本账目与兼容路径（ 修正后）。
+    """正式迁移链在真实授权库上的版本账目与兼容路径。
 
- 历史背景：v1 首轮交付时授权库曾一次性人工对齐补列（非正式迁移链）；
- 修正后 v1 恢复原始语义，created_at 补列由 v2 受限非破坏性迁移承担，
- guard 覆盖"已补列旧库"情形：跳过重复加列、如实落账 v2。
+ 兼容面：v1 保持原始语义（不含 created_at），该列由 v2 受限非破坏性
+ 迁移承担；guard 覆盖"已补列旧库"情形：跳过重复加列、如实落账 v2。
  """
 
     def test_versions_recorded_forward_only(self, comps):

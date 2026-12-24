@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""2026-12-20 报告产品细节与交通班次证据适用性回归。"""
+"""报告产品细节与交通班次证据适用性回归。"""
 from __future__ import annotations
 
 import asyncio

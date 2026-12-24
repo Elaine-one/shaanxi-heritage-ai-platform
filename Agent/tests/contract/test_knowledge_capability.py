@@ -157,13 +157,13 @@ class TestObservability:
 class TestRagToolReadsRetrievalFromCanonicalDeps:
     """RAG 工具必须能从**真实**的 ``CanonicalComposition.deps`` 取到检索器。
 
- 真机教训：``search_heritage_knowledge`` 读
+ 缺陷教训：``search_heritage_knowledge`` 读
  ``composition.deps.knowledge_retrieval``，而 ``CanonicalComposition.deps``
- 的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段当时
- 在 ``CanonicalDeps`` 上根本不存在，``getattr`` 恒取到 None，于是
- **知识检索在真机上永远返回 KNOWLEDGE_DEGRADED**。此前该工具零测试覆盖，
- 而仅有的调用方替身把 ``.deps`` 造成 ``HarnessDependencies`` 形状，
- 于是测试全绿、真机全挂。
+ 的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段
+ 在 ``CanonicalDeps`` 上不存在时 ``getattr`` 恒取到 None，
+ **知识检索会永远返回 KNOWLEDGE_DEGRADED**。替身把 ``.deps`` 造成
+ ``HarnessDependencies`` 形状时测试全绿、真实装配全挂，
+ 故本测试必须用真实组装。
 
  本测试用**真实的 CanonicalDeps**（而非 SimpleNamespace）构造，
  字段被改名/移除即判红。

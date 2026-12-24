@@ -116,7 +116,7 @@ class TestTranscriptPayloadRejected:
 
 
 class TestCanonicalReferencesWork:
-    """合法 canonical 引用可组装；（ 修正批次）同 Thread 授权窗口
+    """合法 canonical 引用可组装；同 Thread 授权窗口
  正文经 resolver 进入模型输入，伪造引用仍被契约拒绝。"""
 
     def _budget(self):

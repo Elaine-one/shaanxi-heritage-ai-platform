@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 """组合根装配契约：回放接线三态 + 退役模块守卫（默认门禁可跑，无需 MySQL）。
 
-**为什么需要**（对抗审核 / 教训）： 把 replay 包装误注入到
-``build_canonical_deps_from_env``（该函数没有 ``model`` 形参）却在持久化
-函数里使用 ``replay_mode`` —— 持久化组合根**完全无法构造**（生产启动必崩），
-而默认四目录全绿（unit/component/api/contract 都不构造持久化组合根），
-只有 MySQL 集成门抓到。本文件用 monkeypatch 把持久化组件替换为 fake，
-在默认门禁内锁定：
+**为什么需要**： 若把 replay 包装误注入
+``build_canonical_deps_from_env``（该函数没有 ``model`` 形参）并在持久化
+函数里使用 ``replay_mode``，持久化组合根会**完全无法构造**（生产启动必崩）；
+默认四目录（unit/component/api/contract）都不构造持久化组合根，只有 MySQL
+集成门能抓到。本文件用 monkeypatch 把持久化组件替换为 fake，在默认门禁内锁定：
 
 1. ``build_canonical_persistent_composition`` 三态可构造：
  - off：零包装 + ``recordings_root is None``；
@@ -214,7 +213,7 @@ class TestGenerationRunnerRetirement:
     """ 决策锁：独立生成链路退役，组合根必须显式传 None。
 
  该链路（TravelGenerationRunner/GuideBuilder/planning 启动端点）已零生产
- 引用，对应 49+7 个测试此前全绿在不可达代码上（独立审核 ）。
+ 引用，此前 49+7 个测试全绿但实际运行在不可达代码上。
  这里用装配断言把"退役"钉住：半恢复（有人接回 runner 或 guide_builder）
  会立刻被这条断言拦住。
  """

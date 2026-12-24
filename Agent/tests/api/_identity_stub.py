@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical API 身份验证测试替身（；安全修正后契约）。
+"""canonical API 身份验证测试替身（当前安全契约）。
 
 ``SessionIdentityProviderStub`` 模拟生产 ``DjangoSessionIdentityProvider``
 + Django verify endpoint 的组合对外契约（供 canonical app 测试显式注入）：

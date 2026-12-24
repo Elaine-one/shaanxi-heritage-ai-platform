@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """knowledge 层契约测试（语料模型/嵌入/索引/检索器/配置）。
 
-固化事实（批次验收条件）：
+锁定事实：
 - 语料模型 frozen、extra=forbid、metadata 递归冻结（外部修改不泄漏、
  非法值构造期拒绝）；
 - ``HashingEmbeddingProvider`` 确定性可复现、空文本零向量；它是测试替身，
@@ -445,7 +445,7 @@ class TestKnowledgeConfig:
         assert not tmp_path.exists() or not list(tmp_path.iterdir())
 
     def test_factory_rejects_test_embedding_stub(self, tmp_path):
-        """hashing 测试替身声明非生产 → 工厂拒绝且零持久化副作用（C5.1）。"""
+        """hashing 测试替身声明非生产 → 工厂拒绝且零持久化副作用（生产级校验）。"""
         env = {
             "AGENT_KB_BACKEND": "chroma",
             "AGENT_KB_PERSIST_DIR": str(tmp_path),

@@ -437,8 +437,8 @@ class TestApiKnowledgeE2E:
         knowledge_sections = [
             s for s in context.sections if s["source"] == ContextSource.KNOWLEDGE
         ]
-        # 修正：workbench 策略显式关闭装配期知识检索——即使检索器在位也
-        # 不注入 evidence（真机缺陷：规划对话每轮挂弱相关来源 chips，ask_user
+        # workbench 策略显式关闭装配期知识检索——即使检索器在位也
+        # 不注入 evidence（真实缺陷：规划对话每轮挂弱相关来源 chips，ask_user
         # 恢复还以答案为 query 再查一次）。知识问答的来源由检索工具路径投影
         # （graph_loop 的 RAG 工具 sources 投影），策略启用档不受影响。
         assert knowledge_sections == []

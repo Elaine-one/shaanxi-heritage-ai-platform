@@ -122,8 +122,8 @@ class TestActorRule:
  ``X-Actor-User-Id`` 被拒绝（422），不产生 header 身份后门。"""
 
     def test_thread_create_requires_credentials(self, client):
-        """无任何凭据的 unsafe 请求 → 401（安全修正后 session 判定一律先于
- CSRF/来源校验；修正前该场景错误地返回 403 CSRF_FAILURE，反例已在
+        """无任何凭据的 unsafe 请求 → 401（session 判定一律先于
+ CSRF/来源校验；该场景必须返回 401 而非 CSRF_FAILURE，反例已在
  test_no_session_no_csrf_401 与本测试双处锁定）；纯 session 缺失语义
  由 GET 路径验证（test_get_thread_requires_session）。"""
         r = client.post("/api/v1/threads", json={"display_metadata": {}})
@@ -630,7 +630,7 @@ class TestResumeAnswerSinkWiring:
 
 
 class TestActiveRunPendingInteraction:
-    """ 二期：runs/active 投影 pending_interaction（前端刷新恢复
+    """runs/active 投影 pending_interaction（前端刷新恢复
  重建交互卡的数据源）；无挂起时为 null。"""
 
     @staticmethod
@@ -639,7 +639,7 @@ class TestActiveRunPendingInteraction:
             scenario(c)
 
     def test_batch_questions_survive_refresh_recovery(self):
-        """-1：批量题目必须随 runs/active 返回——刷新后重建多题卡。
+        """批量题目必须随 runs/active 返回——刷新后重建多题卡。
 
  未携带 questions 时前端退化为单题卡，用户按单题作答会被
  answers_count_mismatch 整批拒绝 → 永久不可答。

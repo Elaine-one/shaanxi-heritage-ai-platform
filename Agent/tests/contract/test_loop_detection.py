@@ -42,7 +42,7 @@ class TestFingerprint:
                                   {"origin": "西安", "destination": "延安"})
         assert fp1 == fp2
         assert fp1 != fp3
-        # 组二审核 -3：交通方式参与指纹（不同方式是合法的不同查询）
+        # 交通方式参与指纹（不同方式是合法的不同查询）
         fp4 = extract_fingerprint("lookup_travel_route",
                                   {"origin": "西安", "destination": "华山",
                                    "transport_mode": "train"})
@@ -94,7 +94,7 @@ class TestFingerprint:
     def test_route_prefix_normalization_is_conservative(self):
         """只做安全归一化：去省级前缀 + 尾部"市"；不做启发式剥离。
 
- 审核 脱离谱前缀链会把"韩城市文庙"和"泾阳县文庙"
+ 启发式剥离脱离省级前缀链会把"韩城市文庙"和"泾阳县文庙"
  都剥成"文庙"（不同真实地点折叠 → 缓存假命中 + 假循环）。宁可
  漏判重复（假阴性），也不能把不同地点判成同一个。
  """
@@ -242,7 +242,7 @@ class TestOverridesParsing:
         assert overrides == {} and ignored == 1
 
     def test_read_tools_are_configurable_known_names(self):
-        """组二审核 -5：读取/无参工具（WARN_ONLY 类）是已知名，可配置。"""
+        """读取/无参工具（WARN_ONLY 类）是已知名，可配置。"""
         overrides, ignored = parse_overrides(json.dumps(
             {"read_working_draft": {"warn": 8, "hard": 12}}))
         assert ignored == 0 and overrides["read_working_draft"]["warn"] == 8
@@ -366,7 +366,7 @@ class TestKernelIntegration:
             {"configurable": {"thread_id": "ckpt:r1"}}, context=ctx))
         assert len(executed) == 4
         # 第 3 批恰达 warn=3 → 第 4 步模型输入恰好一条；第 4 批执行后
-        # **不再重复注入**（组二审核 -3：警告一次性）
+        # **不再重复注入**（警告一次性）
         assert all(notes == [] for notes in seen_notes[:3])
         assert len(seen_notes[3]) == 1
         assert seen_notes[4] == []
@@ -441,11 +441,11 @@ class TestDanglingToolCallFailFast:
                 context=ctx, durability="sync"))
         assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
         assert exc_info.value.error.details["tool_call_ids"] == ["dangling-1"]
-        assert model.steps_taken == 0  # 组二审核 -18：模型确实零调用
+        assert model.steps_taken == 0  # 模型确实零调用
 
 
 class TestMultiCallBatch:
-    """组二审核 -4：多调用批的指纹层与频率层契约。
+    """多调用批的指纹层与频率层契约。
 
  窗口按"轮"存批指纹（batch_fingerprint 与评估侧同源）；本批同工具
  跨越 freq_warn 的跳变鲁棒（恰发一次）。
@@ -528,7 +528,7 @@ class TestMultiCallBatch:
 
 
 class TestRound2Remediation:
-    """第二轮复核处置： 生效阈值对 / -5 内核级读取豁免 / 已知名。"""
+    """overrides 生效阈值对校验剔除 / 内核级读取工具豁免 / 已知工具名单豁免。"""
 
     def test_partial_override_hard_below_effective_warn_dropped(self):
         from Agent.runtime.middlewares.loop_detection import drop_invalid_overrides
@@ -547,7 +547,7 @@ class TestRound2Remediation:
         assert verdict.hard_stop_tool is None
 
     def test_kernel_read_tool_repeated_calls_never_hard_stop(self):
-        """组二审核 -5 内核级：read_working_draft 连续 6 次全部执行
+        """内核级：read_working_draft 连续 6 次全部执行
  （读-改-读是收尾预留的官方工作流，不得硬停）。"""
         import asyncio
 

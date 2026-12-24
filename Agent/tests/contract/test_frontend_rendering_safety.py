@@ -199,9 +199,8 @@ def test_send_buttons_are_icon_only_and_js_does_not_write_text_into_them():
     assert "querySelector('span')" not in workbench_js, (
         "工作台 JS 仍在取发送键内的 span 写文案"
     )
-    # #6：发送键由「忙/闲」两态扩为三态（send/waiting/stop，
-    # 取消与发送合并成同一颗钮），图标改由 replaceChildren 重建——断言随
-    # 实现形态更新，约束不变：只换图标，绝不往键内写文字。
+    # 发送键为三态（send/waiting/stop，取消与发送合并成同一颗钮），
+    # 图标由 replaceChildren 重建——约束不变：只换图标，绝不往键内写文字。
     assert "elements.send.replaceChildren(icon)" in workbench_js, (
         "工作台忙/闲/停止三态应只重建发送键的图标节点"
     )

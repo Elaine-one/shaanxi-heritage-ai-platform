@@ -63,7 +63,7 @@ def test_stage_usage_is_net_per_attempt_and_logical_call():
 def test_error_after_model_response_keeps_costs_even_after_branching(monkeypatch, journal_enabled):
     from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing, EventType
     from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
-    # A：交互轮数上限由内核承载（旧图常量已随迁移退役）。
+    # A：交互轮数上限由内核承载。
     from Agent.runtime.loop.agent_kernel import steps as kernel_steps
     monkeypatch.setattr(kernel_steps, "_MAX_INTERACTIONS_PER_RUN", 0)
     class Model:

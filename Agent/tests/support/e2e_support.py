@@ -112,7 +112,7 @@ def build_fake_model():
  调 edit_working_draft；v2 更新走"同一 revision 重生成"。
  - 同一会话**第二次**更新请求：如实结束（业务未完成），用于验证旧报告
  保留与 honest incomplete；
- - 「给我一个行程推荐」触发 ask_user 交互（ 语义保留）。
+ - 「给我一个行程推荐」触发 ask_user 交互（语义保留）。
  """
     import json as _json
     import re as _re
@@ -214,7 +214,7 @@ def build_fake_model():
                         }},
                     )], token_usage=1)
                 if step == 2:
-                    # T2-5 工具目录晋升：编辑工具属延迟披露工具，必须先经
+                    # 工具目录晋升：编辑工具属延迟披露工具，必须先经
                     # search_tools 确认可用才能调用（未晋升调用会被内核
                     # fail-closed 拒绝，不静默放行）。
                     result = request.pending_tool_results[0]
@@ -295,7 +295,7 @@ def build_fake_model():
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "rep-read", "read_working_draft", {})], token_usage=5)
                 if step == 1:
-                    # T2-5：报告工具属延迟披露工具，先经 search_tools 晋升。
+                    # 报告工具属延迟披露工具，先经 search_tools 晋升。
                     read = request.pending_tool_results[-1]
                     assert read.ok, read.error_message
                     self.report_views[request.run_id] = read.content
@@ -603,7 +603,7 @@ class _FakeTravelProviderBundle:
 
 
 class _FakeProfileReader:
-    """项目内容事实的确定性替身（；含站内图集路径）。
+    """项目内容事实的确定性替身（含站内图集路径）。
 
  与业务库字段同形但**内容为测试文本**——E2E 只验证「内容能一路渲染
  到候选与报告」，真实字段丰富度由离线契约测试与真实数据冒烟覆盖。
@@ -652,7 +652,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
                     travel_provider_factory: str | None = _FAKE_TRAVEL_FACTORY):
     """启动 canonical dev_server 子进程（fake 模型工厂 + verify 指向 LiveServer）。
 
- 持久化环境**只来自显式传入的隔离库 env**（ 数据隔离门；进程环境与
+ 持久化环境**只来自显式传入的隔离库 env**（数据隔离门；进程环境与
  Agent/.env 中的 ``AGENT_DB_*`` 一律剥离，防止组合根把迁移落到开发库）。
  默认注入 fake 旅行能力工厂（候选行程本地确定性完成、零网络）；
  ``travel_provider_factory=None`` 时不覆盖，使用 Agent/.env 配置的真实

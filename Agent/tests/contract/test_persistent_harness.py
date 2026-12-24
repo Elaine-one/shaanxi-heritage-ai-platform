@@ -930,9 +930,9 @@ class TestPersistentHarnessInteraction:
         """批量卡的 question_id 由模型自报、长度不可控：答案行 ``message_id``
         必须定长 ≤ 64（VARCHAR(64)）。
 
-        真机 2026-10-31：``msg-{36 位 run_id}-r-{8}-{question_id}`` 拼上
-        ``departure_from_city`` 等 19 字符题 id → MySQL 1406，resume 端点
-        直接 500（批量卡第一次真正可用的当天暴露）。题 id 只留在
+        真实场景中 ``msg-{36 位 run_id}-r-{8}-{question_id}`` 拼上
+        ``departure_from_city`` 等 19 字符题 id 会超 MySQL 列宽（1406），
+        resume 端点直接 500。题 id 只留在
         provenance，message_id 用 interaction 短标签 + 题序号。
         """
         long_ids = ("departure_from_city_hub", "travel_days_with_return_leg")
@@ -2001,8 +2001,8 @@ class TestPersistentHeritageHarnessShutdown:
 class TestPreLoopFailureErrorFrame:
     """循环启动前失败同样投影 error 终止帧。
 
-    此前该阶段（组装/检索/工具解析）失败零帧，SSE 消费者只能永远
-    "正在回复…"（真机 P-A 的呈现层缺陷）。修复后 error 帧先于 settle
+    该阶段（组装/检索/工具解析）失败若无帧，SSE 消费者只能永远
+    停在"正在回复…"。error 帧先于 settle
     投影，前端据帧显示固定安全文案并关流。
     """
 
@@ -2028,15 +2028,15 @@ class TestPreLoopFailureErrorFrame:
         assert snapshot.error_code is ErrorCode.KNOWLEDGE_DEGRADED
         events = harness._deps.event_store.list_events(handle.run_id)
         error_frames = [e for e in events if e.type is EventType.ERROR]
-        assert error_frames, "组装阶段失败必须投影 error 终止帧（P-G）"
+        assert error_frames, "组装阶段失败必须投影 error 终止帧"
         assert error_frames[0].payload["code"] == "KNOWLEDGE_DEGRADED"
 
 
 class TestPreLoopActivationFailureFrame:
     """报告任务激活失败（如需求已更新）也必须投影 error 终止帧。
 
-    真机 2026-11-01：需求改动后点「生成攻略」，报告 owner 以
-    PLANNING_DRAFT_CONFLICT 拒绝；该失败发生在 loop 启动前，此前零事件，
+    需求改动后点「生成攻略」时，报告 owner 以
+    PLANNING_DRAFT_CONFLICT 拒绝；该失败发生在 loop 启动前，若无帧则
     前端永远停在 running，连"新建会话"都被挡住。
     """
 

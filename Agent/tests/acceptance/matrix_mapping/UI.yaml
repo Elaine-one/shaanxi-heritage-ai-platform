@@ -44,7 +44,7 @@ entries:
     assertion: 权威未完成状态可见（incomplete/saved=false 指回最新成功版本），不显示虚假已保存卡
     current: covered
     evidence: test_browser_planning_full_journey 失败态断言 latest2.status==incomplete 且 saved is False（:544-545）；live_browser_scripts.py run_journey 步骤⑨对「未完成保存/尚未生成」文案直接判失败（:426-444）
-    note: 表面契约 test_frontend_planning_surface.py::test_c71_manual_save_flow_is_retired_and_report_card_present 防回退
+    note: 表面契约 test_frontend_planning_surface.py::test_manual_save_flow_is_retired_and_report_card_present 防回退
   - id: UI-07
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py

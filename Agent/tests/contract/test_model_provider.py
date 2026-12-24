@@ -651,8 +651,8 @@ class TestCompletionAndFailures:
         assert failure.error.retryable == (failure.kind in (
             ModelProviderFailureKind.UNAVAILABLE,
             ModelProviderFailureKind.TIMEOUT,
-            # 2026-11-01：畸形/截断 tool_call 允许有界重采样（报告大 payload
-            # 的真机故障）；重试上限仍由 LLM_MAX_RETRIES 约束。
+            # 畸形/截断 tool_call 允许有界重采样（报告大 payload 的真实
+            # 故障形态）；重试上限仍由 LLM_MAX_RETRIES 约束。
             ModelProviderFailureKind.TOOL_CALL_INVALID,
         ))
 

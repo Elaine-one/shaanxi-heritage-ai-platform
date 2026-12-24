@@ -21,7 +21,7 @@ entries:
     assertion: 首日移动/中途返程/休息驻留以结构化活动提案表达，不能只写 theme；不依赖旧 stop_ids 分日协议
     current: partial
     evidence: ""
-    note: 结构化提案与位置/返程行为已有测试（test_working_draft.py::test_c71_structurally_invalid_activity_proposal_has_no_revision、test_return_planning.py::test_return_same_day_is_an_ordered_item_and_renders_from_items、test_activity_plan.py::test_seventh_day_rest_does_not_move_sixth_day_return）；"退出 stop_ids/theme 协议"无哨兵断言——test_travel_planner_engine.py 分日桩仍以 stop_ids/theme 形状进 parse_day_plan，应加 fail-if-called/装配级断言
+    note: 结构化提案与位置/返程行为已有测试（test_working_draft.py::test_structurally_invalid_activity_proposal_has_no_revision、test_return_planning.py::test_return_same_day_is_an_ordered_item_and_renders_from_items、test_activity_plan.py::test_seventh_day_rest_does_not_move_sixth_day_return）；"退出 stop_ids/theme 协议"无哨兵断言——test_travel_planner_engine.py 分日桩仍以 stop_ids/theme 形状进 parse_day_plan，应加 fail-if-called/装配级断言
   - id: ARCH-04
     carrier: architecture
     target: Agent/tests/contract/test_day_allocation.py

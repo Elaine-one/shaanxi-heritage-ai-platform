@@ -7,7 +7,7 @@
 
 1. 纯文本完成：content_parts/model_history/terminal_payload/计数与旧图一致；
 2. 工具轮：批计划 → 委托执行 → 簿记结算（连败/签名/历史/计数）闭环；
-3. ask 挂起/恢复：interrupt 载荷精确、resume 不重调提问步（P0 门 2）、
+3. ask 挂起/恢复：interrupt 载荷精确、resume 不重调提问步、
    交互事件只投影一次、答案进入下一模型步；
 4. 迁移现场恢复：state 带交互载荷、无 live interrupt 时经普通 invoke +
    ctx.resume_answer 走同一条答案消费路径；
@@ -181,7 +181,7 @@ class TestTextOnlyRun:
         assert final["model_steps"] == 2
         assert final["total_tokens"] == 5
         # 「我先看看条件」是开头过程叙述：出口守卫整段丢弃，且不留空串
-        # （真机 2026-10-31 用户反馈：正文里的"我先读取…"属于内部过程）。
+        # （用户可见正文不得包含"我先读取…"式内部过程叙述）。
         assert final["content_parts"] == ["完成"]
         kinds = [entry["kind"] for entry in final["model_history"]]
         assert kinds == ["assistant", "assistant"]
@@ -813,12 +813,11 @@ class TestAskSuspendResume:
 
 class TestFailClosed:
     def test_ask_user_without_interaction_site_fails(self):
-        """P0 条件 4：**合成** ask_user 调用缺交互现场 = 内核装配错误 → fail-closed。
+        """**合成** ask_user 调用缺交互现场 = 内核装配错误 → fail-closed。
 
         （模型**自主**调用的 ask_user 不走此路：provider 未识别为合法交互时
         以可修正工具错误返回，见 ``TestDirectAskUserIsCorrectable``——
-        真机 2026-10-31 教训：模型想一次问 4 题、参数不合规，整 Run 失败
-        对用户不可接受。）
+        模型参数不合规就让整 Run 失败，对用户不可接受。）
         """
         class AskOnlyModel(FakeModel):
             async def step(self, request):
@@ -897,7 +896,7 @@ class TestEventProjection:
 
 
 class TestDirectAskUserIsCorrectable:
-    """真机 2026-10-31：模型**自主**调用 ask_user（provider 未识别为合法交互）
+    """模型**自主**调用 ask_user（provider 未识别为合法交互）
     时不得让整个 Run 失败——以工具错误返回让模型修正参数。
 
     合成调用（adapter 生成 id 前缀 ``ask_user_``）缺现场才是内核装配错误。
@@ -1378,7 +1377,7 @@ class TestWallClockGateBehavior:
     def test_expired_deadline_between_steps_stops_gracefully(self):
         """步骤之间已过截止点（工具批/归档耗时）也必须体面收尾，不落 FAILED。
 
-        历史真机：正文已提示可「继续」，但归档提交后的时限复查抛错，
+        真实场景中曾出现：正文已提示可「继续」，但归档提交后的时限复查抛错，
         整个 Run 被映射为 failed 并丢失 resume_kind。现在统一由模型前
         闸门输出时间不足说明与预算中断标记。
         """
@@ -1416,8 +1415,8 @@ class TestWallClockGateBehavior:
 class TestWallClockMidCallDeadline:
     """模型调用中途撞上墙钟截止点：体面 incomplete 收尾，不落 FAILED。
 
-    历史真机 48d041a9 的单次生成耗时接近墙钟，若调用再慢几秒会被
-    provider 的 asyncio 超时截断并整轮 FAILED；现在应与调用前闸门同口径：
+    真实运行记录 48d041a9 中单次生成耗时可接近墙钟，若调用再慢几秒会被
+    provider 的 asyncio 超时截断并整轮 FAILED；此处与调用前闸门同口径：
     保留已保存成果、记入已发生预留费用、输出时间不足说明并允许「继续」。
     """
 

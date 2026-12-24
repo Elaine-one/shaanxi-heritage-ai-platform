@@ -155,7 +155,7 @@ def test_waiting_checkpoint_requires_original_archive_or_preserves_legacy_mode(o
 def test_archive_commit_after_wall_clock_expiry_does_not_fail_completed_run(monkeypatch):
     """归档提交耗时越过墙钟：已完成的模型结果必须保留，不能被翻成 FAILED。
 
-    真实验收 2026-12-19：正文已提示可「继续」，归档提交后的时限复查却把
+    真实场景：正文已提示可「继续」，归档提交后的时限复查却把
     Run 映射为 failed 并丢失终态/恢复契约。墙钟由下一次模型调用前闸门
     负责体面收尾；归档提交本身成功即保留结果。
     """
