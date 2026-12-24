@@ -37,8 +37,8 @@ entries:
     target: Agent/tests/contract/planning/test_activity_plan.py
     assertion: 逐日位置链衔接、声明的交通起点必须等于前一落点否则硬拒并定位全部缺口；未知落点标 place_unknown 不冒充已知；日终同城酒店不算再次离城、未知酒店区域不判同城/跨城。
     current: covered
-    evidence: Agent/tests/contract/planning/test_activity_plan.py::test_position_rejection_locates_all_gaps_instead_of_serial_guessing、test_unknown_place_is_not_claimed_as_known_and_rest_carries_known_position、test_return_day_is_not_moved_by_intra_city_trips_after_arriving_home、test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodging、test_place_relation_classifies_identity_containment_and_conflicts
-    note: 原 evidence 引用的 Agent/tests/contract/test_return_facts.py 已随 22d3cd8 删除（已核实不存在）；位置链/未知落点/返程日与酒店位置关系由 test_activity_plan.py 上述现用例承接
+    evidence: Agent/tests/contract/planning/test_activity_plan.py::test_position_rejection_locates_all_gaps_instead_of_serial_guessing、test_unknown_place_is_not_claimed_as_known_and_rest_carries_known_position、test_return_day_is_not_moved_by_intra_city_trips_after_arriving_home、test_lodging_hotel_without_place_remains_unplaced_and_nights_only_for_lodging、test_place_relation_classifies_identity_containment_and_conflicts、test_day_can_end_at_same_city_hotel_without_becoming_a_new_departure、test_unknown_hotel_region_is_not_treated_as_same_or_different_city
+    note: 原 evidence 引用的 Agent/tests/contract/test_return_facts.py 已随 22d3cd8 删除（已核实不存在）；位置链/未知落点/返程日与酒店位置关系由 test_activity_plan.py 上述现用例承接，其中 test_day_can_end_at_same_city_hotel_without_becoming_a_new_departure 与 test_unknown_hotel_region_is_not_treated_as_same_or_different_city 直接覆盖日终同城酒店不再次离城、未知酒店区域不判同城/跨城
 
   - id: CONS-06
     carrier: contract
@@ -66,8 +66,8 @@ entries:
     target: Agent/tests/contract/planning/test_place_scope.py
     assertion: 模型自填坐标/车程/票务等 provider 事实不被采信：地点归属只读 provider 记录，非 provider/冲突/不可用分别记 unknown/ambiguous；返程距离失败时不伪造。
     current: covered
-    evidence: Agent/tests/contract/planning/test_place_scope.py::test_unavailable_or_non_provider_results_are_unknown、test_conflicting_regions_for_same_name_are_ambiguous_not_picked、test_scope_never_reads_another_thread_or_owner、test_missing_geocoding_records_leave_departure_city_unknown；Agent/tests/contract/planning/test_travel_planning_contracts.py::TestFakeRouteProviderCoverage::test_degraded_returns_estimated_without_fabricated_values
-    note: 原 evidence 引用的 Agent/tests/contract/test_return_planning.py 已随 51f65e5 删除、旧注 test_report_claim_proof.py 已随 22d3cd8 删除（均已核实不存在）；返程距离失败不伪造由 test_degraded_returns_estimated_without_fabricated_values 承接（estimated 且 distance/duration 为 None）；地点归属只读 provider 记录与 unknown/ambiguous 由 place_scope 现用例承接
+    evidence: Agent/tests/contract/planning/test_place_scope.py::test_unavailable_or_non_provider_results_are_unknown、test_conflicting_regions_for_same_name_are_ambiguous_not_picked、test_scope_never_reads_another_thread_or_owner、test_missing_geocoding_records_leave_departure_city_unknown；Agent/tests/contract/planning/test_working_draft.py::test_schedule_evidence_aligns_times_clears_stale_route_and_enforces_applicability、test_route_duration_mismatch_and_local_update_revalidate_schedule、test_explicit_route_reference_to_failed_query_still_rejected、test_route_mismatch_reports_missing_coordinate_evidence_per_endpoint；Agent/tests/contract/planning/test_travel_planning_contracts.py::TestFakeRouteProviderCoverage::test_degraded_returns_estimated_without_fabricated_values；Agent/tests/contract/report/test_simplified_report.py::test_missing_route_measurement_is_not_marked_unexecutable
+    note: 原 evidence 引用的 Agent/tests/contract/test_return_planning.py 已随 51f65e5 删除、旧注 test_report_claim_proof.py 已随 22d3cd8 删除（均已核实不存在）；旧返程专用 query_return_leg 已退役，返程距离与其他交通段共用 provider route 记录/route facts 路径。地点归属只读 provider 记录、非 provider/冲突/不可用分记 unknown/ambiguous 由 place_scope 上述用例直接覆盖；模型自填班次/票务确认（basis=confirmed 需服务端依据）、自填车程与 provider 记录不一致被拒、失败路线引用被拒由 working_draft 上述用例覆盖；降级路线不伪造距离/时长、缺测量仅标 partial 由 travel_planning_contracts 与 simplified_report 上述用例覆盖
 
   - id: CONS-10
     carrier: contract

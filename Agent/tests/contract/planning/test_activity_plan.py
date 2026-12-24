@@ -326,6 +326,77 @@ def test_return_day_is_not_moved_by_intra_city_trips_after_arriving_home():
     assert plan.return_day == 4
 
 
+def test_day_can_end_at_same_city_hotel_without_becoming_a_new_departure():
+    """日终同城酒店不构成再次离城：已确认返程日不被后续同城住宿改写。"""
+    from Agent.domain.itinerary.return_facts import (
+        PlaceRegion, PlaceScope, derive_return_fact,
+    )
+
+    def verified(city):
+        return PlaceRegion(city=city, province="陕西省",
+                           source="provider_location", confidence="verified")
+
+    inbound = transport("宝鸡市", "西安市")
+    plan = parse([
+        dict(day_index=1, items=[transport("西安市", "宝鸡市")]),
+        dict(day_index=5, items=[inbound]),
+        dict(day_index=6, items=[
+            transport("西安市", "西安市内酒店"),
+            activity("rest", "入住休息", place=place("西安市内酒店")),
+        ]),
+    ], departure=place("西安市"), requested_days=6, round_trip_required=True)
+    scope = PlaceScope(
+        regions={
+            "西安市": verified("西安市"),
+            "宝鸡市": verified("宝鸡市"),
+            "西安市内酒店": verified("西安市"),
+        },
+        departure_city="西安市", departure_province="陕西省", fallback="unknown",
+    )
+    fact = derive_return_fact(plan, scope)
+    assert fact.status == "known"
+    assert fact.day_index == 5
+    assert fact.return_day == 5
+    assert fact.activity_id == inbound["activity_id"]
+    assert fact.open_since is None
+    assert [(row["leave_day"], row["return_day"]) for row in fact.segments] == [(1, 5)]
+    assert fact.ambiguous_days == ()
+
+
+def test_unknown_hotel_region_is_not_treated_as_same_or_different_city():
+    """酒店区域未知：不得判成同城或跨城，保留已确认返程但整体 ambiguous。"""
+    from Agent.domain.itinerary.return_facts import (
+        PlaceRegion, PlaceScope, derive_return_fact,
+    )
+
+    def verified(city):
+        return PlaceRegion(city=city, province="陕西省",
+                           source="provider_location", confidence="verified")
+
+    inbound = transport("宝鸡市", "西安市")
+    plan = parse([
+        dict(day_index=1, items=[transport("西安市", "宝鸡市")]),
+        dict(day_index=5, items=[inbound]),
+        dict(day_index=6, items=[transport("西安市", "西安市内酒店")]),
+    ], departure=place("西安市"), requested_days=6, round_trip_required=True)
+    scope = PlaceScope(
+        regions={
+            "西安市": verified("西安市"),
+            "宝鸡市": verified("宝鸡市"),
+        },
+        departure_city="西安市", departure_province="陕西省", fallback="unknown",
+    )
+    fact = derive_return_fact(plan, scope)
+    assert fact.status == "ambiguous"
+    assert fact.reason == "return_place_unknown"
+    assert fact.day_index == 5  # 已确认的最终返程仍如实保留
+    assert fact.activity_id == inbound["activity_id"]
+    assert [row["day_index"] for row in fact.ambiguous_days] == [6]
+    assert fact.ambiguous_days[0]["place"] == "西安市内酒店"
+    assert fact.ambiguous_days[0]["reason"] == "place_region_unknown"
+    assert fact.basis == "mixed"
+
+
 def test_return_day_updates_when_traveler_leaves_again():
     plan = parse([
         dict(day_index=1, items=[transport("甲城", "乙城")]),
