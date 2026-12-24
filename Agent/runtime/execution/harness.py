@@ -56,7 +56,7 @@ from Agent.threads import (
 from Agent.runtime.session.context_binding import prepare_run_binding
 from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.execution.events import RuntimeEventProjector, project_done_once
-from Agent.runtime.execution.interaction_batch import render_answer_for_model
+from Agent.runtime.execution.interaction_batch import format_answers_for_model
 from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
 from Agent.runtime.execution.guard import ThreadRunGuard
 from ..loop import ControlledLoop
@@ -722,7 +722,7 @@ class InMemoryHeritageHarness:
         run.machine.transition(RunStatus.RUNNING)
         run.updated_at = utc_now().isoformat()
         task = asyncio.create_task(self._resume_loop(
-            run.run_id, render_answer_for_model(answer_pairs),
+            run.run_id, format_answers_for_model(answer_pairs),
             command.execution_context,
             answers=(tuple({"id": question_id, "answer": text}
                            for question_id, text in answer_pairs)

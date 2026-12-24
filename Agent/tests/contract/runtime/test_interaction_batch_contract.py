@@ -220,9 +220,7 @@ class TestRenderForModel:
         text = format_answers_for_model([("route", "西线"), ("budget", "不限")], questions=specs)
         assert text == "1. 路线选哪条？\n回答：西线\n\n2. 总预算多少？\n回答：不限"
 
-    def test_quantity_question_bare_number_answers_carry_prompt_unit(self):
-        """题干语义保留：数量题的裸数字回答渲染补单位（复现 Thread 的
-        「这次想玩几天？」+「回答：9」必须能读出天数 9）。"""
+    def test_answers_render_with_question_prompts_without_rewriting(self):
         specs = normalize_questions([
             {"id": "days", "prompt": "这次想玩几天？", "field": "travel_days"},
             {"id": "from", "prompt": "从哪里出发？", "field": "departure_location"},
@@ -230,9 +228,9 @@ class TestRenderForModel:
         ])
         text = format_answers_for_model(
             [("days", "9"), ("from", "武汉"), ("people", "3")], questions=specs)
-        assert text == ("1. 这次想玩几天？\n回答：9天\n\n"
+        assert text == ("1. 这次想玩几天？\n回答：9\n\n"
                         "2. 从哪里出发？\n回答：武汉\n\n"
-                        "3. 同行几个人？\n回答：3人")
+                        "3. 同行几个人？\n回答：3")
 
     def test_answers_with_units_and_non_numeric_answers_unchanged(self):
         """带单位的回答/非数字回答原样保留（不改写用户原话）。"""
@@ -244,21 +242,21 @@ class TestRenderForModel:
             [("days", "3到5天"), ("people", "两位闺蜜")], questions=specs)
         assert text == "1. 这次想玩几天？\n回答：3到5天\n\n2. 同行几个人？\n回答：两位闺蜜"
 
-    def test_non_quantity_prompt_bare_answer_unchanged(self):
-        """非数量题干（预算/地点）的裸数字回答不补单位（不猜语义）。"""
+    def test_non_quantity_prompt_bare_answer_keeps_question_context(self):
         specs = normalize_questions([{"id": "budget", "prompt": "总预算多少？"}])
-        assert format_answers_for_model([("budget", "9")], questions=specs) == "9"
+        assert format_answers_for_model([("budget", "9")], questions=specs) == (
+            "总预算多少？\n回答：9")
 
-    def test_ambiguous_quantity_prompt_bare_answer_unchanged(self):
-        """题干同时问天数与人数：裸数字语义不唯一，不补单位。"""
+    def test_ambiguous_quantity_prompt_bare_answer_keeps_raw_answer(self):
         specs = normalize_questions([
             {"id": "both", "prompt": "玩几天、几个人去？"}])
-        assert format_answers_for_model([("both", "9")], questions=specs) == "9"
+        assert format_answers_for_model([("both", "9")], questions=specs) == (
+            "玩几天、几个人去？\n回答：9")
 
-    def test_single_answer_with_question_spec_keeps_prompt_semantics(self):
-        """单题批量形态（questions 提供 spec）同样按题干补单位。"""
+    def test_single_answer_with_question_spec_keeps_prompt_and_raw_answer(self):
         specs = normalize_questions([{"id": "q1", "prompt": "这次想玩几天？"}])
-        assert format_answers_for_model([("q1", "9")], questions=specs) == "9天"
+        assert format_answers_for_model([("q1", "9")], questions=specs) == (
+            "这次想玩几天？\n回答：9")
 
     def test_single_answer_plain(self):
         assert format_answers_for_model([("q1", "西安")]) == "西安"

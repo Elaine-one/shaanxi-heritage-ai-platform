@@ -892,12 +892,10 @@ class TestWeekendInferenceAndTimeIntent:
 class TestBatchAskAnswerEvidence:
     """复现 Thread（武汉/9/3人）：批量 Ask 答案必须按用户明确来源落库。
 
-    根因：批量答案渲染成问答对后，裸数字「9」没有「天」单位，天数证据
-    判不出 → ``travel_days`` 被降级 ``inferred/model_assumption``，readiness
-    摘要显示「系统推测」。修复双管齐下：渲染侧按题干补单位
-    （``runtime.interaction_batch``），证据侧把「天数问题的裸数字回答」
-    识别为明确天数（``time_intent`` 问答对规则）；其它数量问题的裸数字
-    回答不提升（不做全局裸数字解读）。
+    根因：批量答案渲染成问答对后，裸数字「9」脱离题干会丢失语义，
+    天数证据判不出 → ``travel_days`` 被降级 ``inferred/model_assumption``。
+    渲染侧保留「题干 + 回答」问答对（不改写用户答案），证据侧按相邻
+    题干识别天数问题的回答；其它数量问题的裸数字回答不提升。
     """
 
     _ORIGINAL = "想去西安看非遗，帮我安排一下"
@@ -916,14 +914,22 @@ class TestBatchAskAnswerEvidence:
                 "_today": "2026-12-21"},
         ))
 
-    def test_rendered_answers_with_units_are_user_input(self):
-        """复现 Thread 等价现场（渲染补单位后的问答对）：三字段全
-        user_input，readiness 摘要不再标「系统推测」。"""
+    def test_rendered_answers_with_question_prompts_are_user_input(self):
+        """实际渲染输出（题干 + 裸数字回答）：三字段全 user_input，
+        readiness 摘要不再标「系统推测」。"""
+        from Agent.runtime.execution.interaction_batch import (
+            format_answers_for_model, normalize_questions,
+        )
+
+        specs = normalize_questions([
+            {"id": "days", "prompt": "这次想玩几天？", "field": "travel_days"},
+            {"id": "from", "prompt": "从哪里出发？", "field": "departure_location"},
+            {"id": "people", "prompt": "同行几个人？", "field": "companion_count"},
+        ])
+        user_text = format_answers_for_model(
+            [("days", "9"), ("from", "武汉"), ("people", "3")], questions=specs)
         store = FakeDraftStore(_make_draft())
-        out = self._update(store, (
-            "1. 这次想玩几天？\n回答：9天\n\n"
-            "2. 从哪里出发？\n回答：武汉\n\n"
-            "3. 同行几个人？\n回答：3人"))
+        out = self._update(store, user_text)
         assert out["ok"] is True
         req = store._draft.requirements
         for field in ("travel_days", "departure_location", "companion_count"):
@@ -934,8 +940,7 @@ class TestBatchAskAnswerEvidence:
         assert "系统推测" not in "".join(out["summary"])
 
     def test_bare_day_answer_after_day_question_is_user_input(self):
-        """未补单位的裸数字回答（旧现场/中文数词）：紧跟天数问题 →
-        仍按用户明确天数落 user_input。"""
+        """裸数字回答紧跟天数问题 → 仍按用户明确天数落 user_input。"""
         store = FakeDraftStore(_make_draft())
         out = self._update(store, (
             "1. 这次想玩几天？\n回答：9\n\n"
@@ -959,7 +964,7 @@ class TestBatchAskAnswerEvidence:
                          "basis": "model_assumption"}
 
     def test_people_question_bare_number_answer_is_user_input(self):
-        """人数题的裸数字回答（渲染补单位成「3人」）→ companion_count
+        """人数题答案（兼容旧版带单位「3人」或裸数字问答对）→ companion_count
         按用户明确人数落库。"""
         store = FakeDraftStore(_make_draft())
         self._update(store, "1. 同行几个人？\n回答：3人",

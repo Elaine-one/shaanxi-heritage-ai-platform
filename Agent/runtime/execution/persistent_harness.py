@@ -51,7 +51,7 @@ from Agent.runtime.session.research_digest import build_research_digest
 
 from Agent.runtime.session.context_binding import prepare_run_binding
 from Agent.runtime.checkpointing.checkpoint import open_sqlite_checkpointer
-from Agent.runtime.execution.interaction_batch import answer_hash, render_answer_for_model
+from Agent.runtime.execution.interaction_batch import answer_hash, format_answers_for_model
 from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
 from Agent.runtime.execution.errors import HarnessRuntimeError
 from Agent.runtime.execution.events import RuntimeEventProjector
@@ -1352,7 +1352,7 @@ class PersistentHeritageHarness:
         self._spawn(
             run.run_id,
             self._resume_loop(
-                run.run_id, render_answer_for_model(answer_pairs),
+                run.run_id, format_answers_for_model(answer_pairs),
                 execution_token=execution_token,
                 execution_context=command.execution_context,
                 # 旧单题现场（interaction 无 questions）→ 走 answer 单值
