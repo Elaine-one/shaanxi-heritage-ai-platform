@@ -8,7 +8,15 @@
 - 248 条必须全覆盖，缺一条即失败；
 - ``carrier`` 属于“有文件”的类别（contract/e2e/journey/architecture）时，
  ``target`` 必须是仓库内存在的路径——防止“写了载体但文件不存在”的空映射；
-- ``current=covered`` 必须给出 ``evidence``（用例名/行号/命令），否则视为不合格。
+- ``current=covered`` 必须给出 ``evidence``（用例名/行号/命令），否则视为不合格；
+- ``evidence`` 中明确引用的测试文件/测试符号必须真实存在：``xxx.py`` /
+ ``xxx.test.cjs`` / ``xxx.test.mjs`` / ``xxx.js`` 文件引用按“仓根路径 →
+ ``Agent/tests`` 相对路径 → 全仓文件名索引”解析；符号引用（``::`` 后的
+ ``test_*`` / ``Test*`` 与独立 ``test_*`` 标识符）在归属文件（同条 evidence
+ 中该符号之前最近的文件引用）或全仓 ``.py`` 中查 ``def`` / ``class``；
+ JS 测试文件只做文件级检查、不查符号。保守边界：中文粘连的标识符、纯中文
+ 散文词、参数化后缀 ``[...]`` 与 ``::`` 后的非 test 字段名不纳入符号检查；
+ ``note`` 属历史登记语义，不参与本校验。
 
 用法（CWD=仓库根）::
 
@@ -35,11 +43,160 @@ CARRIERS = {"contract", "e2e", "journey", "holdout", "live", "review",
 FILE_CARRIERS = {"contract", "e2e", "journey", "architecture"}
 STATES = {"covered", "partial", "missing", "manual"}
 
+# evidence 引用存在性校验（保守解析，见模块 docstring 边界）
+_EVIDENCE_FILE_ROOTS = ("Agent", "backend", "frontend", "scripts")
+_EVIDENCE_SKIP_DIRS = {".venv", "venv", ".git", "__pycache__",
+                       "node_modules", ".pytest_cache"}
+_FILE_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_/.\-])"
+    r"((?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)*[A-Za-z0-9_.\-]+"
+    r"\.(?:py|test\.cjs|test\.mjs|js))"
+    r"(?![A-Za-z0-9_])"
+)
+_COLON_SYM_RE = re.compile(r"::((?:test_[a-z0-9_]+|Test[A-Za-z0-9_]*))(?![A-Za-z0-9_])")
+_BARE_TEST_RE = re.compile(
+    r"(?<![A-Za-z0-9_.\-\u4e00-\u9fff])test_[a-z0-9_]+"
+    r"(?![A-Za-z0-9_.\-\u4e00-\u9fff])"
+)
+
 
 def _expected_ids() -> list[str]:
     from Agent.tests.acceptance.build_matrix_map import build_map
 
     return [entry.entry_id for entry in build_map()]
+
+
+def _build_repo_file_index() -> dict[str, list[str]]:
+    """仓库内 .py/.js/.cjs/.mjs 文件名 → 相对路径列表（跳过依赖/缓存目录）。"""
+    index: dict[str, list[str]] = {}
+    for base in _EVIDENCE_FILE_ROOTS:
+        root = ROOT / base
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            relative = path.relative_to(ROOT)
+            if any(part in _EVIDENCE_SKIP_DIRS for part in relative.parts):
+                continue
+            if path.is_file() and path.suffix in {".py", ".js", ".cjs", ".mjs"}:
+                index.setdefault(path.name, []).append(relative.as_posix())
+    return index
+
+
+def _resolve_file_ref(ref: str, index: dict[str, list[str]]) -> bool:
+    """按仓根 / Agent/tests 相对 / 全仓 basename 索引解析 evidence 文件引用。"""
+    if ref.startswith(("Agent/", "backend/", "frontend/", "scripts/")):
+        return (ROOT / ref).is_file()
+    if "/" in ref:
+        if (ROOT / ref).is_file() or (ROOT / "Agent" / "tests" / ref).is_file():
+            return True
+        name = ref.rsplit("/", 1)[-1]
+        return any(hit.endswith("/" + ref) for hit in index.get(name, []))
+    return bool(index.get(ref))
+
+
+def _read_defined_symbols(path: Path, cache: dict[str, set[str]]) -> set[str]:
+    key = path.as_posix()
+    if key not in cache:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        names = set(re.findall(
+            r"^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", text, re.M))
+        names.update(re.findall(
+            r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b", text, re.M))
+        cache[key] = names
+    return cache[key]
+
+
+def _extract_evidence_refs(evidence: str):
+    """提取 evidence 的 (文件引用列表, [(符号名, 归属文件或 None)])。"""
+    file_matches = list(_FILE_REF_RE.finditer(evidence))
+    file_refs = [match.group(1) for match in file_matches]
+    file_spans = [(match.start(), match.end()) for match in file_matches]
+    file_positions = [(match.start(), match.group(1)) for match in file_matches]
+
+    def in_file_span(position: int) -> bool:
+        return any(start <= position < end for start, end in file_spans)
+
+    def nearest_file(position: int):
+        owner = None
+        for start, ref in file_positions:
+            if start < position:
+                owner = ref
+            else:
+                break
+        return owner
+
+    symbols: list[tuple[str, str | None]] = []
+    seen: set[tuple[str, str | None]] = set()
+    for match in _COLON_SYM_RE.finditer(evidence):
+        if in_file_span(match.start()):
+            continue
+        item = (match.group(1), nearest_file(match.start()))
+        if item not in seen:
+            seen.add(item)
+            symbols.append(item)
+    for match in _BARE_TEST_RE.finditer(evidence):
+        if in_file_span(match.start()):
+            continue
+        item = (match.group(0), nearest_file(match.start()))
+        if item not in seen:
+            seen.add(item)
+            symbols.append(item)
+    return file_refs, symbols
+
+
+def _evidence_existence_problems(
+    entry_id: str,
+    evidence: str,
+    index: dict[str, list[str]],
+    symbol_cache: dict[str, set[str]],
+    global_symbols: list[set[str] | None],
+) -> list[str]:
+    """检查单条 evidence 的文件/符号引用是否存在。"""
+    problems: list[str] = []
+    file_refs, symbols = _extract_evidence_refs(evidence)
+    reported_files: set[str] = set()
+    for ref in file_refs:
+        if ref in reported_files:
+            continue
+        if not _resolve_file_ref(ref, index):
+            reported_files.add(ref)
+            problems.append(f"{entry_id}: evidence 引用文件不存在 {ref}")
+
+    def owner_paths(owner: str) -> list[Path]:
+        if owner.startswith(("Agent/", "backend/", "frontend/", "scripts/")):
+            return [ROOT / owner]
+        if "/" in owner:
+            return [ROOT / owner, ROOT / "Agent" / "tests" / owner]
+        return [ROOT / relative for relative in index.get(owner, [])]
+
+    reported_symbols: set[str] = set()
+    for name, owner in symbols:
+        if owner is not None and owner.endswith((".js", ".cjs", ".mjs")):
+            continue  # JS 测试文件只做文件级检查
+        if owner is not None:
+            if not _resolve_file_ref(owner, index):
+                continue  # 文件问题已报，避免级联
+            candidates = [path for path in owner_paths(owner) if path.is_file()]
+            if not any(name in _read_defined_symbols(path, symbol_cache)
+                       for path in candidates):
+                if name not in reported_symbols:
+                    reported_symbols.add(name)
+                    problems.append(f"{entry_id}: evidence 引用符号不存在 {name}")
+        else:
+            if global_symbols[0] is None:
+                all_names: set[str] = set()
+                for relative in (
+                        rel for paths in index.values() for rel in paths):
+                    if relative.endswith(".py"):
+                        all_names |= _read_defined_symbols(ROOT / relative, symbol_cache)
+                global_symbols[0] = all_names
+            if name not in global_symbols[0] and name not in reported_symbols:
+                reported_symbols.add(name)
+                problems.append(f"{entry_id}: evidence 引用符号不存在 {name}")
+    return problems
 
 
 def check() -> dict:
@@ -48,6 +205,9 @@ def check() -> dict:
     problems: list[str] = []
     rows: list[dict] = []
     seen: dict[str, str] = {}
+    file_index = _build_repo_file_index()
+    symbol_cache: dict[str, set[str]] = {}
+    global_symbols: list[set[str] | None] = [None]
     for path in files:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         group = data.get("group") or path.stem
@@ -85,6 +245,11 @@ def check() -> dict:
                         r"|\.test\.(js|cjs|py)|pytest|passed", evidence):
                     # 防"evidence: 待补充"这类空证据通过（审核 ）。
                     problems.append(f"{entry_id}: evidence 未指向具体用例/步骤：{evidence[:40]}")
+            evidence_text = (item.get("evidence") or "").strip()
+            if evidence_text:
+                problems.extend(_evidence_existence_problems(
+                    entry_id, evidence_text, file_index, symbol_cache,
+                    global_symbols))
             if carrier == "manual" and not (item.get("note") or "").strip():
                 problems.append(f"{entry_id}: carrier=manual 但缺 note（写清抽检方式）")
             rows.append({"id": entry_id, "group": entry_id.split("-")[0],
@@ -125,7 +290,7 @@ def _print(report: dict) -> None:
         for problem in report["problems"]:
             print("  - " + problem)
     else:
-        print("\n映射完整：248 条全部落地，载体文件均存在。")
+        print("\n映射完整：248 条全部落地，载体文件与 evidence 引用均存在。")
 
 
 def main(argv: list[str] | None = None) -> int:
