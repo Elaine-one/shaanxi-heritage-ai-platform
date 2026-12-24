@@ -15,7 +15,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from ...redis_utils import redis_client
-from ...utils import get_client_ip
+from ...utils import get_client_ip, mask_email
 from .common import _rate_limit_response, _trusted_frontend_origin, validate_password_strength
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ def request_password_reset(request):
                 'timestamp': datetime.now().timestamp()
             }, 900)
         except Exception:
-            logger.error('密码重置令牌存储失败')
+            logger.error('密码重置令牌存储失败', exc_info=True)
             return Response(
                 {'message': '服务暂时不可用，请稍后再试'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -105,7 +105,7 @@ def request_password_reset(request):
                 fail_silently=False,
             )
 
-            logger.info(f'密码重置邮件已发送: {user.email}')
+            logger.info(f'密码重置邮件已发送: {mask_email(user.email)}')
 
         except Exception as e:
             logger.error(f'发送密码重置邮件失败: {str(e)}')
@@ -113,7 +113,7 @@ def request_password_reset(request):
                 'message': '邮件发送失败，请稍后重试'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        logger.info(f'密码重置请求: {user.email}', extra={
+        logger.info(f'密码重置请求: {mask_email(user.email)}', extra={
             'user_id': user.id,
             'ip_address': get_client_ip(request) or 'unknown'
         })
@@ -143,7 +143,7 @@ def reset_password(request):
     try:
         reset_data = cache.get(reset_key)
     except Exception:
-        logger.error('密码重置令牌读取失败')
+        logger.error('密码重置令牌读取失败', exc_info=True)
         return Response(
             {'message': '服务暂时不可用，请稍后再试'},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -162,7 +162,7 @@ def reset_password(request):
             validate_password_strength(new_password)
             validate_password(new_password)
         except ValidationError as e:
-            return Response({'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'message': '；'.join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
 
         # 消费互斥门：并发到达的同一有效令牌恰有一个请求抢占成功，其余
         # 按"令牌无效或已过期"拒绝（见 _consume_reset_token）。放在密码
@@ -170,7 +170,7 @@ def reset_password(request):
         try:
             first_use = _consume_reset_token(reset_key)
         except Exception:
-            logger.error('密码重置消费状态写入失败')
+            logger.error('密码重置消费状态写入失败', exc_info=True)
             return Response(
                 {'message': '服务暂时不可用，请稍后再试'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,

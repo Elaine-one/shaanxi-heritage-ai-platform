@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """论坛帖子/评论/标签/统计与上传视图。"""
+import logging
 import mimetypes
 import uuid
 
@@ -20,6 +21,8 @@ from ...serializers.forum import (
     ForumPostListSerializer, ForumTagSerializer, ForumUserStatsSerializer,
 )
 from ...services import counters
+
+logger = logging.getLogger(__name__)
 
 
 class ForumPagination(PageNumberPagination):
@@ -220,6 +223,7 @@ def upload_image(request):
         })
 
     except Exception:
+        logger.exception("论坛图片上传失败")
         return Response(
             {'error': '文件上传失败'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR

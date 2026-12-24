@@ -44,6 +44,43 @@ def get_client_ip(request):
     return ip
 
 
+def mask_email(email):
+    """
+    邮箱地址掩码：保留首字符与域名，隐藏用户名其余部分。
+
+    供日志排障使用，可将日志关联到具体账户而不暴露完整邮箱。
+
+    Args:
+        email: 邮箱地址字符串
+
+    Returns:
+        掩码后的邮箱（如 a***@example.com）；无法解析时返回 '***'
+    """
+    text = str(email or '')
+    local, sep, domain = text.partition('@')
+    if not sep or not domain:
+        return '***'
+    return f'{local[:1]}***@{domain}'
+
+
+def mask_ip(ip):
+    """
+    IP 地址掩码：保留前两段网段，隐藏后两段。
+
+    供日志排障使用，可区分来源网段而不暴露完整地址。
+
+    Args:
+        ip: IP 地址字符串
+
+    Returns:
+        掩码后的 IP（如 203.0.*.*）；非 IPv4 形态时返回 '***'
+    """
+    parts = str(ip or '').split('.')
+    if len(parts) == 4 and all(part.isdigit() for part in parts):
+        return f'{parts[0]}.{parts[1]}.*.*'
+    return '***'
+
+
 def sanitize_html_content(content):
     """
     清理HTML内容，移除危险标签和属性
@@ -117,7 +154,7 @@ def handle_view_count_increase(instance, content_type='generic'):
         logger.debug(f"{content_type} {instance.id} 浏览量已通过Redis增加")
 
     except Exception as e:
-        logger.error(f"Redis增加浏览量失败: {e}，降级到数据库直接更新")
+        logger.warning(f"Redis增加浏览量失败: {e}，降级到数据库直接更新")
         from django.db.models import F
         type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
         instance.refresh_from_db(fields=['view_count'])

@@ -33,7 +33,7 @@ class RedisClient:
             self.redis_client.ping()
             logger.info("Redis连接成功")
         except Exception as e:
-            logger.error(f"Redis连接失败: {e}")
+            logger.warning(f"Redis连接失败: {e}")
             self.redis_client = None
     
     def is_available(self) -> bool:
@@ -45,7 +45,7 @@ class RedisClient:
         try:
             self.redis_client.ping()
             return True
-        except:
+        except Exception:
             return False
     
     def incr_view_count(self, content_type: str, content_id: int) -> Optional[int]:
@@ -68,7 +68,9 @@ class RedisClient:
             self.redis_client.expire(key, 7 * 24 * 3600)
             return new_count
         except Exception as e:
-            logger.error(f"Redis增加浏览量失败: {e}")
+            # 唯一调用方 utils.handle_view_count_increase 会在降级时记录完整
+            # 上下文；此处降为 debug 保留底层异常类型供排障，避免同一失败双打。
+            logger.debug(f"Redis增加浏览量失败: {e}")
             return None
     
     def get_view_count(self, content_type: str, content_id: int) -> Optional[int]:
@@ -89,7 +91,7 @@ class RedisClient:
             count = self.redis_client.get(key)
             return int(count) if count else None
         except Exception as e:
-            logger.error(f"Redis获取浏览量失败: {e}")
+            logger.warning(f"Redis获取浏览量失败: {e}")
             return None
     
     def set_captcha(self, captcha_id: str, captcha_text: str, expire: int = 300) -> bool:
@@ -111,7 +113,7 @@ class RedisClient:
             self.redis_client.setex(key, expire, captcha_text)
             return True
         except Exception as e:
-            logger.error(f"Redis存储验证码失败: {e}")
+            logger.warning(f"Redis存储验证码失败: {e}")
             return False
     
     def get_captcha(self, captcha_id: str) -> Optional[str]:
@@ -130,7 +132,7 @@ class RedisClient:
             key = f"captcha:{captcha_id}"
             return self.redis_client.get(key)
         except Exception as e:
-            logger.error(f"Redis获取验证码失败: {e}")
+            logger.warning(f"Redis获取验证码失败: {e}")
             return None
     
     def delete_captcha(self, captcha_id: str) -> bool:
@@ -150,7 +152,7 @@ class RedisClient:
             self.redis_client.delete(key)
             return True
         except Exception as e:
-            logger.error(f"Redis删除验证码失败: {e}")
+            logger.warning(f"Redis删除验证码失败: {e}")
             return False
     
     def incr_login_attempts(self, email: str, ip_address: str = '') -> Optional[int]:
@@ -185,7 +187,7 @@ class RedisClient:
             
             return max(new_count_email, new_count_ip)
         except Exception as e:
-            logger.error(f"Redis增加登录尝试次数失败: {e}")
+            logger.warning(f"Redis增加登录尝试次数失败: {e}")
             return None
     
     def get_login_attempts(self, email: str, ip_address: str = '') -> Optional[int]:
@@ -214,7 +216,7 @@ class RedisClient:
             
             return max(count_email, count_ip)
         except Exception as e:
-            logger.error(f"Redis获取登录尝试次数失败: {e}")
+            logger.warning(f"Redis获取登录尝试次数失败: {e}")
             return 0
     
     def reset_login_attempts(self, email: str, ip_address: str = '') -> bool:
@@ -239,7 +241,7 @@ class RedisClient:
             self.redis_client.delete(*keys)
             return True
         except Exception as e:
-            logger.error(f"Redis重置登录尝试次数失败: {e}")
+            logger.warning(f"Redis重置登录尝试次数失败: {e}")
             return False
     
     def is_login_locked(self, email: str, ip_address: str = '') -> Dict[str, Any]:
@@ -295,7 +297,7 @@ class RedisClient:
                 self.redis_client.delete(lock_key_email, lock_key_ip)
                 return {'locked': False, 'remaining_minutes': 0}
         except Exception as e:
-            logger.error(f"Redis检查登录锁定状态失败: {e}")
+            logger.warning(f"Redis检查登录锁定状态失败: {e}")
             return {'locked': False, 'remaining_minutes': 0}
     
     def delete_rate_limit(self, endpoint: str, ip_address: str) -> bool:
@@ -306,7 +308,7 @@ class RedisClient:
             self.redis_client.delete(f"rate_limit:{endpoint}:{ip_address}")
             return True
         except Exception as e:
-            logger.error(f"Redis清除速率限制失败: {e}")
+            logger.warning(f"Redis清除速率限制失败: {e}")
             return False
 
     def check_rate_limit(self, endpoint: str, ip_address: str, max_requests: int, window_seconds: int) -> Dict[str, Any]:
@@ -349,7 +351,7 @@ class RedisClient:
                     'remaining': max_requests - 1
                 }
         except Exception as e:
-            logger.error(f"Redis检查速率限制失败: {e}")
+            logger.warning(f"Redis检查速率限制失败: {e}")
             return {'allowed': False, 'remaining': 0, 'unavailable': True}
 
 # 全局Redis客户端实例
