@@ -165,7 +165,7 @@ class FavoriteContractRegressionTests(TestCase):
 
 
 class HistoryRemoveContractTests(TestCase):
-    """浏览历史删除契约：非法/不存在的 heritage_id 统一 404，不抛 500。"""
+    """浏览历史删除契约：格式非法 400，合法但不存在 404，命中 200，不抛 500。"""
 
     def setUp(self):
         self.user = User.objects.create_user(username="history-user", password="test-only")
@@ -181,11 +181,16 @@ class HistoryRemoveContractTests(TestCase):
         )
         UserHistory.objects.create(user=self.user, heritage=self.heritage)
 
-    def test_remove_with_non_numeric_id_returns_404(self):
+    def test_remove_with_non_numeric_id_returns_400_and_keeps_record(self):
         response = self.client.delete(
             "/api/history/remove/", {"heritage_id": "abc"}, format="json"
         )
-        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("error", response.json())
+        # 非法参数不得误删既有记录
+        self.assertTrue(
+            UserHistory.objects.filter(user=self.user, heritage=self.heritage).exists()
+        )
 
     def test_remove_with_unknown_id_returns_404_and_keeps_existing_record(self):
         response = self.client.delete(
