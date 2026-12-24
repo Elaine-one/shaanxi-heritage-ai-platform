@@ -32,16 +32,25 @@ def _imports(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom) and (node.module or node.level > 0):
             if node.level == 0:
                 base = node.module
-            else:
+                found.add(base)
+                for alias in node.names:
+                    found.add(f"{base}.{alias.name}")
+            elif node.module:
                 base = _resolve_relative(package, node.level, node.module)
                 if base is None:
                     continue
-            found.add(base)
-            for alias in node.names:
-                found.add(f"{base}.{alias.name}")
+                found.add(base)
+                for alias in node.names:
+                    found.add(f"{base}.{alias.name}")
+            else:
+                # ``from . import X``：module 为 None，alias.name 即子模块名。
+                for alias in node.names:
+                    resolved = _resolve_relative(package, node.level, alias.name)
+                    if resolved:
+                        found.add(resolved)
     return found
 
 
@@ -134,9 +143,17 @@ def _importfrom_targets(path: Path, prefix: str) -> set[str]:
             for alias in node.names:
                 if alias.name.startswith(prefix):
                     found.add(alias.name)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            base = node.module if node.level == 0 \
-                else _resolve_relative(package, node.level, node.module)
+        elif isinstance(node, ast.ImportFrom) and (node.module or node.level > 0):
+            if node.module:
+                base = node.module if node.level == 0 \
+                    else _resolve_relative(package, node.level, node.module)
+            else:
+                # ``from . import X``：alias.name 即子模块名。
+                for alias in node.names:
+                    resolved = _resolve_relative(package, node.level, alias.name)
+                    if resolved and resolved.startswith(prefix):
+                        found.add(resolved)
+                continue
             if base and base.startswith(prefix):
                 found.add(base)
     return found
@@ -390,3 +407,16 @@ def test_adversarial_stale_allowlist_entries_fail(monkeypatch):
     monkeypatch.setattr(_guard, "_actual_infra_runtime_edges", dict)
     with pytest.raises(AssertionError, match="过期"):
         _guard.test_infrastructure_runtime_edges_match_registered_allowlist()
+
+
+def test_adversarial_bare_relative_import_is_resolved(tmp_path, monkeypatch):
+    """``from . import X``（module=None）形态也须解析为绝对名并参与比对。"""
+    agent = tmp_path / "Agent"
+    _make_pkg(tmp_path, "Agent/core/probe.py",
+              "from . import llm_defaults as defaults\n")
+    monkeypatch.setattr(_guard, "AGENT", agent)
+    imports = _guard._imports(agent / "core" / "probe.py")
+    assert "Agent.core.llm_defaults" in imports, imports
+    targets = _guard._importfrom_targets(
+        agent / "core" / "probe.py", "Agent.runtime")
+    assert targets == set(), targets
