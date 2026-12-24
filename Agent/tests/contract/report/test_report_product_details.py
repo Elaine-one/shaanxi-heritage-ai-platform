@@ -148,11 +148,12 @@ def re_ordinal_tail(text):
     return bool(re.search(r"\d+\.\s*…$", text))
 
 
-def test_report_note_text_is_rendered_unchanged():
-    from Agent.orchestration.report.professional_report import _public_text
+def test_report_text_is_rendered_without_vocabulary_rewrite():
+    from Agent.orchestration.report.professional_report import _public_markdown
 
-    text = "名录保护：2008年列入第二批国家级名录，编号Ⅷ-3；传承谱系：张三、李四。"
-    assert _public_text(text) == text
+    text = "平台资料提到工作稿与技能说明，均按正常内容展示。"
+    rendered = _public_markdown(text)
+    assert "平台资料提到工作稿与技能说明" in rendered
 
 
 def test_open_hours_with_monday_closed_does_not_mark_sunday_closed():

@@ -20,7 +20,6 @@ from Agent.orchestration.report.professional_report import (
     _map_places,
     _movement_list_html,
     _public_markdown,
-    _public_text,
     _route_map_svg,
     _route_summary,
     _supplementary_html,
@@ -67,7 +66,7 @@ def _item_notes(item: dict, *, inactive: bool) -> str:
         notes.append("不排入正式时间线")
     # 建议时段说明进正文（.item-note），不进窄时间列；与专业手册同口径。
     for key in ("route", "time_note", "schedule_note", "warning"):
-        value = _public_text(item.get(key))
+        value = str(item.get(key) or "")
         if value:
             notes.append(_esc(value))
     return "".join(f'<span class="item-note">{note}</span>' for note in notes)

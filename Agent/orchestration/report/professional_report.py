@@ -24,29 +24,10 @@ from Agent.orchestration.report.simplified_report import (
 )
 
 PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-2"
-_INTERNAL_TERMS = (
-    ("本会话路线查询", "地图路线查询"),
-    ("本会话天气查询", "天气预报查询"),
-    ("平台路线估算", "路线估算"),
-    ("平台知识库", "现有资料"),
-    ("平台估算", "路线估算"),
-    ("平台资料", "现有资料"),
-    ("本会话", "本次行程"),
-    ("工作稿", "行程"),
-    ("研究记录", "资料"),
-    ("冻结行程", "当前行程"),
-)
-
-
-def _public_text(text) -> str:
-    value = str(text or "")
-    for internal, public in _INTERNAL_TERMS:
-        value = value.replace(internal, public)
-    return value
 
 
 def _public_markdown(text: str) -> str:
-    return _markdown_html(_public_text(text))
+    return _markdown_html(str(text or ""))
 PROFESSIONAL_TEMPLATE_PATH = (
     Path(__file__).resolve().parents[2]
     / "infrastructure" / "rendering" / "templates" / "professional_report.html"
@@ -580,15 +561,15 @@ def _handbook_item_html(item: dict, *, inactive: bool = False,
     elif not executable:
         badge += '<span class="badge off">需调整</span>'
     warn_class = "warn optional" if item.get("optional") else "warn"
-    warning = (f'<p class="{warn_class}">{esc(_public_text(item.get("warning")))}</p>'
+    warning = (f'<p class="{warn_class}">{esc(item.get("warning"))}</p>'
                if item.get("warning") else "")
-    schedule = (f'<p class="schedule-note">{esc(_public_text(item.get("schedule_note")))}</p>'
+    schedule = (f'<p class="schedule-note">{esc(item.get("schedule_note"))}</p>'
                 if item.get("schedule_note") else "")
     # 建议时段说明：时间列只放短标记，完整 time_note（规划层建议）在
     # 正文渲染；复用 schedule-note 样式（金色说明文字，移动端/打印可读）。
-    time_note = (f'<p class="schedule-note">{esc(_public_text(item.get("time_note")))}</p>'
+    time_note = (f'<p class="schedule-note">{esc(item.get("time_note"))}</p>'
                  if item.get("time_note") else "")
-    route = (f'<p class="item-route">{esc(_public_text(item.get("route")))}</p>'
+    route = (f'<p class="item-route">{esc(item.get("route"))}</p>'
              if item.get("route") else "")
     end = f"–{esc(item.get('end_time'))}" if item.get("end_time") else ""
     label = f'{esc(item.get("time_label"))} ' if item.get("time_label") else ""
@@ -697,7 +678,7 @@ def _supplementary_html(supplementary) -> str:
                 f'<li><span class="supp-tag">{html_lib.escape(tag, quote=True)}</span>'
                 f'第 {html_lib.escape(str(row.get("day") or ""), quote=True)} 天'
                 f'「{html_lib.escape(str(row.get("activity_title") or ""), quote=True)}」：'
-                f'{html_lib.escape(_public_text(row.get("message")), quote=True)}</li>')
+                f'{html_lib.escape(str(row.get("message") or ""), quote=True)}</li>')
         blocks.append(
             '<div class="supp-conflicts"><h3>本版补查发现的冲突</h3>'
             '<p class="supp-lead">以下为报告阶段补查公开资料时发现、与当前行程安排不一致的信息。'

@@ -136,14 +136,11 @@ def test_output_persistence_failure_is_failed_and_original_public_events_survive
     asyncio.run(scenario())
 
 
-def test_internal_vocabulary_is_redacted_in_transcript_and_events():
+def test_model_text_is_preserved_in_transcript_and_events():
+    original = "三条主线如下。我先读取资料，再把行程写入工作稿；接口和模型等词属于正常正文。"
     async def scenario():
         harness, _, threads, transcript, _ = _build_harness([
-            ModelResponse(
-                # 首句是正常内容（不被当叙述丢弃），内部词汇在后面照常替换。
-                content="三条主线如下。我会读取工作稿和技能说明，再把行程写入工作稿。",
-                done=True, token_usage=1,
-            ),
+            ModelResponse(content=original, done=True, token_usage=1),
         ])
         tid = _seed_thread(threads)
         handle, snapshot = await _start_and_wait_status(
@@ -153,15 +150,13 @@ def test_internal_vocabulary_is_redacted_in_transcript_and_events():
         )
         content = [m.content for m in transcript.list_messages(tid)
                    if m.role.value == "assistant"]
-        assert content and "技能" not in "".join(content)
-        assert "工作稿" not in "".join(content)
-        assert "当前行程" in "".join(content)
+        assert content == [original]
         events = await harness.stream_run(handle.run_id)
         streamed = "".join(
             str(event.payload.get("text") or "")
             for event in events if event.type is EventType.CONTENT_DELTA
         )
-        assert "技能" not in streamed and "工作稿" not in streamed
+        assert streamed == original
         await harness.aclose()
     asyncio.run(scenario())
 

@@ -40,7 +40,6 @@ from Agent.runtime.execution.task_policy import (
     task_terminal_content,
     visible_claim_correction,
 )
-from Agent.runtime.presentation.visible_text import VisibleTextRedactor, redact_visible_text
 from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 from Agent.runtime.execution.types import InteractionRequest
 from ..support import (
@@ -669,33 +668,21 @@ def _interrupted_terminal_payload(*, planning_active: bool, truncated: bool,
 def _project_final_answer(rt, ctx: KernelContext, state: Mapping[str, Any],
                           view: Mapping[str, Any], *,
                           projected: bool, streamed_to_user: bool) -> list[str]:
-    """核对/失败收尾前投影模型终答正文（整段缓冲，不重复已投影）。
+    """核对/失败收尾前投影模型终答正文（整段输出，不重复已投影）。
 
     声明核对、覆盖缺口补稿和权威状态不可读都不否定模型已经给出的可读
     回答；系统事实摘要只能追加，不能替换正文。``projected`` 为真表示旧
     model_step 已投影过同文（迁移现场），不再重复。
     """
     content_parts = list(state.get("content_parts") or [])
-    if not view.get("content") or projected:
+    content = str(view.get("content") or "")
+    if not content or projected:
         return content_parts
-    visible = (
-        ctx.visible
-        if isinstance(ctx.visible, VisibleTextRedactor)
-        else VisibleTextRedactor())
     if not streamed_to_user:
-        safe = visible.feed(str(view["content"]))
-        if safe:
-            rt.projector.emit(
-                run_id=ctx.run_id, thread_id=ctx.thread_id,
-                type=EventType.CONTENT_DELTA, payload={"text": safe})
-    tail = visible.flush()
-    if tail:
         rt.projector.emit(
             run_id=ctx.run_id, thread_id=ctx.thread_id,
-            type=EventType.CONTENT_DELTA, payload={"text": tail})
-    visible_content = visible.text or redact_visible_text(str(view["content"]))
-    if visible_content:
-        content_parts.append(visible_content)
+            type=EventType.CONTENT_DELTA, payload={"text": content})
+    content_parts.append(content)
     return content_parts
 
 
@@ -1585,14 +1572,10 @@ class AgentStepsMiddleware(AgentMiddleware):
                 elif phase in {"settled", "exceeded"}:
                     abandoned.pop(call_id, None)
 
-        visible = VisibleTextRedactor()
-        ctx.visible = visible
-
         def emit_stream_delta(text: str) -> None:
-            safe = visible.feed(text)
-            if safe:
+            if text:
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                    type=EventType.CONTENT_DELTA, payload={"text": safe})
+                    type=EventType.CONTENT_DELTA, payload={"text": text})
 
         def emit_thinking_delta(text: str) -> None:
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
@@ -1817,8 +1800,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 if outcome:
                     updates["terminal_payload"] = outcome
             rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                type=EventType.CONTENT_DELTA, payload={"text": redact_visible_text(note)})
-            content_parts = list(state.get("content_parts") or []) + [redact_visible_text(note)]
+                type=EventType.CONTENT_DELTA, payload={"text": note})
+            content_parts = list(state.get("content_parts") or []) + [note]
             updates["content_parts"] = content_parts
             if "terminal_payload" not in updates and meta.get("heritage_terminal") is not None:
                 updates["terminal_payload"] = dict(meta["heritage_terminal"])
@@ -1872,25 +1855,14 @@ class AgentStepsMiddleware(AgentMiddleware):
                 if correction:
                     text = str(content_for_visible).rstrip()
                     content_for_visible = (text + "\n\n" + correction) if text else correction
-            visible = ctx.visible if isinstance(ctx.visible, VisibleTextRedactor) else VisibleTextRedactor()
             # Provider 的 streamed 只是传输方式；核对/报告路径关闭了可见
-            # sink，这些路径即使 streamed=True 也必须整段缓冲后投影。
+            # sink，这些路径即使 streamed=True 也由这里整段投影。
             if not streamed_to_user:
-                safe = visible.feed(content_for_visible)
-                if safe:
-                    rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                        type=EventType.CONTENT_DELTA, payload={"text": safe})
-            tail = visible.flush()
-            if tail:
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
-                    type=EventType.CONTENT_DELTA, payload={"text": tail})
-            visible_content = visible.text or redact_visible_text(content_for_visible)
-            # 整段都是开头过程叙述（如「我先看看条件」）时守卫会丢掉全部
-            # 正文——不能往 content_parts 塞空串，否则 Transcript 里多一条
-            # 空白气泡。
-            if visible_content:
+                    type=EventType.CONTENT_DELTA, payload={"text": content_for_visible})
+            if content_for_visible:
                 updates["content_parts"] = (
-                    list(state.get("content_parts") or []) + [visible_content])
+                    list(state.get("content_parts") or []) + [content_for_visible])
 
         # 兜底：本轮有成功保存回执但终答仍无任何正文时，用回执的权威
         # 保存表述收尾，保证用户看到确认而不是沉默；不编造改动细节。
@@ -2172,8 +2144,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     updates["task_completion_nudged"] = True
                     updates["jump_to"] = "model"
                     return updates
-                final_text = task_terminal_content(
-                    task, redact_visible_text(view["content"]))
+                final_text = task_terminal_content(task, view["content"])
                 rt.projector.emit(run_id=ctx.run_id, thread_id=ctx.thread_id,
                     type=EventType.CONTENT_DELTA, payload={"text": final_text})
                 updates["content_parts"] = list(state.get("content_parts") or []) + [final_text]

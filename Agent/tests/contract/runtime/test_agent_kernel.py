@@ -180,9 +180,8 @@ class TestTextOnlyRun:
         final = asyncio.run(graph.ainvoke(_initial(), _config(), context=ctx))
         assert final["model_steps"] == 2
         assert final["total_tokens"] == 5
-        # 「我先看看条件」是开头过程叙述：出口守卫整段丢弃，且不留空串
-        # （用户可见正文不得包含"我先读取…"式内部过程叙述）。
-        assert final["content_parts"] == ["完成"]
+        # 模型文本不经程序删改：普通回复按原样保留，不被关键词判定丢弃。
+        assert final["content_parts"] == ["我先看看条件", "完成"]
         kinds = [entry["kind"] for entry in final["model_history"]]
         assert kinds == ["assistant", "assistant"]
 

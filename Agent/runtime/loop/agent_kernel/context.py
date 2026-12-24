@@ -8,7 +8,7 @@ checkpoint）的单 Run 包装：新增 resume 答案与少数跨钩子槽位。
 
 生命周期：**每次 ``ControlledLoop.run()``（含 resume）新建一个**，
 auxiliary 账本与 execution attempt 都随之换新。槽位
-（``current_model_request``/``visible``）只在同
+（``current_model_request``）只在同
 一次 invoke 内有效，**不得**作为跨节点崩溃恢复的依据；所有需要跨节点存活
 的语义一律走 state 通道（checkpoint 持久化）。
 """
@@ -44,6 +44,3 @@ class KernelContext:
         self.context_stage_step: int = 0
         # wrap_model_call → 适配器 的当步请求槽（同节点内传递，不跨节点）。
         self.current_model_request: Any = None
-        # wrap_model_call → after_model 的当步脱敏器槽（流式增量已用；
-        # after_model 负责 flush 与最终正文取值）。
-        self.visible: Any = None

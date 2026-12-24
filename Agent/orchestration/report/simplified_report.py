@@ -865,7 +865,7 @@ def _opening_warning(item: dict, next_item: dict | None, records: dict,
     conflict = opening_conflict(hours_text, plan_date, str(item.get("start_time")), duration)
     if not conflict:
         return ""
-    warning = f"开放时间冲突：工作稿排 {_hhmm(start)}–{_hhmm(end)}，{conflict}"
+    warning = f"开放时间冲突：当前行程排 {_hhmm(start)}–{_hhmm(end)}，{conflict}"
     ranges: tuple[tuple[int, int], ...] = ()
     parsed = parse_opening_hours(hours_text)
     if parsed is not None and plan_date:
@@ -886,9 +886,9 @@ def _opening_warning(item: dict, next_item: dict | None, records: dict,
             warning += (f"；若改到 {_hhmm(candidate)} 进馆，会与下一项"
                         f"「{next_item.get('title')}」（{_hhmm(next_start)}）重叠")
     if item.get("kind") == "optional":
-        warning += "。这是可选项目，不影响主行程；可按开放时段自行调整或跳过，报告未改动工作稿时间。"
+        warning += "。这是可选项目，不影响主行程；可按开放时段自行调整或跳过，报告未改动当前行程时间。"
     else:
-        warning += "。报告未改动工作稿时间，需你决定调整或取消。"
+        warning += "。报告未改动当前行程时间，需你决定调整或取消。"
     return warning
 
 

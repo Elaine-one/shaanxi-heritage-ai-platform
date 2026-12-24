@@ -3106,13 +3106,13 @@ def test_rag_heritage_notes_are_structured_and_not_truncated_mid_sentence():
     assert long_text.endswith("…") and "。…" in long_text
 
 
-def test_supplementary_html_escapes_injection_and_hides_internal_terms():
+def test_supplementary_html_escapes_injection():
     from Agent.orchestration.report.professional_report import _supplementary_html
 
     html = _supplementary_html({
         "conflicts": [{
             "day": 1, "activity_title": "<script>alert(1)</script>",
-            "message": "开放时间冲突：工作稿排 14:00，<img src=x onerror=alert(1)>",
+            "message": "开放时间冲突：当前行程排 14:00，<img src=x onerror=alert(1)>",
             "optional": False,
         }],
         "records": [{
@@ -3122,7 +3122,7 @@ def test_supplementary_html_escapes_injection_and_hides_internal_terms():
     })
     assert "<script>" not in html and "<img" not in html and "<b>" not in html
     assert "&lt;script&gt;" in html and "&lt;img" in html
-    assert "工作稿" not in html and "行程排 14:00" in html
+    assert "当前行程排 14:00" in html
 
 
 

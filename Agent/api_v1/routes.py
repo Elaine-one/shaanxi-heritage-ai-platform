@@ -317,7 +317,6 @@ async def get_transcript(
     协议不变），``next_after=None`` 表示已到末尾。"""
     validate_id("thread_id", thread_id)
     _require_thread_owner(deps, thread_id, actor)
-    from Agent.runtime.presentation.visible_text import redact_visible_text
     messages = deps.transcript_repo.list_messages(thread_id)
     remaining = [m for m in messages if m.sequence > after]
     page = remaining[:limit]
@@ -377,10 +376,6 @@ async def get_transcript(
 
     def _visible(message):
         data = message.model_dump(mode="json")
-        # 历史消息可能保存了旧版模型输出的内部词；读取边界统一脱敏，
-        # 用户输入原文不动。
-        if message.role.value in {"assistant", "system"} and data.get("content"):
-            data["content"] = redact_visible_text(data["content"])
         if message.message_id in presentations:
             data["provenance"] = {**(data.get("provenance") or {}),
                                   "presentation": presentations[message.message_id]}

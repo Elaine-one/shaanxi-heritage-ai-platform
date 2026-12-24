@@ -1,7 +1,6 @@
 """Persist user-visible run output across interruptions, without replay duplicates."""
 from Agent.core.contracts import EventType, RunStatus
 from Agent.threads.models import MessageRole, TranscriptMessage
-from Agent.runtime.presentation.visible_text import redact_visible_text
 from Agent.runtime.presentation.public_process import output_presentation
 
 # 通知只讲游客能理解的话——停了、什么还在、下一步；执行轮次、模型错误码、
@@ -105,12 +104,12 @@ def persist_visible_output(*, transcript, events, run, status, content: str) -> 
     # A cancelled streaming step may not have returned its partial content yet.
     # Events contain public text only, never private model reasoning.
     public_events = list(events.list_events(run.run_id))
-    streamed = redact_visible_text("".join(
+    streamed = "".join(
         str(event.payload.get("text") or "")
         for event in public_events
         if event.type is EventType.CONTENT_DELTA
-    ))
-    content = redact_visible_text(content)
+    )
+    content = str(content or "")
     if len(streamed) > len(content) and (not content or streamed.startswith(content)):
         content = streamed
     if not content:
