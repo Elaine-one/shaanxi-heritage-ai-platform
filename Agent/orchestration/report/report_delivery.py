@@ -649,8 +649,6 @@ class ReportDeliveryService:
                               (facts.get("route") or {}).get("advisory_count", 0),
                           "route_provider_verified_count":
                               (facts.get("route") or {}).get("provider_verified_count", 0),
-                          "route_synthetic_count":
-                              (facts.get("route") or {}).get("synthetic_count", 0),
                           "route_unknown_count":
                               (facts.get("route") or {}).get("unknown_count", 0),
                       },

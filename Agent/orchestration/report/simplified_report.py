@@ -114,7 +114,6 @@ def _periodic_closed_weekdays(segment: str) -> set[str]:
 _RESERVATION_HINT = re.compile(r"(?<!无)(?:需|须|需要|必须)(?:提前|实名|线上|电话|网上)*预约|预约制")
 _BOOKING_BLOCKED = re.compile(r"已满|约满|售罄|满员|仅限团队|不接待散客|停止报名|名额已尽")
 _HANDS_ON_HINT = re.compile(r"(亲手|手作|手工|制作|体验课|工坊|研习|体验|动手)")
-_SYNTHETIC_RUN_IDS = {"seed", "fixture", "synthetic", "test"}
 #: 只有这两类活动有 provider 路线测量契约（单一来源在 domain）；步行/骑行/
 #: 铁路/航班没有可绑定的路线工具，缺路线记录只是工作稿已声明的 advisory。
 _ROUTE_WARNING_TEXT = {
@@ -135,21 +134,14 @@ _ROUTE_ADVISORY_TEXT = {
 
 
 def _record_provenance(record: dict) -> str:
-    """研究记录来源：真实 provider / 测试构造 / 未核实来源。
+    """研究记录来源：只有执行事件核验过的记录才按 provider 计入报告。
 
-    研究仓库只持久化实际工具调用，但测试夹具会以 ``run_id=seed`` 直接
-    注入。普通 run_id 本身不能证明 Provider 调用；只有上游用执行事件
-    成功核验过的记录才带 ``provider_verified=True``。缺少这个标记时一律
-    当作未核实，不能按真实地图核验计入报告。
+    持久化记录本身不能证明 Provider 调用；只有上游用执行事件核验过的
+    记录才带 ``provider_verified=True``。缺少该标记时按未核实来源处理。
     """
-    if record.get("synthetic") is True:
-        return "synthetic_fixture"
-    run_id = str(record.get("run_id") or "").strip().lower()
-    if run_id in _SYNTHETIC_RUN_IDS:
-        return "synthetic_fixture"
     if record.get("provider_verified") is True:
         return "provider"
-    if record.get("provider_verified") is False or run_id:
+    if record.get("provider_verified") is False or str(record.get("run_id") or "").strip():
         return "unverified_source"
     return "unknown"
 
@@ -1109,8 +1101,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     }
     verified_km = verified_minutes = 0.0
     distance_count = duration_count = 0
-    provider_km = synthetic_km = unknown_km = 0.0
-    provider_count = synthetic_count = unknown_count = 0
+    provider_km = unknown_km = 0.0
+    provider_count = unknown_count = 0
     transport_count = 0
     # 坐标关联索引整篇只建一次（记录多时也不逐活动重复扫描）。
     from Agent.domain.research.usability import place_coordinate_index
@@ -1195,9 +1187,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
             if provenance == "provider":
                 provider_km += distance_km
                 provider_count += 1
-            elif provenance == "synthetic_fixture":
-                synthetic_km += distance_km
-                synthetic_count += 1
             else:
                 unknown_km += distance_km
                 unknown_count += 1
@@ -1226,8 +1215,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         route_status = "advisory_only"
     elif provider_count == len(route_rows):
         route_status = "complete"
-    elif synthetic_count == len(route_rows):
-        route_status = "synthetic_only"
     elif unknown_count == len(route_rows):
         route_status = "unverified_source"
     else:
@@ -1274,8 +1261,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                   "duration_total_minutes": round(verified_minutes, 1),
                   "provider_verified_count": provider_count,
                   "provider_total_km": round(provider_km, 1),
-                  "synthetic_count": synthetic_count,
-                  "synthetic_total_km": round(synthetic_km, 1),
                   "unknown_count": unknown_count,
                   "unknown_total_km": round(unknown_km, 1),
                   "rows": route_rows, "schedule_rows": schedule_rows,
@@ -1591,12 +1576,9 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 elif facts is not None:
                     row = route_rows.get(activity_id)
                     if row is not None:
-                        if row.get("provenance") == "synthetic_fixture":
-                            prefix = "测试构造路线"
-                        elif row.get("provenance") == "unverified_source":
-                            prefix = "路线估算（来源未核实）"
-                        else:
-                            prefix = "路线估算"
+                        prefix = ("路线估算（来源未核实）"
+                                  if row.get("provenance") == "unverified_source"
+                                  else "路线估算")
                         parts = []
                         if row.get("distance_km") is not None:
                             parts.append(f"{_format_distance(row['distance_km'])} 公里")
@@ -1805,9 +1787,6 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                 parts.append("路线耗时已估算（含区域级估算）")
             else:
                 parts.append("路线耗时已估算")
-        elif route.get("status") == "synthetic_only":
-            parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
-                         "（未调用真实地图服务）")
         elif route.get("status") == "unverified_source":
             parts.append("路线来源未核实")
         elif route.get("status") == "advisory_only":
@@ -1825,7 +1804,6 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                 provider_count = int(route.get("provider_verified_count") or 0)
                 verified_count = int(route.get("verified_count") or 0)
                 unknown_count = int(route.get("unknown_count") or 0)
-                synthetic_count = int(route.get("synthetic_count") or 0)
                 details = []
                 if distance_count:
                     total_km = round(float(route.get("verified_total_km") or 0), 1)
@@ -1844,13 +1822,8 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
                         mix.append(f"地图服务 {provider_count} 段")
                     if unknown_count:
                         mix.append(f"来源未核实 {unknown_count} 段")
-                    if synthetic_count:
-                        mix.append(f"测试构造 {synthetic_count} 段")
                     parts.append(f"已测量 {verified_count} 段（{'，'.join(mix)}）"
                                  f"{detail_text}（{count} 段待核实）")
-            elif route.get("synthetic_count"):
-                parts.append(f"测试构造路线约 {round(float(route.get('synthetic_total_km') or 0))} 公里"
-                             "（未调用真实地图服务）")
             else:
                 parts.append("路线待核实")
     companion = _requirement_value(requirements, "companion_count")
@@ -2060,10 +2033,9 @@ def assess_report(plan: ActivityPlan, days: list[dict],
     if route.get("status") in {"partial", "unavailable"}:
         return "partial", {"reason": "route_facts_incomplete",
                            "unverified": (route.get("unverified") or [])[:8]}
-    if route.get("status") in {"synthetic_only", "unverified_source", "mixed_provenance"}:
+    if route.get("status") in {"unverified_source", "mixed_provenance"}:
         return "partial", {"reason": "route_facts_unverified_source",
-                           "provider_verified_count": route.get("provider_verified_count", 0),
-                           "synthetic_count": route.get("synthetic_count", 0)}
+                           "provider_verified_count": route.get("provider_verified_count", 0)}
     actual_days = {day.day_index for day in plan.days}
     if plan.requested_days and set(range(1, plan.requested_days + 1)) - actual_days:
         return "partial", {"reason": "requested_days_incomplete"}

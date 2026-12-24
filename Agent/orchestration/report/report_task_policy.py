@@ -95,9 +95,6 @@ def _trip_facts_text(facts) -> str:
         if int(route.get("rail_advisory_count") or 0):
             parts.append("铁路段未纳入路线统计，车次与时长以 12306 为准，"
                          "不得把综合公交估算当高铁车程或硬编码最快时长")
-    elif route.get("status") == "synthetic_only":
-        parts.append(f"路线数据为测试构造，合计约 {route.get('synthetic_total_km')} 公里，"
-                     "未调用真实地图服务，不能写成已验证或已核验")
     elif route.get("status") == "unverified_source":
         parts.append("路线记录来源不明，未核实，不能写成已验证")
     elif route.get("status") == "advisory_only":
@@ -129,18 +126,13 @@ def _trip_facts_text(facts) -> str:
                          f"{len(unverified)} 段未核实，不能写成全程总里程")
         else:
             unknown_count = int(route.get("unknown_count") or 0)
-            synthetic_count = int(route.get("synthetic_count") or 0)
             mix = []
             if provider_count:
                 mix.append(f"地图服务 {provider_count} 段")
             if unknown_count:
                 mix.append(f"来源未核实 {unknown_count} 段")
-            if synthetic_count:
-                mix.append(f"测试构造 {synthetic_count} 段")
             parts.append(f"路线已测量 {verified_count} 段（{'，'.join(mix)}）{extent}；"
                          f"{len(unverified)} 段未核实，不能写成全程总里程")
-        if route.get("synthetic_count"):
-            parts.append(f"另有 {route.get('synthetic_count')} 段为测试构造，不能写成真实核验")
         if unverified:
             parts.append("未验证段：" + "；".join(
                 f"第{row.get('day')}天「{row.get('title')}」{row.get('reason')}"

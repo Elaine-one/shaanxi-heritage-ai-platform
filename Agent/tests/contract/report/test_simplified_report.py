@@ -1150,7 +1150,7 @@ def test_heritage_facts_do_not_add_unmentioned_or_duplicate_projects():
     assert [row["heritage_id"] for row in facts["heritage"]] == ["heritage-99"]
 
 
-def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
+def test_test_like_run_id_does_not_bypass_provider_verification():
     from Agent.orchestration.report.simplified_report import (
         assess_report, build_report_days, build_report_meta, build_trip_facts,
     )
@@ -1160,14 +1160,14 @@ def test_synthetic_fixture_route_is_not_claimed_as_real_verification():
         record.pop("provider_verified", None)
     plan = ActivityPlan.from_payload(payload)
     facts = build_trip_facts(payload, records)
-    assert facts["route"]["status"] == "synthetic_only"
-    assert facts["route"]["synthetic_count"] == 5
+    assert facts["route"]["status"] == "unverified_source"
     assert facts["route"]["provider_verified_count"] == 0
+    assert "synthetic_count" not in facts["route"]
     meta = build_report_meta(payload, {}, facts)
-    assert "测试构造路线" in meta and "未调用真实地图服务" in meta
+    assert "路线来源未核实" in meta and "测试构造" not in meta
     assert "已验证" not in meta
     days = build_report_days(payload, records, facts=facts)
-    assert "测试构造路线" in days[0]["items"][0]["route"]
+    assert "来源未核实" in days[0]["items"][0]["route"]
     assessment, details = assess_report(plan, days, facts=facts)
     assert assessment == "partial"
     assert details["reason"] == "route_facts_unverified_source"

@@ -395,14 +395,11 @@ def _route_summary(facts) -> str:
                         f"另有 {unmeasured_detail}")
             else:
                 unknown_count = int(route.get("unknown_count") or 0)
-                synthetic_count = int(route.get("synthetic_count") or 0)
                 mix = []
                 if provider_count:
                     mix.append(f"地图服务 {provider_count} 段")
                 if unknown_count:
                     mix.append(f"来源未核实 {unknown_count} 段")
-                if synthetic_count:
-                    mix.append(f"测试构造 {synthetic_count} 段")
                 text = (f"已测量 {verified_count} 段（{'，'.join(mix)}）{detail_text}；"
                         f"另有 {unmeasured_detail}")
         else:
@@ -424,8 +421,6 @@ def _route_summary(facts) -> str:
                 "班次与换乘请以官方渠道为准。")
     if status == "not_applicable":
         return "本行程没有需要单独测量的长途路线；市内移动请以地图应用确认。"
-    if status == "synthetic_only":
-        return "路线数据当前为测试构造，未调用真实地图服务，不能按已核验里程使用。"
     if status == "unverified_source":
         return "路线来源未核实，本手册不把里程当作已核验事实；出发前请用导航确认。"
     return "路线状态未提供；具体时间和换乘请以地图应用为准。"
