@@ -131,7 +131,9 @@ def active_users(request):
             profile = user.profile
             avatar_url = profile.avatar.url if profile.avatar else None
         except Exception as e:
-            # 无头像属正常情况（profile 不存在）；其余异常记 warning 避免静默吞掉
+            # UserProfile 由 post_save 信号自动创建（models/user.py），常态下
+            # profile 必存在，无头像走上面的条件分支不进这里；此 except 属
+            # 异常防御（如信号未生效/资料行被外力删除），记 warning 避免静默吞掉
             logger.warning("获取用户头像失败: user_id=%s, %s: %s", user.id, type(e).__name__, e)
             avatar_url = None
 

@@ -15,7 +15,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from ...redis_utils import redis_client
-from ...utils import get_client_ip, mask_email
+from ...utils import get_client_ip, mask_email, mask_ip
 from .common import _rate_limit_response, _trusted_frontend_origin, validate_password_strength
 
 logger = logging.getLogger(__name__)
@@ -83,11 +83,11 @@ def request_password_reset(request):
             reset_url = f'{frontend_url}/pages/reset-password.html?token={reset_token}'
 
             send_mail(
-                '陕西非物质文化遗产保护平台 - 密码重置请求',
+                '陕西非物质文化遗产展示平台 - 密码重置请求',
                 f'''
 尊敬的 {user.username}：
 
-您收到了此邮件是因为您（或其他人）请求重置您在陕西非物质文化遗产保护平台的账户密码。
+您收到了此邮件是因为您（或其他人）请求重置您在陕西非物质文化遗产展示平台的账户密码。
 
 请点击以下链接重置密码：
 {reset_url}
@@ -98,7 +98,7 @@ def request_password_reset(request):
 
 感谢您使用我们的平台！
 
-陕西非物质文化遗产保护平台团队
+陕西非物质文化遗产展示平台团队
                 ''',
                 getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@heritage-platform.com'),
                 [user.email],
@@ -108,14 +108,14 @@ def request_password_reset(request):
             logger.info(f'密码重置邮件已发送: {mask_email(user.email)}')
 
         except Exception as e:
-            logger.error(f'发送密码重置邮件失败: {str(e)}')
+            logger.error(f'发送密码重置邮件失败: {str(e)}', exc_info=True)
             return Response({
                 'message': '邮件发送失败，请稍后重试'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         logger.info(f'密码重置请求: {mask_email(user.email)}', extra={
             'user_id': user.id,
-            'ip_address': get_client_ip(request) or 'unknown'
+            'ip_address': mask_ip(get_client_ip(request) or 'unknown')
         })
 
         return Response({
@@ -193,7 +193,7 @@ def reset_password(request):
         # 记录密码重置日志
         logger.info(f'密码重置成功: {user.username}', extra={
             'user_id': user.id,
-            'ip_address': get_client_ip(request) or 'unknown'
+            'ip_address': mask_ip(get_client_ip(request) or 'unknown')
         })
 
         return Response({'message': '密码重置成功'})
