@@ -184,19 +184,19 @@ class InMemoryHeritageHarness:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
                 # message 固定文案：不回显请求标识原文
-                message="Thread 不存在",
+                message="会话不存在",
                 details={"thread_id": thread_id},
             )
         if thread.user_id != actor_user_id:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_FORBIDDEN,
-                message="无权访问该 Thread",
+                message="无权访问该会话",
                 details={"thread_id": thread_id},
             )
         if thread.status is ThreadStatus.DELETED:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
-                message="Thread 已删除",
+                message="会话已删除",
                 details={"thread_id": thread_id},
             )
         return thread
@@ -922,10 +922,10 @@ class InMemoryHeritageHarness:
         thread = self._thread_repo.get(thread_id)
         if thread is None:
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在")
+                code=ErrorCode.THREAD_NOT_FOUND, message="会话不存在")
         if thread.user_id != actor_user_id:
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.THREAD_FORBIDDEN, message="无权删除该 Thread")
+                code=ErrorCode.THREAD_FORBIDDEN, message="无权删除该会话")
         if thread.status is not ThreadStatus.DELETED:
             thread.mark_deleted()
             thread.display_metadata = {}

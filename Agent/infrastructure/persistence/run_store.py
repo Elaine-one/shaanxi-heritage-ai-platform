@@ -160,7 +160,7 @@ class MySqlRunStore:
             thread = cur.fetchone()
             if thread is not None and thread[0] != "active":
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                    code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
             _insert(cur, run)
 
     def create_if_thread_free(
@@ -198,7 +198,7 @@ class MySqlRunStore:
             # 已删除行，阻止与并发删除的创建竞态。
             if thread is not None and thread[0] != "active":
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                    code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
             # 占用谓词 = 非终态业务状态 OR 仍持有执行租约（原执行 task
             # 未收敛的已取消 Run 同样不放行——Run 行落 terminal 后仍由
             # 租约维度延续占用，直至持有者 CAS 释放或显式孤儿回收）。

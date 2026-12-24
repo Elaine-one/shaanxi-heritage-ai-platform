@@ -357,12 +357,12 @@ class RunRetirementCoordinator:
         thread = self._thread_repo.get(run.thread_id)
         if thread is None:
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在")
+                code=ErrorCode.THREAD_NOT_FOUND, message="会话不存在")
         if thread.user_id != actor:
             raise forbidden()
         if thread.status is ThreadStatus.DELETED:
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
         return run, thread
 
     def _read_record(self, run_id):

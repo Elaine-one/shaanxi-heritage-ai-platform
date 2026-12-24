@@ -110,7 +110,7 @@ class MemoryThreadDeletionCoordinator:
         with self._lock:
             metadata = self._thread_repo.get(thread_id)
             if metadata is None:
-                raise ValueError(f"Thread 不存在: {thread_id}")
+                raise ValueError(f"会话不存在: {thread_id}")
 
             # 1. INVALIDATE_THREAD + BLOCK_NEW_RUNS：状态置 DELETED（不可用）
             metadata.mark_deleted()

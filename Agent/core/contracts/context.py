@@ -364,7 +364,7 @@ class TranscriptResolutionError(ValueError):
     """Transcript 内容解析失败的统一安全错误（fail-closed）。
 
     触发场景：引用与 Thread 不一致、跨 owner/跨 Thread、伪造或不存在
-    message_id、重复/缺失/顺序错配、actor 缺失或无权读取、Thread 不存在
+    message_id、重复/缺失/顺序错配、actor 缺失或无权读取、会话不存在
     或已删除、resolver 返回非法结构。错误文案固定，不泄露受保护 ID 或
     消息正文；运行层复用 ``assemble_run_context`` 既有统一收口将其映射
     为 Run 安全终止。

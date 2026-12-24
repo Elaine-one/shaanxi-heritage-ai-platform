@@ -115,7 +115,7 @@ class TestResolverFailClosed:
     def test_thread_missing_rejected(self):
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
         seeded.append("user", "正文")
-        # 用另一个空仓储构造"Thread 不存在"
+        # 用另一个空仓储构造"会话不存在"
         other = SeededTranscriptContext(thread_id=new_thread_id())
         with pytest.raises(TranscriptResolutionError):
             OwnerBoundTranscriptResolver(

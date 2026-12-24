@@ -88,14 +88,14 @@ class OwnerBoundTranscriptResolver:
                 "transcript 窗口 owner 校验失败，已拒绝"
             ) from exc
         if metadata is None:
-            raise TranscriptResolutionError("transcript 窗口所属 Thread 不存在")
+            raise TranscriptResolutionError("transcript 窗口所属会话不存在")
         if metadata.user_id != actor_user_id:
             raise TranscriptResolutionError(
-                "transcript 窗口所属 Thread 与请求 actor 不一致，已拒绝"
+                "transcript 窗口所属会话与请求 actor 不一致，已拒绝"
             )
         if metadata.status == ThreadStatus.DELETED:
             raise TranscriptResolutionError(
-                "transcript 窗口所属 Thread 已删除，已拒绝"
+                "transcript 窗口所属会话已删除，已拒绝"
             )
 
         # 3) 精确读取：只按显式引用 ID 集合取数（refs 已校验

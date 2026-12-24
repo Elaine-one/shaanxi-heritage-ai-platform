@@ -115,7 +115,7 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                     self._after_thread_lock()
                     if thread is not None and thread[0] == "deleted":
                         raise HarnessRuntimeError.from_error(
-                            code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                            code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
                 completion = event.type is EventType.DONE
                 if completion:
                     cur.execute("SELECT run_id FROM runs WHERE run_id=%s FOR UPDATE", (event.run_id,))

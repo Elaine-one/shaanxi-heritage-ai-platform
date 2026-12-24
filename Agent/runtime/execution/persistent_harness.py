@@ -256,19 +256,19 @@ class PersistentHeritageHarness:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
                 # message 固定文案：不回显请求标识原文
-                message="Thread 不存在",
+                message="会话不存在",
                 details={"thread_id": thread_id},
             )
         if thread.user_id != actor_user_id:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_FORBIDDEN,
-                message="无权访问该 Thread",
+                message="无权访问该会话",
                 details={"thread_id": thread_id},
             )
         if thread.status is ThreadStatus.DELETED:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.THREAD_NOT_FOUND,
-                message="Thread 已删除",
+                message="会话已删除",
                 details={"thread_id": thread_id},
             )
         return thread
@@ -741,7 +741,7 @@ class PersistentHeritageHarness:
                 if self._deps.task_policy is None:
                     raise HarnessRuntimeError.from_error(
                         code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-                        message="报告交付能力未装配", retryable=True)
+                        message="报告功能未配置", retryable=True)
                 self._deps.task_policy.activate_run(run_id=run_id, thread_id=run.thread_id,
                     actor_user_id=run.user_id, execution_token=execution_token,
                     execution_context=execution_context)

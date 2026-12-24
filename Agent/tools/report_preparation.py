@@ -110,7 +110,7 @@ def _trusted(resolver, actor, thread, run, context, cancelled):
     if service is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.PLANNING_CAPABILITY_UNAVAILABLE,
-            message="报告交付能力未装配", retryable=True)
+            message="报告功能未配置", retryable=True)
     return service, context["_run_execution_token"]
 
 

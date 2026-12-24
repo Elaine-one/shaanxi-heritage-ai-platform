@@ -198,10 +198,10 @@ class MySqlThreadDeletionStore:
             thread = cursor.fetchone()
             if thread is None:
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 不存在")
+                    code=ErrorCode.THREAD_NOT_FOUND, message="会话不存在")
             if thread[1] != actor_user_id:
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.THREAD_FORBIDDEN, message="无权删除该 Thread")
+                    code=ErrorCode.THREAD_FORBIDDEN, message="无权删除该会话")
             now = utc_now().isoformat()
             if thread[0] != ThreadStatus.DELETED.value:
                 cursor.execute(

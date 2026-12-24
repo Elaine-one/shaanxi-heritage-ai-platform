@@ -164,7 +164,7 @@ class MySqlThreadStore(ThreadRepository):
         return [_row_to_metadata(row) for row in page_rows], next_cursor
 
     def touch(self, thread_id: str) -> bool:
-        """仅推进 updated_at；Thread 不存在或已删除返回 ``False``。"""
+        """仅推进 updated_at；会话不存在或已删除返回 ``False``。"""
         with self._pool.transaction() as cur:
             cur.execute(
                 "UPDATE threads SET updated_at = %s "
@@ -181,7 +181,7 @@ class MySqlThreadStore(ThreadRepository):
             if (row is not None and row[0] == ThreadStatus.DELETED.value
                     and metadata.status is not ThreadStatus.DELETED):
                 raise HarnessRuntimeError.from_error(
-                    code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                    code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
             cur.execute(
                 """
                 UPDATE threads SET user_id = %s, created_at = %s, updated_at = %s,
@@ -203,5 +203,5 @@ class MySqlThreadStore(ThreadRepository):
                 ),
             )
             if cur.rowcount == 0:
-                raise ValueError(f"Thread 不存在: {metadata.thread_id}")
+                raise ValueError(f"会话不存在: {metadata.thread_id}")
         return metadata

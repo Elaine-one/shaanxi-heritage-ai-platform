@@ -83,7 +83,7 @@ class InMemoryThreadRepository:
             current = self._by_id.get(metadata.thread_id)
             if (current is not None and current.status is ThreadStatus.DELETED
                     and metadata.status is not ThreadStatus.DELETED):
-                raise ValueError("Thread 已删除")
+                raise ValueError("会话已删除")
             self._by_id[metadata.thread_id] = metadata
             return metadata
 

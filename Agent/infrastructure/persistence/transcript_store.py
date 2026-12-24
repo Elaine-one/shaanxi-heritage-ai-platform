@@ -77,7 +77,7 @@ class MySqlTranscriptStore(TranscriptRepository):
                 thread = cur.fetchone()
                 if thread is not None and thread[0] == "deleted":
                     raise HarnessRuntimeError.from_error(
-                        code=ErrorCode.THREAD_NOT_FOUND, message="Thread 已删除")
+                        code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
                 # 串行化同 Thread 的 sequence 分配窗口
                 cur.execute(
                     "SELECT sequence FROM transcript_messages "
