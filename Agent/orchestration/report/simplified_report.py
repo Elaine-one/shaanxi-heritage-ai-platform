@@ -40,6 +40,7 @@ from Agent.domain.research.usability import (
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
+from Agent.domain.planning_draft.planning import budget_value_is_unspecified
 from Agent.orchestration.place_scope import place_scope_from_records
 
 _KIND_CN = {"transport": "交通", "dining": "餐饮", "heritage": "非遗体验",
@@ -1840,14 +1841,12 @@ def build_report_meta(plan_payload: dict, requirements, facts: dict | None = Non
     if departure:
         parts.append(f"{departure}出发")
     budget = _requirement_value(requirements, "budget_range")
-    if budget:
-        label = str(budget) if "预算" in str(budget) else f"预算 {budget}"
-        if str(budget).strip() in {"暂不确定", "不确定", "未定", "待定", "还没想好", "未知"}:
+    if budget is not None and str(budget).strip():
+        if budget_value_is_unspecified(budget):
             parts.append("预算暂不确定")
-        elif any(token in label for token in ("左右", "以内", "以上", "至", "–", "-")):
-            parts.append(label)
         else:
-            parts.append(f"{label} 左右")
+            label = str(budget) if "预算" in str(budget) else f"预算 {budget}"
+            parts.append(label)
     return " · ".join(parts)
 
 

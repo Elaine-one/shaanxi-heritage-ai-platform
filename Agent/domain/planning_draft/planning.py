@@ -135,6 +135,18 @@ FIELD_LABELS: Mapping[str, str] = {
     "plan_date": "出发日期",
 }
 
+#: budget_range 的受控「暂不确定」说法（ask_user 提示词约定值）。
+BUDGET_UNSPECIFIED_VALUES = frozenset({
+    "暂不确定", "不确定", "未定", "待定", "还没想好", "未知",
+})
+
+
+def budget_value_is_unspecified(value: Any) -> bool:
+    """预算文本字段是否没有具体取值（缺失或受控的未定说法）。"""
+    text = str(value or "").strip()
+    return not text or text in BUDGET_UNSPECIFIED_VALUES
+
+
 _ENUM_FIELDS: Mapping[str, frozenset[str]] = {
     "travel_mode": frozenset(
         {"self_driving", "public_transport", "charter", "undecided"}

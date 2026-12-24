@@ -1,6 +1,7 @@
 """Report business policy; the generic runtime never inspects report tool names."""
 import logging
 
+from Agent.domain.planning_draft.planning import budget_value_is_unspecified
 from Agent.runtime.execution.task_policy import TaskContract
 
 _LOG = logging.getLogger(__name__)
@@ -194,9 +195,7 @@ def _trip_facts_text(facts) -> str:
                      "（可用 dining 活动/区域候选表达，不强制具体 POI，可先用只读工具查公开餐饮信息），"
                      "不能只写丰俭由人把选择全部推给用户")
     budget = ((facts or {}).get("budget") or {}).get("value")
-    uncertain_budget = (not budget or str(budget).strip() in {
-        "暂不确定", "不确定", "未定", "待定", "还没想好", "未知"})
-    if uncertain_budget:
+    if budget_value_is_unspecified(budget):
         parts.append("预算未定：正文需给出费用口径与有依据的分项参考；能查到的公开票价/交通/餐饮"
                      "参考范围先查，查不到标待核实并说明估算方法；不要虚构总价，也不要把全部价格项推给用户")
     else:

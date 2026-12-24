@@ -1345,6 +1345,8 @@ def test_budget_unspecified_is_not_rendered_as_approximate_amount():
     assert "预算暂不确定" in meta and "暂不确定 左右" not in meta
     meta_fixed = build_report_meta(payload, {"budget_range": {"value": "3000 元以内"}})
     assert "预算 3000 元以内" in meta_fixed and "左右" not in meta_fixed
+    meta_plain = build_report_meta(payload, {"budget_range": {"value": "3000 元"}})
+    assert "预算 3000 元" in meta_plain and "左右" not in meta_plain
 
 
 def test_core_schedule_gaps_make_report_partial_but_keep_preview_usable():
