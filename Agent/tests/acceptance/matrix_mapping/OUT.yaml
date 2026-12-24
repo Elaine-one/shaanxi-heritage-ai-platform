@@ -38,26 +38,29 @@ entries:
     target: Agent/tests/contract/runtime/test_task_policy.py
     assertion: 空/部分内容即使 transport ok=true 也不推断报告可用：空报告 VALIDATION_ERROR 不建交付；saved partial 不因模型 prose 变 complete；预算收尾 incomplete 如实呈现。
     current: covered
-    evidence: Agent/tests/contract/runtime/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose + Agent/tests/api/test_report_workflow.py::test_report_tool_delegates_delivery_to_same_run_without_private_research（empty 分支抛 VALIDATION_ERROR） + Agent/tests/contract/report/test_report_settlement.py::test_budget_incomplete_settlement_maps_to_budget_exhausted
+    evidence: Agent/tests/contract/runtime/test_task_policy.py::test_saved_partial_never_becomes_complete_from_model_prose；Agent/tests/contract/report/test_simplified_report.py::test_save_simplified_rejects_empty_content_before_publish（空正文 VALIDATION_ERROR 且不发布）；Agent/tests/contract/report/test_report_settlement.py::test_budget_incomplete_settlement_maps_to_budget_exhausted
+    note: 原 evidence 引用的 Agent/tests/api/test_report_workflow.py 已随 22d3cd8 删除（已核实不存在）；空报告 VALIDATION_ERROR 不建交付由 test_save_simplified_rejects_empty_content_before_publish 承接
 
   - id: OUT-06
     carrier: contract
     target: Agent/tests/contract/report/test_report_settlement.py
     assertion: 预算结束、查询失败、需用户决定、取消分别发生时分类和下一步清楚：终态映射严格（unknown 不冒充 provider_failed），孤儿与正常终止同契约，结算持久化后刷新可见。
     current: covered
-    evidence: Agent/tests/contract/report/test_report_settlement.py::test_terminal_mapping_remains_strict、test_budget_incomplete_settlement_maps_to_budget_exhausted + Agent/tests/integration/test_mysql_report_policy.py::test_budget_exhausted_settles_incomplete_with_budget_reason、test_unknown_execution_is_not_mislabeled_as_provider_failure、test_live_and_orphan_report_termination_use_same_domain_contract
-    note: 需用户决定（needs_decision）评估口径见 contract/test_report_review.py::TestAssessmentMapping。
+    evidence: Agent/tests/contract/report/test_report_settlement.py::test_terminal_mapping_remains_strict、test_budget_incomplete_settlement_maps_to_budget_exhausted、test_real_policy_settles_live_budget_incomplete_through_the_mapping、test_real_policy_rejects_an_unknown_incomplete_settlement、test_cancelled_parked_report_uses_owner_reconciliation_without_a_fake_token；Agent/tests/integration/test_mysql_report_operations.py::test_run_scoped_cancel_settlement_requires_terminal_run_without_lease；Agent/tests/integration/test_mysql_thread_deletion.py::test_delete_settles_open_report_operation_and_keeps_the_row
+    note: 原 evidence 引用的 Agent/tests/integration/test_mysql_report_policy.py 与旧注 test_report_review.py::TestAssessmentMapping 已随 22d3cd8 删除（已核实不存在）；结算映射/实时策略/取消核对由 report/test_report_settlement.py 现用例承接，孤儿与持久化可见由 test_mysql_report_operations.py 与 test_mysql_thread_deletion.py 现用例承接
 
   - id: OUT-07
     carrier: contract
     target: Agent/tests/api/test_stream_disconnect_authority.py
     assertion: 已保存后网络断开或取消到达：以提交事实为准，GET /runs 权威收敛 completed，恢复后不二次发布/不重复审阅，成果可读不显示丢失。
     current: covered
-    evidence: Agent/tests/api/test_stream_disconnect_authority.py（真实 uvicorn chunked SSE 首帧后断开，权威 completed）+ Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review
+    evidence: Agent/tests/api/test_stream_disconnect_authority.py::test_http_disconnect_does_not_cancel_the_run_and_status_is_authoritative；Agent/tests/integration/test_mysql_report_operations.py::test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended、test_late_cancellation_keeps_saved_fact_and_body；Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_stream_loss_keeps_run_guard_stop_and_draft
+    note: 原 evidence 引用的 Agent/tests/integration/test_mysql_report_reconciliation.py 已随 22d3cd8 删除（已核实不存在）；提交后丢回执/迟到取消由 test_mysql_report_operations.py 现用例承接，断流权威由 test_stream_disconnect_authority.py 现用例承接
 
   - id: OUT-08
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: Transcript、状态查询、事件回放、报告卡同看结果：done 帧跟随正文/Run 提交，断流后按权威核对恢复，无重复成功卡或正文消失。
     current: covered
-    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_terminal_during_loss_reconciles_transcript、test_workbench_unknown_status_keeps_guard_then_refresh_reconciles + Agent/tests/contract/runtime/test_completion_projection.py::test_generation_done_follows_transcript_and_run_commit、test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_terminal_during_loss_reconciles_transcript、test_workbench_unknown_status_keeps_guard_then_refresh_reconciles；Agent/tests/contract/runtime/test_completion_projection.py::test_done_follows_transcript_and_run_commit、test_projection_failure_preserves_committed_run_and_reconnect_repairs_original_payload
+    note: 原 evidence 引用的 test_generation_done_follows_transcript_and_run_commit 不存在（实际函数名为 test_done_follows_transcript_and_run_commit，已核实修正）

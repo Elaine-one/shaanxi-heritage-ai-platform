@@ -70,8 +70,8 @@ entries:
     target: Agent/tests/contract/tools/test_web_research_tools.py
     assertion: "关键结论只有摘要时表示为线索（不标已核实），最终报告没有原文支持的结论不得宣称已核实"
     current: covered
-    evidence: "contract/tools/test_web_research_tools.py::test_search_uses_fixed_provider_endpoint_and_returns_unverified_sources（answer_verified=False、outcome=leads）；contract/test_report_evidence.py::test_quote_not_in_record_is_rejected_with_actionable_ids"
-    note: "工具契约与报告侧引文核对两层都已锁定"
+    evidence: "contract/tools/test_web_research_tools.py::test_search_uses_fixed_provider_endpoint_and_returns_unverified_sources（answer_verified=False、outcome=leads）；contract/report/test_fact_policy_verification.py::test_origin_claim_unverified_is_redacted_but_verified_passes、test_unverified_common_origin_health_and_inheritor_phrases_are_redacted"
+    note: "原 evidence 引用的 contract/test_report_evidence.py 已随 22d3cd8 删除（已核实不存在）；报告侧未核实结论脱敏/不宣称已核实由 report/test_fact_policy_verification.py 现用例承接"
   - id: SEARCH-12
     carrier: live
     target: "真实模型注入对抗场景（LIVE 脚本未登记，run_scenario 尚无对应场景名）"

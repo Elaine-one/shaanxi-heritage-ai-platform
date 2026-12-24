@@ -19,8 +19,8 @@ entries:
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 再次明确更新产生 report_version=2 且成为 latest；旧版本正文（hash 等价逐字比对）、归属及下载入口保持可用。
     current: covered
-    evidence: test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision（旧 artifact get_content 逐字相等、新 metadata report_version==2、latest 指针更新）；test_mysql_report_contract_recovery.py::test_typed_action_d1_d2_recovery_saves_v1_then_v2_and_retains_v2_on_failure（v2 后 GET v1 content 逐字等于 body1，versions==[2,1]）。
-    note: 需隔离 MySQL。
+    evidence: Agent/tests/integration/test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision；Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（更新成功 v2、versions==[2,1]、下载入口指向 v2；第三次更新失败后 v2 与入口保留）；Agent/tests/integration/test_mysql_report_listing.py::test_report_versions_history_marks_legacy_and_latest
+    note: 需隔离 MySQL；原 evidence 引用的 test_mysql_report_contract_recovery.py 已随 22d3cd8 删除（已核实不存在）；v2 更新/旧正文/失败保留 v2 由 test_mysql_report_operations.py 与 e2e journey 现用例承接
 
   - id: SAVE-03
     carrier: contract
@@ -42,9 +42,9 @@ entries:
     carrier: contract
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 对 Artifact 正文、操作结果、latest 指针各写点注入数据库异常后发布整体回滚，工作稿无保存副作用；断言复查全部行和指针而非仅 HTTP 错误。
-    current: covered
-    evidence: test_mysql_report_operations.py::test_database_failure_after_artifact_insert_rolls_back_body_operation_and_pointer（指针写点：operation 仍 open、latest 不变、artifact 计数不变）；integration/test_report_workflow_mysql.py::test_mysql_publication_insert_failure_rolls_back_old_pointer（publication insert 写点，plan 三指针逐一断言）；integration/test_report_workflow_mysql.py::test_mysql_save_final_cas_failure_rolls_back_commit_and_artifact（final CAS 写点，artifact 计数 0）；api/test_report_workflow.py::test_second_store_failure_rolls_back_every_plan_change[publish/save]（plan/revision/draft 全量对比）。
-    note: MySQL 真实库为主，api 层为内存等价断言。
+    current: partial
+    evidence: Agent/tests/integration/test_mysql_report_operations.py::test_database_failure_after_artifact_insert_rolls_back_body_operation_and_pointer、test_actual_worker_process_exit_has_atomic_commit_boundary；Agent/tests/contract/persistence/test_report_object_body.py::test_upload_failure_does_not_insert_or_advance_latest_report；Agent/tests/integration/test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision
+    note: MySQL 真实库为主，api 层为内存等价断言；原 evidence 引用的 integration/test_report_workflow_mysql.py 与 api/test_report_workflow.py 已随 22d3cd8 删除（已核实不存在）；指针写点事务回滚/事务边界/对象上传失败零写入/工作稿不推进由上述现用例承接；逐写点（artifact 插入、operation 结果）独立注入与内存层 plan/revision/draft 全量对拍无同源用例，故降 partial
 
   - id: SAVE-06
     carrier: contract
@@ -75,8 +75,8 @@ entries:
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 过期 working revision、需求版本或 expected_latest_report 均稳定冲突（superseded / PLAN_REVISION_CONFLICT），原指针不变，可读取最新状态。
     current: covered
-    evidence: test_mysql_report_operations.py::test_stale_source_is_never_promoted_and_superseded_state_commits[working/requirements]（superseded 落库、latest_report_id 为 None、artifact 0）；test_mysql_report_operations.py::test_same_key_with_changed_input_conflicts_and_foreign_owner_cannot_read（过期 expected_latest_report → PLAN_REVISION_CONFLICT）；api/test_canonical_api.py::TestPlanAndArtifactNotBypassable::test_stale_base_rejected。
-    note: —（integration 用例需隔离 MySQL）
+    evidence: Agent/tests/integration/test_mysql_report_operations.py::test_stale_source_is_never_promoted_and_superseded_state_commits[working/requirements]（superseded 落库、latest_report_id 为 None、artifact 0）、test_same_key_with_changed_input_conflicts_and_foreign_owner_cannot_read（过期 expected_latest_report → PLAN_REVISION_CONFLICT）；Agent/tests/contract/planning/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision；Agent/tests/contract/planning/test_plan_revision.py::TestWorkingAppend::test_stale_expected_conflicts；Agent/tests/integration/test_mysql_persistence.py::TestPlanStore::test_stale_expected_append_conflict
+    note: 原 evidence 引用的 api/test_canonical_api.py::TestPlanAndArtifactNotBypassable 已随 51f65e5 删除（已核实不存在）；过期 working revision/需求版本/expected_latest_report 冲突与指针不变由 planner 与 integration 现用例承接；integration 用例需隔离 MySQL
 
   - id: SAVE-10
     carrier: contract
@@ -99,8 +99,8 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 页面关闭/刷新后服务端完成保存，重新进入从服务端找回报告卡与版本，无前端第二写请求（无重复 POST /runs、无最终保存按钮）。
     current: covered
-    evidence: test_browser_planning_e2e.py::test_browser_planning_full_journey（保存后 page.reload → 「第 1 版」卡片恢复、更新后 reload、生成断言 POST /runs 恰 1 次、失败更新后入口保留指回 v2）；integration/test_mysql_report_delivery.py::test_first_generation_update_download_and_refresh_use_saved_artifact_without_manual_confirmation（服务端 replay 返回同一 artifact）。
-    note: 以 reload 模拟重进；「关闭标签且服务端稍后才完成」的时序未单独参数化（FLOW-09 范畴）。需浏览器门（HERITAGE_E2E_BROWSER=1）。
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（保存后 page.reload → 「第 1 版」卡片恢复、更新后 reload、生成断言 POST /runs 恰 1 次、失败更新后入口保留指回 v2）；Agent/tests/e2e/test_report_workflow_surface.py::test_report_generation_auto_saves_without_manual_save_flow（无最终保存按钮、无 /report/save POST）；Agent/tests/e2e/test_workbench_conversation_surfaces.py::test_recovered_run_refreshes_report_status_without_a_save_receipt（无保存回执时按服务端状态刷新报告卡）
+    note: 以 reload 模拟重进；「关闭标签且服务端稍后才完成」的时序未单独参数化（FLOW-09 范畴）；原 evidence 引用的 integration/test_mysql_report_delivery.py 已随 22d3cd8 删除（已核实不存在）；需浏览器门（HERITAGE_E2E_BROWSER=1）
 
   - id: SAVE-13
     carrier: contract
@@ -115,8 +115,8 @@ entries:
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 事务中/后进程异常分别落在回滚或已提交可定位；租约被接管（execution_token 换代）后旧 worker 写入被拒绝；恢复不重复、无永久 busy。
     current: covered
-    evidence: test_mysql_report_operations.py::test_actual_worker_process_exit_has_atomic_commit_boundary[inside_transaction/after_commit]（真实子进程 os._exit(71) 两相位分别断言）；test_mysql_report_operations.py::test_new_execution_lease_fences_old_worker（旧 token publish → PLAN_REVISION_CONFLICT、新 token 成功）；integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review（强杀后恢复不二次发布/审阅）。
-    note: 「事务前」相位未单独参数化（该点无已提交数据，恢复语义与 open 操作一致）。
+    evidence: Agent/tests/integration/test_mysql_report_operations.py::test_actual_worker_process_exit_has_atomic_commit_boundary[inside_transaction/after_commit]、test_new_execution_lease_fences_old_worker、test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended；Agent/tests/integration/test_mysql_stage_recovery.py::test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls；Agent/tests/contract/persistence/test_persistent_harness.py::TestPersistentHarnessExecutionLease::test_cancel_keeps_lease_until_task_converges
+    note: 「事务前」相位未单独参数化（该点无已提交数据，恢复语义与 open 操作一致）；原 evidence 引用的 integration/test_mysql_report_reconciliation.py 已随 22d3cd8 删除（已核实不存在）；提交后丢回执重放/强杀接管/租约释放由上述现用例承接
 
   - id: SAVE-15
     carrier: contract
@@ -131,21 +131,21 @@ entries:
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 跨 user/Thread/revision/Artifact 交叉引用按 403/404 语义拒绝且不泄露他方数据；冲突/拒绝路径无部分写入。
     current: covered
-    evidence: test_mysql_report_operations.py::test_same_key_with_changed_input_conflicts_and_foreign_owner_cannot_read（他 owner 读操作 → PLAN_REVISION_NOT_FOUND；冲突路径 artifact 0）；api/test_canonical_api.py::TestRevisionDetail::test_revision_detail_cross_owner_forbidden / test_revision_detail_plan_mismatch_not_leaked；integration/test_mysql_persistence.py::TestArtifactStore::test_owner_isolation；integration/test_mysql_report_listing.py::test_other_owner_cannot_read_versions（403/404 且正文不出现在响应）。
-    note: —（integration 用例需隔离 MySQL）
+    evidence: Agent/tests/integration/test_mysql_report_operations.py::test_same_key_with_changed_input_conflicts_and_foreign_owner_cannot_read、test_stale_source_is_never_promoted_and_superseded_state_commits；Agent/tests/integration/test_mysql_persistence.py::TestArtifactStore::test_owner_isolation、TestPlanStore::test_cross_user_forbidden；Agent/tests/integration/test_mysql_report_listing.py::test_other_owner_cannot_read_versions；Agent/tests/contract/planning/test_working_draft.py::test_heritage_reference_from_another_owner_or_thread_is_rejected_without_partial_revision；Agent/tests/contract/persistence/test_report_object_body.py::test_private_object_read_checks_ownership_first；Agent/tests/api/test_canonical_api.py::TestResumeRunConsistency::test_cross_owner_cross_run_forbidden
+    note: 原 evidence 引用的 api/test_canonical_api.py::TestRevisionDetail 已随 51f65e5 删除（已核实不存在）；跨 user/Thread/revision/Artifact 交叉引用拒绝与冲突路径零部分写入由上述现用例承接；integration 用例需隔离 MySQL
 
   - id: SAVE-17
     carrier: contract
     target: Agent/tests/integration/test_mysql_report_operations.py
     assertion: 当前结构候选有可读恢复入口（三态+discard）；不兼容旧开发 payload 原样保留，仅显式幂等 backfill，无批量改写。
-    current: covered
-    evidence: test_mysql_report_operations.py::test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill（dry-run→apply、重复 apply 幂等、legacy 正文/metadata 逐字不变）；api/test_planning_reports_api.py::TestCandidateArtifactContract::test_r15_artifact_three_states_across_lifecycle / test_r15_discard_action_artifact_null。
-    note: candidate accept/discard 属登记待退役旧入口（见 API-09），行为覆盖仍在。
+    current: missing
+    evidence: ''
+    note: 原 evidence 引用的 test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill 与 api/test_planning_reports_api.py::TestCandidateArtifactContract::test_r15_artifact_three_states_across_lifecycle、test_r15_discard_action_artifact_null 均不存在（前者随 22d3cd8、后者随 51f65e5 删除，已核实不存在）；生产 backfill_legacy_latest 与候选三态/discard 入口均已退役（全仓 grep 无实现），无当前同源承接，改为 missing
 
   - id: SAVE-18
     carrier: contract
     target: Agent/tests/integration/test_mysql_persistence.py
     assertion: 新迁移可从旧版本链升级、重复执行幂等；迁移语句白名单受限（拒绝缩窄/注入/白名单外操作）；迁移故障 fail-closed；旧报告正文不受迁移影响；回退限制有实证（forward-only 账本）。
-    current: covered
-    evidence: test_mysql_persistence.py::TestSchemaMigrationChain::test_versions_recorded_forward_only / test_apply_pending_idempotent_after_v2 / test_existing_1_2_database_upgrades_to_v3_v4_v5；integration/test_mysql_persistent_harness.py::TestMySqlMigrationChain::test_apply_pending_idempotent_covers_full_chain；contract/persistence/test_persistence_schema.py::test_rejects_alter_drop_column / test_constraint_replacement_does_not_allow_any_other_drop / test_rerun_after_full_migration_is_noop；test_mysql_report_operations.py::test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill（迁移后旧报告正文不变）；contract/persistence/test_persistence_composition.py::TestMigrationFailureClosesPool::test_migrator_failure_closes_pool_and_reraises。
-    note: 语句级守卫在 contract 层（离线），链式幂等与升级在真实 MySQL；开发库未迁移（按约只动隔离实例）。
+    current: partial
+    evidence: Agent/tests/integration/test_mysql_persistence.py::TestSchemaMigrationChain::test_versions_recorded_forward_only / test_apply_pending_idempotent_after_v2；Agent/tests/contract/persistence/test_persistence_schema.py::TestMigrationPaths::test_existing_1_2_database_upgrades_to_v3_v4_v5 / test_rerun_after_full_migration_is_noop、TestForwardSafety::test_rejects_alter_drop_column / test_constraint_replacement_does_not_allow_any_other_drop；Agent/tests/integration/test_mysql_persistent_harness.py::TestMySqlMigrationChain::test_apply_pending_idempotent_covers_full_chain；Agent/tests/contract/persistence/test_persistence_composition.py::TestMigrationFailureClosesPool::test_migrator_failure_closes_pool_and_reraises
+    note: 语句级守卫在 contract 层（离线），链式幂等与升级在真实 MySQL；开发库未迁移（按约只动隔离实例）；原 evidence 引用的 test_legacy_body_and_metadata_are_unchanged_by_explicit_pointer_backfill 已随 22d3cd8 删除（已核实不存在），test_existing_1_2_database_upgrades_to_v3_v4_v5 实际位于 contract/persistence/test_persistence_schema.py::TestMigrationPaths（已修正归属）；「旧报告正文不受迁移影响」缺直接断言，故降 partial

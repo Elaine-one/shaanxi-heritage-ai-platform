@@ -27,8 +27,8 @@ entries:
     target: Agent/tests/contract/runtime/test_runtime_tools.py
     assertion: 空结果/部分结果/未装配/provider unavailable 四类含义可辨；空结果不推断实体不存在
     current: covered
-    evidence: Agent/tests/contract/runtime/test_runtime_tools.py::TestToolExecutorBasics::test_unavailable_tool_returns_retryable_error；Agent/tests/contract/knowledge/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success_not_error；Agent/tests/contract/knowledge/test_knowledge_capability.py::TestRagToolReadsRetrievalFromCanonicalDeps::test_tool_reports_degraded_when_retrieval_absent
-    note: 部分结果占位由 test_amap_mcp_adapter.py::TestAmapGeocodingAdapter::test_missing_result_becomes_unavailable_placeholder 承接
+    evidence: Agent/tests/contract/runtime/test_runtime_tools.py::TestToolExecutorBasics::test_unavailable_tool_returns_retryable_error；Agent/tests/contract/knowledge/test_heritage_tools.py::TestQueryHeritage::test_empty_result_is_success；Agent/tests/contract/knowledge/test_knowledge_capability.py::TestRagToolReadsRetrievalFromCanonicalDeps::test_tool_reports_degraded_when_retrieval_absent；Agent/tests/contract/planning/test_place_scope.py::test_unavailable_or_non_provider_results_are_unknown；Agent/tests/contract/planning/test_amap_mcp_adapter.py::TestDistancePlacement::test_missing_result_becomes_unavailable_placeholder
+    note: 原 evidence 与 note 引用的 test_empty_result_is_success_not_error 不存在（实际为 test_empty_result_is_success）；部分结果占位实际位于 test_amap_mcp_adapter.py::TestDistancePlacement::test_missing_result_becomes_unavailable_placeholder（原 note 类名有误，已核实）；provider unavailable 由 place_scope unavailable/非 provider 用例承接
   - id: CORE-05
     carrier: contract
     target: Agent/tests/contract/runtime/test_runtime_tools.py
@@ -54,9 +54,9 @@ entries:
     carrier: contract
     target: Agent/tests/contract/planning/test_working_draft.py
     assertion: 只读/失败调用对工作稿零写入，研究记录可新增；预览只读不提交
-    current: covered
-    evidence: Agent/tests/contract/planning/test_working_draft.py::test_location_failure_reaches_model_with_actionable_positions_and_no_write；test_cancel_and_wrong_owner_leave_blank_draft_unmodified；Agent/tests/api/test_report_workflow.py::test_preview_is_read_only_escaped_and_not_committed
-    note: 只读重放白名单由 contract/checkpointing/test_replay_tool_executor.py::TestReadOnlyReplay 承接
+    current: partial
+    evidence: Agent/tests/contract/planning/test_working_draft.py::test_location_failure_reaches_model_with_actionable_positions_and_no_write、test_cancel_and_wrong_owner_leave_blank_draft_unmodified、test_failed_update_leaves_the_previous_revision_untouched、test_report_task_context_blocks_working_draft_edits、test_report_edit_boundary_belongs_to_its_run；Agent/tests/contract/planning/test_working_activity_research.py::test_read_tool_result_persists_and_is_available_in_later_run_by_owner
+    note: 只读重放白名单由 contract/checkpointing/test_replay_tool_executor.py::TestReadOnlyReplay 承接；原 evidence 引用的 Agent/tests/api/test_report_workflow.py 已随 22d3cd8 删除（已核实不存在）；只读/失败零写入、取消/错 owner 不留半稿、失败不改前版、报告任务只读由 test_working_draft.py 承接，研究记录可新增由 research 用例承接；旧 candidate 预览只读不提交链已退役，现行无预览端点，故降 partial
   - id: CORE-09
     carrier: contract
     target: Agent/tests/contract/runtime/test_runtime_tools.py
@@ -76,8 +76,8 @@ entries:
     target: Agent/tests/contract/checkpointing/test_replay_tool_executor.py
     assertion: 只读重放口径一致不重复真实调用；写侧同 Thread 幂等、保存唯一收尾、CAS 过期拒绝
     current: covered
-    evidence: Agent/tests/contract/checkpointing/test_replay_tool_executor.py::TestReadOnlyReplay::test_read_tool_returns_recorded_result_without_real_call；Agent/tests/contract/runtime/test_agent_tools.py::TestStartPlanningTool::test_idempotent_per_thread；Agent/tests/api/test_report_workflow.py::test_save_is_one_final_action_and_cannot_repeat
-    note: 重放与真实执行边界由 TestWriteTripleExclusion、TestAllowlistSemantics 承接
+    evidence: Agent/tests/contract/checkpointing/test_replay_tool_executor.py::TestReadOnlyReplay::test_read_tool_returns_recorded_result_without_real_call；Agent/tests/contract/runtime/test_agent_tools.py::TestStartPlanningTool::test_idempotent_per_thread；Agent/tests/integration/test_mysql_report_operations.py::test_same_operation_parallel_publish_is_idempotent；Agent/tests/contract/planning/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision；Agent/tests/contract/planning/test_plan_revision.py::TestWorkingAppend::test_stale_expected_conflicts
+    note: 重放与真实执行边界由 TestWriteTripleExclusion、TestAllowlistSemantics 承接；原 evidence 引用的 Agent/tests/api/test_report_workflow.py 已随 22d3cd8 删除（已核实不存在），保存唯一收尾/幂等由 test_same_operation_parallel_publish_is_idempotent 承接，CAS 过期拒绝由 test_working_draft 与 test_plan_revision 承接
   - id: CORE-12
     carrier: contract
     target: Agent/tests/contract/checkpointing/test_tool_execution_journal.py

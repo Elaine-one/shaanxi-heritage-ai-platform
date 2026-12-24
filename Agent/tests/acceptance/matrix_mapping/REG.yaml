@@ -50,8 +50,8 @@ entries:
     target: Agent/tests/contract/runtime/test_skills_wiring.py
     assertion: Skills、目标能力映射、正式规格、API、生产调用图一致性：旧审批保存/stop_ids 分日/内部自主循环退出有守卫，无保名字的永久兼容写链
     current: partial
-    evidence: 已有守卫：test_skills_wiring.py 10 项（目录/工具名/资源读取边界）；test_capability_contracts.py（ToolDescriptor/HarnessDependencies 契约）；test_errors.py、test_events.py（与正式规格 §8 逐字一致守卫）；test_composition_replay_wiring.py + test_canonical_composition.py（生产装配三态/退役模块守卫）；test_travel_planner_engine.py::stop_ids 分日（:1120）；test_task_policy.py 12 项（无进展识别/预扣收束/RUN_LIMIT→incomplete）；旧审批链 test_candidate_transitions.py（integration）
-    note: 「无保名字的永久兼容写链」未闭环——ARCH-10 登记 candidate/discard、/resolve、POST /revisions 待退役且测试迁移未完成（实施记录第三轮 §5），旧审批保存测试仍在
+    evidence: Agent/tests/contract/runtime/test_skills_wiring.py::TestSkillAuthoring::test_allowed_tools_are_real_tool_names、TestSkillAuthoring::test_resource_read_is_confined_to_the_skill_directory；Agent/tests/contract/context/test_capability_contracts.py::TestToolDescriptorExtended、TestHarnessDependenciesCapabilities；Agent/tests/contract/runtime/test_errors.py::TestErrorCodeVocabulary::test_vocabulary_exact_match；Agent/tests/contract/runtime/test_events.py::TestEventTypeVocabulary::test_vocabulary_exact_match；Agent/tests/contract/checkpointing/test_composition_replay_wiring.py::TestRetiredModulesGuard::test_retired_module_absent、TestGenerationRunnerRetirement::test_persistent_composition_passes_no_generation_runner；Agent/tests/contract/runtime/test_task_policy.py::test_plain_turn_without_planning_keeps_model_token_budget、test_ordinary_chat_without_task_is_not_pushed_toward_delivery、test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete
+    note: 原 evidence 引用的 test_travel_planner_engine.py 与 test_candidate_transitions.py 已随 51f65e5 删除（已核实不存在），其 stop_ids 分日/旧审批保存链已退役；现行守卫由技能/能力契约/事件错误词表/退役模块与组合根/任务退出用例承接；「无保名字的永久兼容写链」仍缺逐入口门禁，保持 partial
   - id: REG-07
     carrier: contract
     target: Agent/tests/contract/test_e2e_db_isolation.py

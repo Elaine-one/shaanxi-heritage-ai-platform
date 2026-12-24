@@ -29,8 +29,8 @@ entries:
     target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 主循环、provider 重试、审阅等全部计账：重试的未知尝试与实际成功分别计费并落回执；缺失/不一致 usage fail-closed 不记零；循环终态未 checkpoint 的主模型费用保留；阶段切换不重置总额度。
     current: covered
-    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation、test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_exceeded_reservation_charges_the_excess、TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
-    note: CJK 计账口径（按字符不按字节）由 test_cjk_input_estimate_uses_token_scale_not_utf8_bytes 覆盖。
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_keeps_unknown_receipt_but_success_reports_actual_usage、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation、test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_unknown_tool_retains_auxiliary_reservation_or_actual_usage_before_refusing；Agent/tests/contract/checkpointing/test_tool_outcome_reconciliation.py::test_unknown_batch_reconciles_before_siblings_and_retains_prior_costs；Agent/tests/contract/context/test_conversation_context.py::test_failed_summary_unknown_reservation_is_charged_once；Agent/tests/contract/runtime/test_task_policy.py::test_resume_keeps_total_budget_and_does_not_repeat_completed_tools
+    note: CJK 计账口径（按字符不按字节）由 test_cjk_input_estimate_uses_token_scale_not_utf8_bytes 覆盖；原 evidence 引用的 Agent/tests/contract/test_report_review.py 已随 22d3cd8 删除（已核实不存在），重试/审阅/辅助用量与阶段切换不重置总额度由上述现用例承接
 
   - id: BUD-05
     carrier: contract
@@ -71,6 +71,6 @@ entries:
     carrier: contract
     target: Agent/tests/contract/runtime/test_runtime_loop.py
     assertion: 在查资料/写作/保存前取消：循环中取消立即终止并传播；取消后预留仍计费不漏账；取消/错 owner 不留半份工作稿。
-    current: covered
-    evidence: Agent/tests/contract/runtime/test_runtime_loop.py::TestLoopCancellation::test_cancelled_mid_loop + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_cancel_after_reservation_still_charges_and_propagates + Agent/tests/contract/planning/test_working_draft.py::test_cancel_and_wrong_owner_leave_blank_draft_unmodified
-    note: 保存前取消无 ready Artifact 由 SAVE-10 侧集成用例覆盖（integration/test_mysql_report_policy.py 终止结算族）。
+    current: partial
+    evidence: Agent/tests/contract/runtime/test_runtime_loop.py::TestLoopCancellation::test_cancelled_mid_loop；Agent/tests/contract/models/test_model_error_taxonomy.py::test_cancellation_propagates_without_retry；Agent/tests/contract/models/test_model_accounting.py::test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed；Agent/tests/contract/planning/test_working_draft.py::test_cancel_and_wrong_owner_leave_blank_draft_unmodified
+    note: 保存前取消无 ready Artifact 由 SAVE-10 侧集成用例覆盖；原 evidence 引用的 Agent/tests/contract/test_report_review.py 与旧注中的 integration/test_mysql_report_policy.py 已随 22d3cd8 删除（已核实不存在）；取消传播由 runtime_loop 与 test_cancellation_propagates_without_retry 承接，终态 model_accounting 覆盖 cancel 分支保留已结算费用；「取消时仅预留未结算仍计费」无直接断言，故降 partial

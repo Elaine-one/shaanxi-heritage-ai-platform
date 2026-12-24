@@ -50,12 +50,14 @@ entries:
     carrier: contract
     target: Agent/tests/contract/checkpointing/test_execution_stages.py
     assertion: 同 Run 多阶段并行/嵌套不串号：阶段 intent/outcome 带指纹/attempt/版本围栏，辅助阶段费用按 attempt 净额且不能关闭父 Run；审阅用量并入同一 Run/execution 上下文。
-    current: covered
-    evidence: Agent/tests/contract/checkpointing/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced、test_stage_usage_is_net_per_attempt_and_logical_call、test_auxiliary_stage_cannot_close_the_parent_run_stream + Agent/tests/contract/test_report_review.py::TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context
+    current: partial
+    evidence: Agent/tests/contract/checkpointing/test_execution_stages.py::test_stage_intent_result_and_fingerprint_are_fenced、test_stage_usage_is_net_per_attempt_and_logical_call、test_legacy_or_unknown_model_phase_protocol_never_starts_a_new_call；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_unknown_tool_retains_auxiliary_reservation_or_actual_usage_before_refusing；Agent/tests/contract/context/test_conversation_context.py::test_auxiliary_charges_and_steps_reach_loop_checkpoint
+    note: 原 evidence 引用的 test_auxiliary_stage_cannot_close_the_parent_run_stream 已随 51f65e5 删除（complete_model_stage 退役，已核实不存在）、Agent/tests/contract/test_report_review.py 已随 22d3cd8 删除（已核实不存在）；阶段围栏/净额与辅助用量并入同一 Run 由上述现用例承接；「辅助阶段不能关闭父 Run 流」无同源用例，故降 partial
 
   - id: STAGE-08
     carrier: contract
     target: Agent/tests/contract/persistence/test_persistent_harness.py
     assertion: 服务器重建或调用响应丢失后重读：跨实例从持久 checkpoint 恢复最小 resume；commit 后丢回执的发布恢复不二次发布/不重复审阅；旧尝试回执不能重复提交。
     current: covered
-    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::test_cross_instance_resume_from_durable_checkpoint_file + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion
+    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::test_cross_instance_resume_from_durable_checkpoint_file；Agent/tests/integration/test_mysql_report_operations.py::test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended；Agent/tests/contract/report/test_simplified_report.py::test_save_simplified_does_not_report_success_when_publish_is_superseded；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_receipt_replay_conflict_unknown_and_stale_completion
+    note: 原 evidence 引用的 Agent/tests/integration/test_mysql_report_reconciliation.py 已随 22d3cd8 删除（已核实不存在）；commit 后丢回执不二次发布由 response_lost_after_commit_replay 与 save_simplified_superseded 承接；审阅网关已退役，审阅不重复由系统不存在该步骤保证

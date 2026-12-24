@@ -27,16 +27,16 @@ entries:
     target: Agent/tests/api/test_canonical_api.py
     assertion: 活动 Run 创建/读取、终态与业务结果读回使用同一身份/引用；run completed 不冒充报告交付（业务结果 incomplete 如实返回）。
     current: covered
-    evidence: TestRunAndErrorMapping::test_create_and_get_run / test_run_read_requires_session / test_unknown_run_404 / test_run_cross_owner_forbidden；integration/test_mysql_report_policy.py::test_ui_report_action_creates_operation_before_first_model_step（run completed 后 GET /report-operations/latest == incomplete「模型未制作，业务未完成」）；integration/test_mysql_report_policy.py::test_production_harness_suppresses_false_success_and_closes_open_operation（假成功被压制、操作正确终结）。
-    note: —（integration 用例需隔离 MySQL）
+    evidence: TestRunAndErrorMapping::test_create_and_get_run / test_run_read_requires_session / test_unknown_run_404 / test_run_cross_owner_forbidden；Agent/tests/contract/report/test_report_settlement.py::test_no_report_operation_yields_no_report_summary（无报告操作不编造报告摘要）；Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（第三次更新业务未完成 latest.status==incomplete、saved==false、last_saved 指回 v2）
+    note: 原 evidence 引用的 integration/test_mysql_report_policy.py 已随 22d3cd8 删除（已核实不存在），业务未完成口径由 e2e 全旅程与 settlement 契约承接；integration 用例需隔离 MySQL
 
   - id: API-04
     carrier: contract
     target: Agent/tests/integration/test_mysql_report_listing.py
     assertion: 报告列表/历史：同 Plan 默认 latest 一项、历史按 report_version 发布序可读、legacy 行如实标注；工作 revision 详情同 Plan/owner 边界；分页无漏重。
-    current: covered
-    evidence: test_mysql_report_listing.py::test_list_uses_latest_report_and_excludes_deleted_threads / test_report_versions_history_marks_legacy_and_latest（legacy_unassessed、is_latest、版本倒序）/ test_keyset_pagination_has_no_gap_or_duplicate_on_tied_timestamps / test_other_owner_cannot_read_versions；api/test_canonical_api.py::TestRevisionDetail::test_revision_detail_success / test_revision_detail_plan_mismatch_not_leaked / test_revision_detail_cross_owner_forbidden。
-    note: 源文档 §12 已登记本组 5 项为 API-04 执行记录。需隔离 MySQL。
+    current: partial
+    evidence: test_mysql_report_listing.py::test_list_uses_latest_report_and_excludes_deleted_threads / test_report_versions_history_marks_legacy_and_latest（legacy_unassessed、is_latest、版本倒序）/ test_keyset_pagination_has_no_gap_or_duplicate_on_tied_timestamps / test_other_owner_cannot_read_versions
+    note: 源文档 §12 已登记本组 5 项为 API-04 执行记录；需隔离 MySQL；原 evidence 引用的 api/test_canonical_api.py::TestRevisionDetail 已随 51f65e5 删除（revision 详情端点退役，已核实不存在），列表/历史/分页/owner 由本文件用例承接，revision 详情断言的同义入口现无承载，故降 partial
 
   - id: API-05
     carrier: contract
@@ -50,9 +50,9 @@ entries:
     carrier: contract
     target: Agent/tests/api/test_canonical_api.py
     assertion: 其他 owner、跨 Thread、猜测 Artifact/Run/revision ID 按 403/404 策略拒绝，错误消息不泄露正文或存在性。
-    current: covered
-    evidence: test_canonical_api.py::TestRunAndErrorMapping::test_run_cross_owner_forbidden / test_unknown_run_404；TestRevisionDetail::test_revision_detail_cross_owner_forbidden / test_revision_detail_plan_mismatch_not_leaked / test_revision_detail_not_found；api/test_planning_reports_api.py::TestReportContentEndpoint::test_r10_owner_reads_html_intruder_forbidden_same_message / test_r10_unknown_artifact_404；api/test_canonical_sse.py::TestSSEOwner::test_cross_owner_sse_forbidden_not_stream。
-    note: —
+    current: partial
+    evidence: test_canonical_api.py::TestRunAndErrorMapping::test_run_cross_owner_forbidden / test_unknown_run_404；test_canonical_api.py::TestResumeRunConsistency::test_cross_owner_cross_run_forbidden（403 且响应不含受保护 ID）；test_canonical_api.py::TestSchemaAndOwnership::test_thread_owner_isolation / TestTranscriptEndpoint::test_transcript_owner_isolation / test_transcript_not_found；api/test_canonical_sse.py::TestSSEOwner::test_cross_owner_sse_forbidden_not_stream；contract/planning/test_artifact.py::TestArtifactService::test_owner_isolation；contract/persistence/test_report_object_body.py::test_private_object_read_checks_ownership_first；integration/test_mysql_persistence.py::TestArtifactStore::test_owner_isolation
+    note: 原 evidence 引用的 api/test_planning_reports_api.py 与 api/test_canonical_api.py::TestRevisionDetail 已随 51f65e5 删除（已核实不存在）；Run/SSE/Thread/Transcript 跨 owner 与未知 ID 有现用例；Artifact 端点级 403/404 仍仅由服务/对象层归属断言承接，缺 HTTP 层逐端点对拍，故降 partial
 
   - id: API-07
     carrier: contract
@@ -91,13 +91,13 @@ entries:
     target: Agent/tests/api/test_error_redaction.py
     assertion: 同一模型/工具/存储失败在 API JSON 与 SSE 两出口采用一致 code/retryability 与安全消息（不泄哨兵、不回显输入、不二次包装）。
     current: partial
-    evidence: test_error_redaction.py::TestValidationInputNotEchoed（5 项哨兵不回显）+ TestFixedMessages::test_revision_conflict_message_is_fixed + TestNoRegression::test_error_payload_shape_unchanged（payload 含 code/message/retryable/details）；contract/runtime/test_errors.py::TestHttpStatusMapping::test_mapping_table（全码→HTTP 状态映射表）；api/test_canonical_sse.py::test_error_event_does_not_leak_internal / test_unknown_run_safe_404（SSE 端点 404 code==RUN_NOT_FOUND）。
-    note: 两出口各自独立断言并共享错误模型/映射表，但无单条用例对同一失败同时对拍 JSON 与 SSE error 帧的 code/retryable 字段；SSE error 帧字段级断言缺失。
+    evidence: test_error_redaction.py::TestValidationInputNotEchoed（5 项哨兵不回显）+ TestFixedMessages::test_thread_not_found_message_is_fixed / test_thread_busy_message_is_fixed + TestNoRegression::test_error_payload_shape_unchanged（payload 含 code/message/retryable/details）；contract/runtime/test_errors.py::TestHttpStatusMapping::test_mapping_table（全码→HTTP 状态映射表）；api/test_canonical_sse.py::test_error_event_does_not_leak_internal / test_unknown_run_safe_404（SSE 端点 404 code==RUN_NOT_FOUND）
+    note: 两出口各自独立断言并共享错误模型/映射表，但无单条用例对同一失败同时对拍 JSON 与 SSE error 帧的 code/retryable 字段；SSE error 帧字段级断言缺失；原 evidence 引用的 test_revision_conflict_message_is_fixed 不存在（已核实），实际固定消息用例为 TestFixedMessages 的 thread_not_found/thread_busy
 
   - id: API-12
     carrier: contract
     target: Agent/tests/api/test_planning_api.py
     assertion: 响应中未知字段/非法形状稳定 422；草稿无候选返回 404 非伪造成功；能力或历史数据缺失返回 503/空态契约而非空对象冒充成功；响应键封闭只增不改。
-    current: covered
-    evidence: test_planning_api.py::TestGenerationEndToEnd::test_candidate_before_generation_404；TestPatchDraft::test_unknown_field_422 / test_invalid_enum_422；api/test_canonical_api.py::TestSchemaAndOwnership::test_thread_extra_field_rejected；api/test_planning_reports_api.py::TestMyPlansList::test_reports_capability_absent_is_503_not_empty_success；TestCandidateArtifactContract::test_r16_response_keys_only_add_artifact。
-    note: —
+    current: partial
+    evidence: test_planning_api.py::TestPatchDraft::test_unknown_field_422 / test_invalid_enum_422 / test_travel_days_out_of_range_422；test_planning_api.py::TestGetDraft::test_unknown_draft_404；test_planning_api.py::TestPlanningBootstrap::test_provider_failure_fail_closed_503 / test_returns_favorites_and_empty_drafts；test_planning_api.py::TestCapabilityAndIdentityBoundaries::test_missing_planning_repo_503；api/test_canonical_api.py::TestSchemaAndOwnership::test_thread_extra_field_rejected
+    note: 原 evidence 引用的 api/test_planning_reports_api.py（TestMyPlansList::test_reports_capability_absent_is_503_not_empty_success、TestCandidateArtifactContract::test_r16_response_keys_only_add_artifact）与 test_planning_api.py::TestGenerationEndToEnd::test_candidate_before_generation_404 已随 51f65e5 删除（候选链退役，已核实不存在）；422/503/空态/未知草稿 404 有现用例，候选 404 与候选响应键集断言随端点退役无同源承载，故降 partial

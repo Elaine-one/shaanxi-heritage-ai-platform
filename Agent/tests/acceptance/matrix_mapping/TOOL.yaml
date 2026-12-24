@@ -54,9 +54,9 @@ entries:
     carrier: contract
     target: Agent/tests/unit/test_travel_read_tools.py
     assertion: 查询地点和日期范围、窗口非法不查询；目的地天气不得用出发地代替
-    current: covered
-    evidence: Agent/tests/unit/test_travel_read_tools.py::test_weather_without_draft_uses_provider_dates；test_invalid_window_does_not_query_weather；Agent/tests/contract/test_travel_planner_engine.py::test_weather_queried_at_destination_not_origin
-    note: provider 适配器形状与部分缺值由 contract/planning/test_travel_provider_adapters.py::TestOpenMeteoWeatherAdapter 承接
+    current: partial
+    evidence: Agent/tests/unit/test_travel_read_tools.py::test_weather_without_draft_uses_provider_dates、test_invalid_window_does_not_query_weather、test_ambiguous_weather_and_location_return_status_and_next_step；Agent/tests/contract/planning/test_place_scope.py::test_weather_record_with_provider_region_is_accepted、test_scope_uses_verified_location_and_route_endpoints
+    note: provider 适配器形状与部分缺值由 contract/planning/test_travel_provider_adapters.py::TestOpenMeteoWeatherAdapter 承接；原 evidence 引用的 Agent/tests/contract/test_travel_planner_engine.py 已随 51f65e5 删除（已核实不存在）；工具层日期范围/非法窗口不查询与歧义不查询由 unit 用例承接；天气记录按目的地 provider region 归属由 place_scope 用例承接；「出发地天气不得冒充目的地」无直接反例，故降 partial
   - id: TOOL-09
     carrier: contract
     target: Agent/tests/unit/test_travel_read_tools.py
@@ -69,15 +69,15 @@ entries:
     target: Agent/tests/contract/planning/test_travel_provider_adapters.py
     assertion: 可达/无方案/多方案确定性、接口缺席不查询、上游失败/超时/取消分类正确
     current: covered
-    evidence: Agent/tests/contract/planning/test_travel_provider_adapters.py::TestAmapTransitAdapter::test_no_transits_yields_explicit_unreachable_option；test_shortest_plan_wins_per_mode_deterministically；test_cancelled_error_propagates；Agent/tests/contract/test_travel_planner_engine.py::test_transit_absent_no_query_no_pending_shape_unchanged
-    note: 两端歧义由地点解析层承接（contract/planning/test_place_scope.py）；不编票价/余票由字段投影测试侧面保证，无显式反例
+    evidence: Agent/tests/contract/planning/test_travel_provider_adapters.py::TestAmapTransitAdapter::test_no_transits_yields_explicit_unreachable_option、test_shortest_plan_wins_per_mode_deterministically、test_cancelled_error_propagates、test_timeout_error_raises_unavailable、test_retry_exhausted_raises_unavailable、TestMcpConfig::test_endpoint_absent_means_capability_not_assembled；Agent/tests/contract/planning/test_travel_planning_contracts.py::TestSnapshots::test_transit_option_reachable_must_be_bool、test_transit_unavailable_rejects_duration_placeholder
+    note: 两端歧义由地点解析层承接（contract/planning/test_place_scope.py）；不编票价/余票由字段投影测试侧面保证，无显式反例；原 evidence 引用的 Agent/tests/contract/test_travel_planner_engine.py 已随 51f65e5 删除（已核实不存在）；接口缺席不装配由 TestMcpConfig 现用例承接，transit 不可达/空时长护栏由 TestSnapshots 与 TestAmapTransitAdapter 现用例承接
   - id: TOOL-11
     carrier: contract
     target: Agent/tests/contract/planning/test_amap_mcp_thin_tools.py
     assertion: 真实远端 schema 透传、无结果占位、上游拒绝绑定 geocoding 能力且不二次包装
     current: covered
-    evidence: Agent/tests/contract/planning/test_amap_mcp_adapter.py::TestAmapGeocodingAdapter::test_missing_result_becomes_unavailable_placeholder；Agent/tests/contract/tools/test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability（capability=geocoding）
-    note: 薄工具注册/截断/密钥隐藏由 test_amap_mcp_thin_tools.py::test_handler_uses_remote_name_and_grouped_capability、test_upstream_failure_keeps_fixed_contract_and_hides_secret 承接
+    evidence: Agent/tests/contract/planning/test_amap_mcp_thin_tools.py::test_prefix_and_schema_description_passthrough、test_handler_uses_remote_name_and_grouped_capability、test_upstream_failure_keeps_fixed_contract_and_hides_secret；Agent/tests/contract/planning/test_amap_mcp_adapter.py::TestDistancePlacement::test_missing_result_becomes_unavailable_placeholder；Agent/tests/contract/tools/test_tool_boundary.py::test_map_errors_preserve_original_domain_error_and_bind_the_correct_capability（capability=geocoding，typed 分支断言原错误对象未被二次包装）
+    note: 薄工具注册/截断/密钥隐藏由 test_amap_mcp_thin_tools.py::test_handler_uses_remote_name_and_grouped_capability、test_upstream_failure_keeps_fixed_contract_and_hides_secret 承接；原 evidence 引用的 TestAmapGeocodingAdapter 不在 test_amap_mcp_adapter.py（该文件无该类，已核实；该类实际位于 test_travel_provider_adapters.py）；schema 透传/上游命名与能力绑定/无结果占位/错误不二次包装由上述现用例承接
   - id: TOOL-12
     carrier: contract
     target: Agent/tests/contract/planning/test_amap_mcp_adapter.py

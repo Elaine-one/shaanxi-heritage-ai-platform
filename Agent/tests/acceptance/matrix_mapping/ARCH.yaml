@@ -41,22 +41,22 @@ entries:
     target: Agent/tests/contract/planning/test_plan_revision.py
     assertion: 工作版本 payload 递归不可变；报告独立版号；保存/叙述变动不推进工作版本、旧稿不丢弃
     current: covered
-    evidence: Agent/tests/contract/planning/test_plan_revision.py::TestRevisionImmutability::test_payload_recursive_immutable；Agent/tests/api/test_report_workflow.py::test_publication_preserves_itinerary_facts_and_does_not_save；Agent/tests/contract/planning/test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded
-    note: 历史 immutable 由 TestRevisionStateMachine::test_discard_does_not_touch_committed 承接
+    evidence: Agent/tests/contract/planning/test_plan_revision.py::TestRevisionImmutability::test_payload_recursive_immutable；Agent/tests/contract/planning/test_working_draft.py::test_report_pointer_never_changes_when_editing_and_old_working_is_not_discarded；Agent/tests/integration/test_mysql_report_operations.py::test_same_source_can_have_two_report_versions_without_modifying_working_revision
+    note: 历史 immutable 由 TestRevisionStateMachine::test_discard_does_not_touch_committed 承接；原 evidence 引用的 Agent/tests/api/test_report_workflow.py 已随 22d3cd8 删除（已核实不存在），报告独立版号与保存不推进工作版本由 test_same_source_can_have_two_report_versions_without_modifying_working_revision 承接
   - id: ARCH-07
     carrier: architecture
     target: Agent/tests/contract/planning/test_working_draft.py
     assertion: 过期 revision/陈旧操作被 CAS 稳定拒绝，不混用快照；迟到包在修复配额耗尽后不能发布
-    current: covered
-    evidence: Agent/tests/contract/planning/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision；Agent/tests/integration/test_mysql_report_policy.py::test_late_package_cannot_publish_after_repair_allowance_exhausted；test_rebase_retains_feedback_but_does_not_apply_old_fingerprint_to_new_source
-    note: 旧父 CAS 由 test_conversation_context.py::test_compare_exchange_rejects_stale_parent_and_keeps_new_head 承接
+    current: partial
+    evidence: Agent/tests/contract/planning/test_working_draft.py::test_local_update_keeps_other_day_and_rejects_stale_revision；Agent/tests/integration/test_mysql_report_operations.py::test_stale_source_is_never_promoted_and_superseded_state_commits；Agent/tests/contract/report/test_simplified_report.py::test_save_simplified_does_not_report_success_when_publish_is_superseded；Agent/tests/contract/report/test_report_resume_rebind.py::test_finished_report_operation_cannot_be_rebased
+    note: 旧父 CAS 由 test_conversation_context.py::test_compare_exchange_rejects_stale_parent_and_keeps_new_head 承接；原 evidence 引用的 integration/test_mysql_report_policy.py 已随 22d3cd8 删除（已核实不存在），过期来源/陈旧操作由 stale_source、save_simplified_superseded、finished_report_operation_cannot_be_rebased 承接；「迟到包在修复配额耗尽后不能发布」对应旧审阅配额链已退役，无同源用例，故降 partial
   - id: ARCH-08
     carrier: contract
     target: Agent/tests/contract/checkpointing/test_tool_execution_journal.py
     assertion: 强杀后恢复不重复写/重复审阅、未知写入停止、租约/站点 fencing 拒绝旧写
     current: covered
-    evidence: Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_kill_process_then_recover_without_duplicate_write_or_review；test_two_site_instances_cannot_execute_same_run_concurrently；Agent/tests/integration/test_candidate_transitions.py::test_r8_concurrent_artifact_request_and_finalize_converge；Agent/tests/integration/test_mysql_stage_recovery.py（6 类强杀接管）
-    note: 终态结算同域 fence 由 integration/test_mysql_report_policy.py::test_terminal_run_settles_open_operation_with_same_execution_fence 承接
+    evidence: Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_kill_process_then_recover_without_duplicate_write_or_review；test_two_site_instances_cannot_execute_same_run_concurrently；test_receipt_replay_conflict_unknown_and_stale_completion；Agent/tests/integration/test_mysql_stage_recovery.py::test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls（6 类强杀接管）；Agent/tests/integration/test_mysql_report_operations.py::test_same_operation_parallel_publish_is_idempotent、test_concurrent_distinct_updates_have_one_winner_and_durable_superseded_loser
+    note: 原 evidence 引用的 integration/test_candidate_transitions.py 已随 51f65e5 删除、integration/test_mysql_report_policy.py 已随 22d3cd8 删除（均已核实不存在）；并发 artifact/finalize 收敛由 test_mysql_report_operations.py 并行发布幂等与并发 winner/superseded 用例承接；终态同域 fence 由 test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls 承接
   - id: ARCH-09
     carrier: architecture
     target: Agent/tests/contract/surface/test_frontend_planning_surface.py
@@ -76,15 +76,15 @@ entries:
     target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 主循环/审阅/辅助调用并入同一 Run 账本，失败预留计费不丢，阶段不私开额度
     current: covered
-    evidence: Agent/tests/contract/test_report_review.py::TestLoopAccounting::test_review_usage_merges_into_same_run_and_execution_context；TestFailureAccounting::test_provider_failure_reservations_are_charged_not_dropped；Agent/tests/contract/models/test_model_accounting.py（预留/窗口/预算同口径，含真实 ark prompt_tokens 对拍 18 项）
-    note: 辅助网关 deadline/预留由 test_report_review.py::TestBoundedGateway 承接；真实多步预算行为仍未验收（LIVE-06）
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_keeps_unknown_receipt_but_success_reports_actual_usage、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation、test_loop_terminal_path_keeps_main_model_costs_not_yet_checkpointed；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_unknown_tool_retains_auxiliary_reservation_or_actual_usage_before_refusing；Agent/tests/contract/checkpointing/test_tool_outcome_reconciliation.py::test_unknown_batch_reconciles_before_siblings_and_retains_prior_costs；Agent/tests/contract/checkpointing/test_execution_stages.py::test_stage_usage_is_net_per_attempt_and_logical_call、test_stage_commit_failure_retains_returned_cost_and_does_not_leak_exception；Agent/tests/contract/context/test_conversation_context.py::test_auxiliary_charges_and_steps_reach_loop_checkpoint、test_failed_summary_unknown_reservation_is_charged_once
+    note: 原 evidence 引用的 Agent/tests/contract/test_report_review.py 已随 22d3cd8 删除（已核实不存在）；主循环/审阅/辅助用量并入同一 Run 账本与预留不丢由上述 model_accounting/journal/reconciliation/context 用例承接；阶段不私开额度由 stage_usage/stage_commit_failure 用例承接
   - id: ARCH-12
     carrier: architecture
     target: Agent/tests/contract/planning/test_working_draft.py
     assertion: 模型提案不能标记为用户事实；用户选定 purpose 不可被改写；自由文本保留用户来源
-    current: covered
-    evidence: Agent/tests/contract/planning/test_working_draft.py::test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritage；Agent/tests/integration/test_mysql_report_policy.py::test_pending_goal_cannot_change_user_selected_purpose；test_purpose_change_reports_the_user_fixed_value；Agent/tests/contract/planning/test_planning_interaction.py::TestPlanningAnswerSink::test_free_text_field_keeps_user_input_source
-    note: 明确要求/默认值可辨由 test_working_activity_research.py::test_query_heritage_capture_names_the_observation_field_and_record_id 及初始条件记录承接
+    current: partial
+    evidence: Agent/tests/contract/planning/test_working_draft.py::test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritage；Agent/tests/contract/planning/test_planning_interaction.py::TestPlanningAnswerSink::test_free_text_field_keeps_user_input_source；Agent/tests/contract/report/test_report_settlement.py::test_task_projection_states_the_user_fixed_purpose、test_formed_task_projection_keeps_the_fixed_purpose_on_rebind；Agent/tests/contract/planning/test_trip_delivery_boundaries.py::test_ui_style_freezes_goal_and_survives_model_begin
+    note: 原 evidence 引用的 integration/test_mysql_report_policy.py 已随 22d3cd8 删除（已核实不存在）；模型提案不得标用户事实与自由文本来源由 planning 用例承接，purpose 固定由 settlement 投影与 trip_delivery 目标冻结用例承接；「服务端拒绝改换 purpose」分支无直接用例，故降 partial
   - id: ARCH-13
     carrier: architecture
     target: Agent/tests/contract/report/test_report_settlement.py

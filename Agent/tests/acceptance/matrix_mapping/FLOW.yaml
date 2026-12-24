@@ -57,8 +57,8 @@ entries:
     target: Agent/tests/acceptance/run_scenario.py
     assertion: 更新失败、取消、CAS 冲突时旧成果和输入保留，真实原因可见，重试不重复写
     current: partial
-    evidence: 失败/取消有 e2e（test_workbench_stream_loss cancel 打原 Run :1455-1456；更新失败保留 v2 :533-545）；journey 步骤⑨未完成文案
-    note: CAS 冲突（F-E 保存竞态）无旅程注入，由 integration/test_mysql_report_policy.py 与 test_candidate_transitions.py 离线承载
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_stream_loss_keeps_run_guard_stop_and_draft（断流后保留原 Run 守卫、停止打原 Run cancel、草稿不清空）；Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（第三次更新 incomplete 后 v2 保留、入口可恢复）；journey 步骤⑨未完成文案
+    note: CAS 冲突（F-E 保存竞态）无旅程注入；原 note 引用的 integration/test_mysql_report_policy.py 与 integration/test_candidate_transitions.py 已随 22d3cd8/51f65e5 删除（已核实不存在），离线对应改为 test_mysql_report_operations.py 的 stale_source/superseded 用例；仍缺旅程级 CAS 注入，保持 partial
   - id: FLOW-09
     carrier: journey
     target: Agent/tests/acceptance/run_scenario.py

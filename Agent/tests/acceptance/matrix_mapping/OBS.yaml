@@ -41,8 +41,9 @@ entries:
     carrier: contract
     target: Agent/tests/contract/models/test_model_accounting.py
     assertion: 模型用量、重试、辅助调用与落库汇总对拍：每次请求有且仅有一份用量归属（未知尝试+成功净额不双计），缺失 usage 标失败不编数字，审阅并入同一 Run，多审阅累计一账本。
-    current: covered
-    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_charges_unknown_attempt_then_actual_success_and_persists_receipts、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation + Agent/tests/contract/test_report_review.py::TestFailureAccounting::test_success_uses_net_usage_without_double_counting_failed_attempts、test_multiple_reviews_accumulate_in_one_run_ledger
+    current: partial
+    evidence: Agent/tests/contract/models/test_model_accounting.py::test_retry_keeps_unknown_receipt_but_success_reports_actual_usage、test_missing_or_inconsistent_usage_fails_closed_and_keeps_reservation；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_unknown_tool_retains_auxiliary_reservation_or_actual_usage_before_refusing；Agent/tests/contract/checkpointing/test_tool_outcome_reconciliation.py::test_unknown_batch_reconciles_before_siblings_and_retains_prior_costs；Agent/tests/contract/context/test_conversation_context.py::test_auxiliary_charges_and_steps_reach_loop_checkpoint、test_failed_summary_unknown_reservation_is_charged_once
+    note: 原 evidence 引用的 Agent/tests/contract/test_report_review.py 已随 22d3cd8 删除（已核实不存在）；重试未知尝试/成功净额、缺失 usage fail-closed 与审阅回执并入 Run 由上述用例承接；「多审阅累计一账本」与落库汇总对拍无直接现用例，故降 partial
 
   - id: OBS-07
     carrier: contract
@@ -56,4 +57,5 @@ entries:
     target: Agent/tests/contract/persistence/test_persistent_harness.py
     assertion: 保存响应丢失、操作未完成、孤儿占用可定位：孤儿 executing 显式结算、租约 CAS 释放、跨实例取消被模型检查点观察、强杀后恢复不重复写、不永久 busy。
     current: covered
-    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::TestPersistentHarnessOrphanPolicy::test_fail_orphaned_executing_runs_explicit、TestPersistentHarnessExecutionLease::test_cancel_keeps_lease_until_task_converges + Agent/tests/integration/test_mysql_report_reconciliation.py::test_kill_after_commit_before_receipt_then_recover_without_second_publish_or_review + Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_two_site_instances_cannot_execute_same_run_concurrently
+    evidence: Agent/tests/contract/persistence/test_persistent_harness.py::TestPersistentHarnessOrphanPolicy::test_fail_orphaned_executing_runs_explicit、TestPersistentHarnessExecutionLease::test_cancel_keeps_lease_until_task_converges、TestPersistentHarnessCrossInstanceCancel::test_cancel_by_other_instance_observed_at_model_checkpoint；Agent/tests/contract/checkpointing/test_tool_execution_journal.py::test_kill_process_then_recover_without_duplicate_write_or_review、test_two_site_instances_cannot_execute_same_run_concurrently；Agent/tests/integration/test_mysql_report_operations.py::test_response_lost_after_commit_replay_returns_saved_even_after_run_has_ended；Agent/tests/integration/test_mysql_persistent_harness.py::TestMySqlCrossInstanceExecutingCancel::test_cancel_while_model_executing；Agent/tests/integration/test_mysql_stage_recovery.py::test_owner_takeover_preserves_phase_costs_and_never_repeats_unknown_calls
+    note: 原 evidence 引用的 Agent/tests/integration/test_mysql_report_reconciliation.py 已随 22d3cd8 删除（已核实不存在）；保存响应丢失/跨实例取消/强杀不重复写分别由 response_lost、persistent_harness_mysql、stage_recovery 现用例承接

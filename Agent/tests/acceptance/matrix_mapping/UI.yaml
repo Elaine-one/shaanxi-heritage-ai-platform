@@ -57,14 +57,14 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 输入区聚焦可输入/发送/停止；查看、更新、下载层次清楚；报告卡在会话列不遮输入区；无最终保存按钮
     current: covered
-    evidence: test_browser_planning_full_journey 卡片在会话列断言（composer-annex 排除 :413-415）+ 桌面/窄屏布局卡不压输入区（:548-556）；test_workbench_stream_loss 运行中输入可编辑、停止可用、title=停止生成（:1434-1438）；test_report_workflow_surface.py 无最终保存/预览按钮
-    note: —
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（卡片在会话列、桌面/窄屏报告卡不遮输入区、无最终保存按钮）；Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_stream_loss_keeps_run_guard_stop_and_draft（运行中输入可编辑、停止可用、title=停止生成）；Agent/tests/e2e/test_report_workflow_surface.py::test_report_generation_auto_saves_without_manual_save_flow（无最终保存/预览按钮）
+    note: 原 evidence 引用的 test_workbench_stream_loss 不存在（实际函数名 test_workbench_stream_loss_keeps_run_guard_stop_and_draft，已修正）
   - id: UI-09
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 运行期间键盘输入、中文输入法合成、粘贴、多行、maxlength=4000 长度计数均可正常编辑且不被 streaming 重画/自动聚焦覆盖
     current: partial
-    evidence: 运行中可编辑已有断言（test_workbench_stream_loss :1436「回复期间输入必须仍可编辑」+ report-session canEdit 单测）
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_workbench_stream_loss_keeps_run_guard_stop_and_draft（运行中输入必须仍可编辑）+ report-session canEdit 单测
     note: 缺中文输入法合成事件、粘贴、多行与长度计数边界载体（textarea maxlength=4000 在 frontend/pages/agent-workbench.html:171，无任何测试触达）
   - id: UI-10
     carrier: e2e
@@ -127,8 +127,8 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 下载得到保存正文而非宿主页（折叠态归位、含样式与脚本引用）；下载失败/会话过期有可理解反馈
     current: partial
-    evidence: 成功路径 covered：test_report_download_is_the_report_not_the_current_view（:906-1024，下载件折叠按钮/文案/逐日行程断言）+ journey 下载 href 指向 v2 artifact（:515-521）+ test_report_csp_allows_own_script_and_blocks_injected（:773-893）
-    note: 下载失败与会话过期分支无载体（前端 report-download.js 无对应断言）
+    evidence: Agent/tests/e2e/test_browser_planning_e2e.py::test_browser_planning_full_journey（下载 href 指向 v2 artifact，下载正文含当前报告标题）；Agent/tests/e2e/test_workbench_conversation_surfaces.py::test_report_actions_and_readable_snapshot（下载链接与文件名、snapshot 可读）；Agent/tests/contract/report/test_simplified_report.py::test_professional_template_is_self_contained_and_retired_template_is_gone（模板含 script 占位、自包含）
+    note: 下载失败与会话过期分支无载体（前端 report-download.js 无对应断言）；原 evidence 引用的 test_report_download_is_the_report_not_the_current_view 与 test_report_csp_allows_own_script_and_blocks_injected 已随 22d3cd8/51f65e5 删除（已核实不存在）；下载正文/版本入口由 journey 与 workbench surfaces 现用例承接；旧 DOM 序列化折叠态归位渲染链已退役，保持 partial
   - id: UI-19
     carrier: e2e
     target: Agent/tests/e2e/test_browser_planning_e2e.py
@@ -141,5 +141,5 @@ entries:
     target: Agent/tests/e2e/test_browser_planning_e2e.py
     assertion: 两页面经共享控制器 report-session.js 处理错误/无稿/缺组件/部分失败：资源状态不依赖 DOM，恢复规则只写一份，页面只做布局适配
     current: covered
-    evidence: frontend/pages/agent-workbench.html 与 profile.html 均挂载 ../js/shared/report-session.js；report-session.test.cjs 12 项行为单测；contract/surface/test_frontend_planning_surface.py::test_c18_dual_entry_thread_continuity + test_c19_profile_entry_is_pure_conversation + test_c19_workbench_is_standalone_full_page；e2e compact 系列（:564/:1656）验证简略入口同规则
+    evidence: frontend/pages/agent-workbench.html 与 profile.html 均挂载 frontend/js/shared/report-session.js；frontend/tests/unit/report-session.test.cjs 12 项行为单测；contract/surface/test_frontend_planning_surface.py::test_c18_dual_entry_thread_continuity + test_c19_profile_entry_is_pure_conversation + test_c19_workbench_is_standalone_full_page；e2e compact 系列（:564/:1656）验证简略入口同规则
     note: —
