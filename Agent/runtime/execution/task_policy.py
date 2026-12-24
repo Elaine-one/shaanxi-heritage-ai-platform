@@ -1,5 +1,4 @@
 """Domain-neutral task limits and authoritative completion, injected by composition."""
-import re
 from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any
@@ -33,22 +32,6 @@ class TaskContract:
             object.__setattr__(self, "input_state", freeze_immutable_value(dict(self.input_state)))
 
 
-_UNSAFE_SUCCESS_CLAIM = re.compile(
-    r"(?:已|已经)(?:帮你|为你|替你)?[^，。！？\n]{0,16}"
-    r"(?:保存|修改(?!建议|方案|意见|思路)|更新|生成|改好|改完|"
-    r"调整(?!建议|方案|意见|思路)|完成|写好|处理(?!建议|方案)|添加|删除|写入|落稿)|"
-    r"(?:帮你|为你|替你|把|将)[^，。！？\n]{0,12}"
-    r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|处理好了|搞定|落稿)了(?![吗么？?])|"
-    r"(?:改好|改完|调整好|保存好|修改好|更新好|写好|搞定|落稿)了(?![吗么？?])")
-#: 明确否定/保留语气：诚实混合句（如“已经完成初稿但尚未保存”）不得被当成
-#: 纯成功宣言而整段替换为固定摘要。
-_REFUSAL_MARKER = re.compile(
-    r"(?:尚未|未|没有|没|暂未|暂不)(?:成功)?(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
-    r"(?:无法|不能|未能|没能)(?:直接|自动|立即|一次性)?"
-    r"(?:保存|修改|更新|生成|完成|改好|改完|调整|写入|下载)|"
-    r"保存失败|修改失败|更新失败|生成失败|改稿失败|未生效|没有生效|"
-    r"还没(?:有)?(?:保存|修改|更新|完成|生成)|"
-    r"改好了吗|保存了吗|完成了吗")
 SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
 
 
@@ -84,39 +67,29 @@ def task_saved_before_provider_failure(
 
 
 def task_terminal_content(task: TaskContract, model_content: str) -> str:
-    """报告任务的终态可见正文：优先保留模型自然终答，摘要只补事实。
+    """报告任务的终态可见正文：任务状态与持久化产物是唯一事实来源。
 
-    保存态（complete/partial/needs_decision）不再用固定摘要覆盖模型正文：
-    模型会自然说明本轮实际做了什么、改了什么、还有什么待确认，两个不同
-    请求不应得到同一句模板话术。完整保存直接保留正文；非完整保存时，
-    若正文没有提到限制，再补一行真实状态摘要（正文仍在前）。
-    未保存/失败态保持原逻辑：正文为空或不含回执支持的成功宣言时用摘要。
+    完整保存（``complete``）保留模型自然终答；其余状态在保留正文的同时
+    追加任务摘要（该摘要由真实操作/报告产物状态派生）。不解析模型措辞
+    猜测操作结果：非完整状态即使正文声称“已保存”，也由摘要说明真实状态。
     """
     summary = str(task.summary or "").strip()
     visible = str(model_content or "").strip()
     if not visible:
         return summary
-    if task.status in {"complete", "partial", "needs_decision"}:
-        if task.status == "complete":
-            return visible
-        # 非完整保存：正文保留在前，真实状态摘要始终补上（正文里的“无法…”
-        # 可能说的是别的事，不能据此丢掉评估结论）。
-        if summary and summary not in visible:
-            return f"{visible}\n\n{summary}"
+    if task.status == "complete":
         return visible
-    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
-        return summary
     if summary and summary not in visible:
         return f"{visible}\n\n{summary}"
     return visible
 
 
 def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = None) -> str | None:
-    """Append a factual status note when real receipts do not support the turn.
+    """回执驱动的行程写入状态说明；不解析模型自然语言判断操作结果。
 
-    Failure receipts are authoritative regardless of how the model worded its
-    reply. Only when no write/failure receipt exists does the guard fall back
-    to detecting an explicit success claim in the model text.
+    只有真实行程编辑回执（未消解失败/最后一次写入失败）才追加事实说明。
+    没有行程写入回执时返回 ``None``：报告生成等其它操作的成功/失败由
+    报告任务状态与产物状态独立表达，不能用正文措辞或跨操作否定推断。
     """
     visible = str(text or "")
     if not visible.strip():
@@ -132,10 +105,6 @@ def visible_claim_correction(text: str, receipts: Mapping[str, Any] | None = Non
     if data.get("write_status") == "failed":
         return ("（系统核对：本轮最后一次行程修改未保存成功，"
                 "当前行程仍以最近一次成功保存的版本为准。）")
-    if data.get("write_status") == "ok" and isinstance(data.get("write"), Mapping):
-        return None
-    if _UNSAFE_SUCCESS_CLAIM.search(visible) and not _REFUSAL_MARKER.search(visible):
-        return "（系统核对：本轮没有成功保存的行程修改，当前行程未发生变化。）"
     return None
 
 

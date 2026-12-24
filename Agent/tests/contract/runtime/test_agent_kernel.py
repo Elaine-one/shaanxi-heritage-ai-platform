@@ -984,7 +984,8 @@ class TestReceiptBasedCompletion:
         assert final["working_receipts"] == {}
         assert model.steps_taken == 1
 
-    def test_false_saved_claim_without_write_receipt_is_corrected(self):
+    def test_no_write_receipt_does_not_guess_operation_result_from_prose(self):
+        """操作结果由真实回执决定；无回执时不解析模型措辞推断并改写。"""
         model = FakeModel([
             ModelResponse(content="第2天的安排已经改好并保存。", done=True, token_usage=1),
         ])
@@ -993,8 +994,9 @@ class TestReceiptBasedCompletion:
         final = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
         visible = "".join(e.payload.get("text", "") for e in store.list_events("r1")
                           if e.type is EventType.CONTENT_DELTA)
-        assert "第2天的安排已经改好并保存。" in visible
-        assert "系统核对" in visible and "没有成功保存" in visible
+        assert visible == "第2天的安排已经改好并保存。"
+        assert "系统核对" not in visible
+        assert final["working_receipts"] == {}
         assert final["terminal_payload"] == {}
 
     def test_failed_last_edit_with_claim_is_corrected_even_after_earlier_success(self):

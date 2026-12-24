@@ -97,14 +97,14 @@ def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
     model = FakeModel([ModelResponse(content="已全部生成", done=True), ModelResponse(content="已经保存", done=True)])
     loop, events = build_loop(model, policy)
     result = run(loop)
-    assert result.content == "尚未保存" and model.steps_taken == 2
+    assert result.content == "已经保存\n\n尚未保存" and model.steps_taken == 2
     # 任务状态每步注入（请求尾部的激活注），持久历史中是完成提示
     # （一次 nudge）——两者文本同源但角色不同：激活注是临时投影，
     # nudge 是 checkpoint 内的可重放历史。
     assert "请完成发布" in model.requests[1].model_history[-1]["content"]
     assert any(entry.get("content") == "请完成发布"
                for entry in model.requests[1].model_history)
-    assert [e.payload.get("text") for e in events.list_events("run") if e.type is EventType.CONTENT_DELTA] == ["尚未保存"]
+    assert [e.payload.get("text") for e in events.list_events("run") if e.type is EventType.CONTENT_DELTA] == ["已经保存\n\n尚未保存"]
 
 
 def test_saved_partial_never_becomes_complete_from_model_prose():
@@ -483,7 +483,8 @@ def test_task_terminal_content_preserves_model_explanation():
     assert task_terminal_content(pending, "报告阶段不能改工作稿。") == (
         "报告阶段不能改工作稿。\n\n报告任务已激活；尚未保存。")
     assert task_terminal_content(pending, "") == "报告任务已激活；尚未保存。"
-    assert task_terminal_content(pending, "已经保存好了") == "报告任务已激活；尚未保存。"
+    assert task_terminal_content(pending, "已经保存好了") == (
+        "已经保存好了\n\n报告任务已激活；尚未保存。")
     assert task_terminal_content(pending, "已经完成初稿但尚未保存。") == (
         "已经完成初稿但尚未保存。\n\n报告任务已激活；尚未保存。")
     saved = TaskContract(
@@ -492,16 +493,36 @@ def test_task_terminal_content_preserves_model_explanation():
         reserve_seconds=0, output_tokens=1, pending_instruction="",
         status="complete", summary="攻略已生成并保存。")
     assert task_terminal_content(saved, "攻略已保存。") == "攻略已保存。"
+    # 非完整状态只按真实任务摘要补事实，不因正文提到其他操作或否定词
+    # 跳过/误判：行程保存与报告生成各自独立。
+    for text in ("行程已保存，但报告生成失败。", "行程已保存，但还没生成报告。",
+                 "报告已生成。"):
+        assert task_terminal_content(pending, text) == (
+            text + "\n\n报告任务已激活；尚未保存。")
+    failed = TaskContract(
+        key="report", token_budget=1, model_steps=1, tool_rounds=1,
+        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
+        reserve_seconds=0, output_tokens=1, pending_instruction="",
+        status="failed", summary="本次攻略未完成保存。")
+    assert task_terminal_content(failed, "报告已生成。") == (
+        "报告已生成。\n\n本次攻略未完成保存。")
 
 
-def test_visible_claim_guard_handles_context_words_and_failed_receipts():
+def test_visible_claim_guard_is_receipt_driven_and_ignores_prose_claims():
     from Agent.runtime.execution.task_policy import visible_claim_correction
 
-    # 上下文词（上一版/原稿/历史）不再免检虚假成功声明。
-    note = visible_claim_correction("已按上一版建议帮你改好了，已保存。", {})
-    assert note is not None and "没有成功保存" in note
-    note = visible_claim_correction("我帮你把第2天的安排调整好了。", {})
-    assert note is not None and "没有成功保存" in note
+    # 无行程写入回执：不解析模型措辞猜测操作结果（报告/其它操作独立，
+    # 不因一句成功或否定触发行程未保存提示）。
+    for text in (
+            "行程已保存。",
+            "行程已保存，但报告生成失败。",
+            "行程已保存，但还没生成报告。",
+            "报告已生成。",
+            "已按上一版建议帮你改好了，已保存。",
+            "已经完成初稿但尚未保存。",
+            "无法保存，缺少活动编号。",
+            "已为你整理了以下修改建议："):
+        assert visible_claim_correction(text, {}) is None, text
     # 失败/未消解回执是权威事实：正文夹带“尚未保存”等词也追加事实说明。
     receipts = {
         "write_status": "failed",
@@ -514,15 +535,15 @@ def test_visible_claim_guard_handles_context_words_and_failed_receipts():
     # 回执优先：模型如实说明失败时同样能看到权威状态说明。
     honest = visible_claim_correction("无法保存，缺少活动编号。", receipts)
     assert honest is not None and "未成功保存" in honest
-    # 没有回执时，仅对明确的成功宣言追加未保存说明；带“尚未保存”等
-    # 免责限定的诚实混合句不重复追加。
-    assert visible_claim_correction("无法保存，缺少活动编号。", {}) is None
-    assert visible_claim_correction("已经完成初稿但尚未保存。", {}) is None
-    # 诚实的否定/提问与“建议/方案”名词不追加。
-    assert visible_claim_correction("尚未保存，需要先确认日期。", {}) is None
-    assert visible_claim_correction("第2天改好了吗？", {}) is None
-    assert visible_claim_correction("已为你整理了以下调整建议，供参考。", {}) is None
-    assert visible_claim_correction("已为你整理了以下修改建议：", {}) is None
+    # 最后写入失败但无未消解目标：仅追加最后一次失败说明。
+    failed = visible_claim_correction("报告已生成。", {"write_status": "failed"})
+    assert failed is not None and "最后一次行程修改未保存成功" in failed
+    mixed = visible_claim_correction(
+        "行程已保存，但报告生成失败。", {"write_status": "failed"})
+    assert mixed is not None and "最后一次行程修改未保存成功" in mixed
+    # 成功回执/无失败目标：不追加纠正。
+    assert visible_claim_correction("行程已保存。", {
+        "write_status": "ok", "write": {"revision_id": "rev-1"}}) is None
 
 
 def test_provider_failure_after_saved_task_keeps_business_outcome():

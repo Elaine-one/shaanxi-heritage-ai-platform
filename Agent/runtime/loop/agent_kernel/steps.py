@@ -1863,8 +1863,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         if (view["content"] and not projected and not planning_wait_pending
                 and (task is None or view["request_interaction"])
                 and not (truncated and (planning_active or task))):
-            # 模型正文声称已保存/已修改但本 Run 没有对应成功回执时，追加
-            # 确定性事实说明（不替换模型有用回答，不虚构改动细节）。
+            # 真实行程编辑回执存在未消解失败/最后一次写入失败时，追加
+            # 事实说明（不解析模型措辞，不替换模型回答，不虚构改动细节）。
             content_for_visible = view["content"]
             if task is None and (planning_active or state.get("working_receipts")):
                 receipts = state.get("working_receipts")
