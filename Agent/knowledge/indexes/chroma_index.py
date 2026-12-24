@@ -16,8 +16,13 @@ from Agent.knowledge.indexes.vector_index import ChunkHit
 
 __all__ = ["LEGACY_CHROMA_DIR", "ChromaVectorIndex"]
 
+#: Agent 包根锚点：本文件位于 ``Agent/knowledge/indexes/`` 下，
+#: ``parents[2]`` 即 ``Agent/``。目录迁移时须同步核对该深度——
+#: test_chroma_legacy_isolation 以独立锚比对兜底（不引用本常量）。
+_AGENT_ROOT = Path(__file__).resolve().parents[2]
+
 #: 旧系统 Chroma 的存档目录（唯一隔离基准，不得读取、写入或复用）。
-LEGACY_CHROMA_DIR = Path(__file__).resolve().parents[1] / "data" / "legacy" / "chromadb"
+LEGACY_CHROMA_DIR = _AGENT_ROOT / "data" / "legacy" / "chromadb"
 
 
 def _assert_isolated(resolved: Path) -> None:
