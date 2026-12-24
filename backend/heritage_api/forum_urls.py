@@ -19,7 +19,7 @@ def forum_root(request):
     提供论坛所有可用端点的列表
     """
     return Response({
-        'message': '陕西非遗AI平台 - 论坛API',
+        'message': '陕西非物质文化遗产展示平台 - 论坛API',
         'endpoints': {
             'posts': request.build_absolute_uri('posts/'),
             'tags': request.build_absolute_uri('tags/'),

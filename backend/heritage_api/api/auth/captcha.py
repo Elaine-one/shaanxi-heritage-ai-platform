@@ -26,7 +26,7 @@ def get_csrf_token(request):
     csrf_token = get_token(request)
     return Response({
         'csrfToken': csrf_token,
-        'message': 'CSRF cookie set'
+        'message': 'CSRF cookie 已设置'
     })
 
 

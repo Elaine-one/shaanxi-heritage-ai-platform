@@ -174,38 +174,38 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
         user = request.user
         heritage_id = request.data.get('heritage_id')
         if not heritage_id:
-            return Response({'error': 'heritage_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             heritage = Heritage.objects.get(id=heritage_id)
         except Heritage.DoesNotExist:
-            return Response({'error': 'Heritage not found'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': '非遗项目不存在'}, status=status.HTTP_404_NOT_FOUND)
 
         favorite, created = UserFavorite.objects.get_or_create(user=user, heritage=heritage)
         if created:
             serializer = self.get_serializer(favorite)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         else:
-            return Response({'message': 'Already favorited'}, status=status.HTTP_200_OK)
+            return Response({'message': '已收藏'}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'], url_path='remove')
     def remove_favorite(self, request):
         user = request.user
         heritage_id = request.data.get('heritage_id')
         if not heritage_id:
-            return Response({'error': 'heritage_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             favorite = UserFavorite.objects.get(user=user, heritage_id=heritage_id)
             favorite.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
         except UserFavorite.DoesNotExist:
-            return Response({'error': 'Favorite not found'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': '收藏不存在'}, status=status.HTTP_404_NOT_FOUND)
 
     @action(detail=False, methods=['get'], url_path='check')
     def check_favorite(self, request):
         user = request.user
         heritage_id = request.query_params.get('heritage_id')
         if not heritage_id:
-            return Response({'error': 'heritage_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         
         is_favorited = UserFavorite.objects.filter(user=user, heritage_id=heritage_id).exists()
         return Response({'is_favorited': is_favorited}, status=status.HTTP_200_OK)
@@ -248,7 +248,6 @@ class NewsViewSet(viewsets.ModelViewSet):
                     query=search,
                     queryset=queryset
                 )
-                logger.debug(f"新闻搜索: '{search}', 结果数量: {queryset.count()}")
             except Exception as e:
                 logger.error(f"新闻搜索失败: {e}")
                 # 降级到原始搜索方式
@@ -356,7 +355,6 @@ class PolicyViewSet(viewsets.ModelViewSet):
                     query=search,
                     queryset=queryset
                 )
-                logger.debug(f"政策搜索: '{search}', 结果数量: {queryset.count()}")
             except Exception as e:
                 logger.error(f"政策搜索失败: {e}")
                 # 降级到原始搜索方式
@@ -444,7 +442,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def search_suggestions(self, request):
-        """获取政策搜索建议（与 NewsViewSet 对称，前端输入防抖建议下拉）"""
+        """获取政策搜索建议（与 NewsViewSet 对称）"""
         query = request.query_params.get('q', '').strip()
         if not query or len(query) < 2:
             return Response([])

@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """论坛用户域视图：关注/用户搜索/活跃用户/我的列表/通知。"""
+import logging
+
 from django.contrib.auth.models import User
 from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404
@@ -12,6 +14,8 @@ from ...models.forum import ForumComment, ForumPost, ForumPostFavorite, ForumUse
 from ...serializers.forum import ForumPostListSerializer
 from ...services import counters
 from .posts import ForumPagination
+
+logger = logging.getLogger(__name__)
 
 
 @api_view(['GET'])
@@ -126,7 +130,9 @@ def active_users(request):
         try:
             profile = user.profile
             avatar_url = profile.avatar.url if profile.avatar else None
-        except Exception:
+        except Exception as e:
+            # 无头像属正常情况（profile 不存在）；其余异常记 warning 避免静默吞掉
+            logger.warning("获取用户头像失败: user_id=%s, %s: %s", user.id, type(e).__name__, e)
             avatar_url = None
 
         user_data.append({
@@ -187,8 +193,11 @@ def user_favorites(request):
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def user_notifications(request):
-    """获取用户通知"""
-    # 当前通知源：用户帖子的新评论。
+    """获取用户通知。
+
+    通知源目前仅包含用户帖子的新评论（不含点赞、关注等其他事件）；
+    返回最近至多 20 条的裸列表，无分页元信息。
+    """
     user_posts = ForumPost.objects.filter(author=request.user)
 
     recent_comments = ForumComment.objects.filter(

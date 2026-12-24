@@ -413,7 +413,7 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
         user = request.user
         creation_id = _positive_int(request.data.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             creation = _visible_creations(request.user).get(id=creation_id)
@@ -445,7 +445,7 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
         """检查是否已点赞"""
         creation_id = _positive_int(request.query_params.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         is_liked = CreationLike.objects.filter(user=request.user, creation_id=creation_id).exists()
         return Response({'liked': is_liked})
 
@@ -497,7 +497,7 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
         """创建评论；评论数原子递增，父评论须属于同一创作。"""
         creation_id = _positive_int(request.data.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
@@ -591,7 +591,7 @@ class CreationViewHistoryViewSet(viewsets.ModelViewSet):
         """记录创作浏览（更新已有记录的最后浏览时间）"""
         creation_id = _positive_int(request.data.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
@@ -639,7 +639,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         """切换收藏状态"""
         creation_id = _positive_int(request.data.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             creation = _visible_creations(request.user).get(id=creation_id)
         except UserCreation.DoesNotExist:
@@ -663,7 +663,7 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         """检查是否已收藏"""
         creation_id = _positive_int(request.query_params.get('creation_id'))
         if creation_id is None:
-            return Response({'error': 'creation_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
         is_favorited = CreationFavorite.objects.filter(
             user=request.user, creation_id=creation_id).exists()
         return Response({'favorited': is_favorited})
