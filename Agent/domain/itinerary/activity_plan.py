@@ -1,7 +1,7 @@
-"""Immutable working itinerary; activities are the only writable schedule.
+"""不可变工作行程：活动序列是唯一可写排期。
 
-Provider measurements enter through verified observations, never through model
-proposals. Position and return-day projections are derived from this sequence.
+供方测量只能经已核实的观察进入，绝不来自模型提议；位置与返程日
+投影均由该序列推导。
 """
 from __future__ import annotations
 

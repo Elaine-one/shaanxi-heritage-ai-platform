@@ -380,8 +380,8 @@ def _planning_stop_clause(state: Mapping[str, Any]) -> str:
         if state.get("planning_has_revision"):
             return (f"这轮有 {count} 处修改没有保存成功，此前已保存的内容不受影响；"
                     "继续后请按提示逐处修正。")
-        # 从未保存过任何工作稿时不能说“此前已保存的内容不受影响”（历史
-        # 48d041a9：两天行程首次保存失败后停止，实际上没有任何已保存内容）。
+        # 从未保存过任何工作稿时不能说“此前已保存的内容不受影响”：首次保存
+        # 失败后停止的会话（如两天行程首轮保存失败）没有任何已保存内容。
         return (f"这轮有 {count} 处修改没有保存成功，当前还没有已保存的行程安排；"
                 "继续后请按提示逐处修正。")
     if state_kind == "has_revision":

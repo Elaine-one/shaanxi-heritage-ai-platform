@@ -1,3 +1,8 @@
+"""网络研究的观察契约：搜索命中、搜索观察结果与检索/抓取方协议。
+
+只有数据契约，不拥有网络访问实现；接入方按协议注入 provider。
+"""
+
 from dataclasses import dataclass
 from typing import Literal, Protocol
 

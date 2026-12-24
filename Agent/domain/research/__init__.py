@@ -1,1 +1,1 @@
-"""Source observations and retrieval contracts; no network ownership."""
+"""来源观测与检索契约；不拥有网络访问实现。"""

@@ -12,7 +12,7 @@
 | ``index_provenance`` | 只读输出已发布索引的溯源 JSON |
 | ``download_model`` | 下载本地嵌入模型 |
 
-运行留痕共用模块已归位到 ``Agent/observability/ops_log.py``（``Agent/logs/ops/*.jsonl``）。
+运行留痕共用模块在 ``Agent/observability/ops_log.py``（``Agent/logs/ops/*.jsonl``）。
 
 约定：同步/清理/导入类命令默认只读预览，写入须显式 ``--apply``；
 ``download_model`` 与 ``index_provenance`` 为显式输出工具。命令不读取除

@@ -1,4 +1,4 @@
-"""Owner-scoped read model for immutable working revisions."""
+"""按 owner 隔离的只读模型：不可变工作稿修订的读取视图。"""
 from typing import Mapping
 
 from Agent.core.contracts import ErrorCode

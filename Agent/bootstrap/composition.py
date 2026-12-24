@@ -509,7 +509,7 @@ def build_canonical_persistent_composition(
  ``UserFavoritesProvider`` 协议；生产 = ``DjangoFavoritesProvider``）。
  ``None`` 时规划端点 fail-closed（固定 503），不伪造收藏能力。草稿
  仓储始终随持久化组件装配（``planning_repo``）。
- - ``travel_generation``（-E）：旅行地图提供方能力包（含 ``geocoding``
+ - ``travel_generation``：旅行地图提供方能力包（含 ``geocoding``
  出发地解析、``poi``/``mcp_client`` 地图检索等，均由调用方基于既有
  env 配置显式装配——本组合根不因 env 存在自动启用）。``None`` = 地图
  能力未装配，行程规划仍由主 Agent 经工作稿工具承担（不依赖本包）。
@@ -548,8 +548,8 @@ def build_canonical_persistent_composition(
         executor = ReplayToolExecutor(
             executor, JsonlRecording(replay_path).read_all())
     else:
-        # Run 内结果复用（：同一地图查询换三种写法查了 3 次，
-        # 48 次工具调用耗尽 409,600 token 预算）。record/replay 模式不启用：
+        # Run 内结果复用：同一地图查询换三种写法查了 3 次、共 48 次工具
+        # 调用耗尽 409,600 token 预算的真实案例。record/replay 模式不启用：
         # 回放要求每次都命中录制序列，缓存会打乱。
         from Agent.runtime.tooling.tool_cache import CachingToolExecutor
         executor = CachingToolExecutor(executor, catalog=resolved_tool_catalog)

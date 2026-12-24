@@ -534,7 +534,7 @@ def _nudge_used(state: Mapping[str, Any], kind: str) -> bool:
 
 #: 续跑/收尾的墙钟预留（与 deadline_nudge 同一口径，30–90s）：模型单步延迟
 #: 实测 30–100s，剩余不足该预留时再续跑只会被 deadline 截断并丢失已经保存
-#: 的成果/终答（dc2e0079：剩余 <40s 仍续两步，最后一步被墙钟杀死）。
+#: 的成果/终答（曾观测到剩余 <40s 仍续两步、最后一步被墙钟杀死的丢失案例）。
 def _continuation_reserve_seconds(rt) -> float:
     wall = float(getattr(getattr(rt, "limits", None), "wall_clock_deadline_seconds", 0) or 0)
     if wall <= 0:
@@ -703,10 +703,6 @@ class AgentStepsMiddleware(AgentMiddleware):
     """执行步进（模型前结算/装配 + 模型后投影/分支）。"""
 
     name = "agent_steps"
-
-    # ──────────────────────────────────────────────────────────────────
-    # before_model
-    # ──────────────────────────────────────────────────────────────────
 
     async def abefore_model(self, state, runtime):
         ctx: KernelContext = runtime.context
@@ -1322,10 +1318,6 @@ class AgentStepsMiddleware(AgentMiddleware):
         return {**policy, "conversation_context_checkpoint": _jsonable(checkpoint),
                 "total_tokens": total + tokens, "model_steps": steps + extra_steps}
 
-    # ──────────────────────────────────────────────────────────────────
-    # wrap_model_call
-    # ──────────────────────────────────────────────────────────────────
-
     async def awrap_model_call(self, request, handler):
         from langchain.agents.middleware.types import ExtendedModelResponse
 
@@ -1769,10 +1761,6 @@ class AgentStepsMiddleware(AgentMiddleware):
             model_response=result,
             command=Command(update=model_step_update),
         )
-
-    # ──────────────────────────────────────────────────────────────────
-    # after_model
-    # ──────────────────────────────────────────────────────────────────
 
     async def aafter_model(self, state, runtime):
         """模型后投影/分支 + 归档尾同步。

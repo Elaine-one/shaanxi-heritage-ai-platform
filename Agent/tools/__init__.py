@@ -19,7 +19,7 @@ from Agent.runtime.tooling.tools import AsyncTool
 
 @dataclass(frozen=True)
 class ReadToolBundle:
-    """Descriptors and implementations assembled from the same read capabilities."""
+    """从同一份读取能力装配出的描述符与实现。"""
 
     descriptors: tuple[ToolDescriptor, ...] = ()
     tools: tuple[AsyncTool, ...] = ()

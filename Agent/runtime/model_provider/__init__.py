@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""封装供应方配置、模型请求以及 OpenAI 兼容协议。
+"""封装供应方配置、模型请求以及 OpenAI 兼容 / Responses 两种协议。
 
 Transport 处理 HTTP 和流帧，provider 把供应方响应转换为受控的结果。
 ProviderRuntimeModel 根据上下文、已配对的工具历史和允许的工具构造请求，
