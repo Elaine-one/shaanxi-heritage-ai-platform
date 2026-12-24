@@ -44,7 +44,8 @@ if __name__ == "__main__":
     
     parser = argparse.ArgumentParser(description="下载嵌入模型")
     parser.add_argument("--model", default="BAAI/bge-small-zh", help="模型名称")
-    parser.add_argument("--save-dir", default=None, help="保存目录")
+    parser.add_argument("--save-dir", default=None,
+                        help="保存目录；缺省为 Agent/data/models/<模型名末段>")
     
     args = parser.parse_args()
     

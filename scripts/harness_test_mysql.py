@@ -92,10 +92,16 @@ def stop(root: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("start", "stop"))
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--mysqld", type=Path)
-    parser.add_argument("--port", type=int, default=33307)
+    parser.add_argument("action", choices=("start", "stop"),
+                        help="start：初始化并启动隔离实例，生成 test.env 与管理员凭据；"
+                             "stop：校验实例身份后安全关停（数据目录保留，供迁移/恢复检查）")
+    parser.add_argument("--root", type=Path, required=True,
+                        help="实例根目录，存放数据目录、日志、test.env 与 admin.json；"
+                             "start 时必须是不存在的新目录")
+    parser.add_argument("--mysqld", type=Path,
+                        help="mysqld 可执行文件路径（仅 start 需要）")
+    parser.add_argument("--port", type=int, default=33307,
+                        help="监听端口，仅绑定 127.0.0.1（默认 33307）")
     options = parser.parse_args()
     if options.action == "start":
         if not options.mysqld or not options.mysqld.is_file():
