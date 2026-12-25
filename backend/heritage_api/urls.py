@@ -12,7 +12,9 @@ from .api.auth.account import (
 )
 from .api.auth.password_reset import request_password_reset, reset_password
 from .api.auth.captcha import get_csrf_token, generate_captcha_view, verify_captcha
-from .api.user import UserProfileViewSet, UserAnalyticsView, UserStatsView
+from .api.user import (
+    UserProfileViewSet, UserAnalyticsView, UserDataExportView, UserStatsView,
+)
 from .api.history import UserHistoryViewSet
 from .api.agent_auth import agent_favorites_allowlist, verify_agent_identity
 from .api.canonical_proxy import proxy_canonical_request
@@ -66,7 +68,7 @@ class ChineseDefaultRouter(DefaultRouter):
                 ret['创作收藏'] = request.build_absolute_uri('creation-favorites/')
                 
                 # 用户相关
-                ret['用户资料'] = request.build_absolute_uri('profile/')
+                ret['用户资料'] = request.build_absolute_uri('profile/me/')
                 ret['用户统计'] = request.build_absolute_uri('user/stats/')
                 
                 # 认证相关
@@ -104,8 +106,7 @@ router.register(r'creation-comments', CreationCommentViewSet, basename='creation
 router.register(r'creation-history', CreationViewHistoryViewSet, basename='creationhistory')
 router.register(r'creation-favorites', CreationFavoriteViewSet, basename='creationfavorite')
 
-# 用户相关
-router.register(r'profile', UserProfileViewSet, basename='userprofile')
+# 用户资料由下方显式动作路由承接，不再注册通用 ModelViewSet 增删改查。
 
 
 def retired_agent_endpoint(request, path=""):
@@ -143,12 +144,17 @@ urlpatterns = [
     path('auth/captcha/generate/', generate_captcha_view, name='generate-captcha'),
     path('auth/captcha/verify/', verify_captcha, name='verify-captcha'),
     
-    # 用户相关
+    # 用户相关：每条路径只接受其语义对应的方法
     path('analytics/', UserAnalyticsView.as_view(), name='user-analytics'),
-    path('export-data/', UserAnalyticsView.as_view(), name='export-user-data'),
-    path('delete-account/', UserAnalyticsView.as_view(), name='delete-user-account'),
-    path('clear-avatar/', UserProfileViewSet.as_view({'post': 'clear_avatar'}), name='clear-avatar'),
+    path('export-data/', UserDataExportView.as_view(), name='export-user-data'),
     path('user/stats/', UserStatsView.as_view(), name='user-stats'),
+    path('profile/me/', UserProfileViewSet.as_view({'get': 'me'}), name='profile-me'),
+    path('profile/update_profile/',
+         UserProfileViewSet.as_view({'patch': 'update_profile'}), name='profile-update'),
+    path('profile/upload-avatar/',
+         UserProfileViewSet.as_view({'post': 'upload_avatar'}), name='profile-upload-avatar'),
+    path('profile/clear-avatar/',
+         UserProfileViewSet.as_view({'post': 'clear_avatar'}), name='profile-clear-avatar'),
     
     path('forum/', include('heritage_api.forum_urls')),
 

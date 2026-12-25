@@ -1,11 +1,7 @@
 # -*- coding: utf-8 -*-
 """论坛帖子/评论/标签/统计与上传视图。"""
 import logging
-import mimetypes
-import uuid
 
-from django.core.files.base import ContentFile
-from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
@@ -21,6 +17,7 @@ from ...serializers.forum import (
     ForumPostListSerializer, ForumTagSerializer, ForumUserStatsSerializer,
 )
 from ...services import counters
+from ...validators import validate_forum_image_upload
 
 logger = logging.getLogger(__name__)
 
@@ -179,52 +176,17 @@ class ForumUserStatsListView(generics.ListAPIView):
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def upload_image(request):
-    """上传图片"""
+    """上传图片：校验真实解码格式/像素/大小并重编码，服务端命名。"""
     if 'image' not in request.FILES:
-        return Response(
-            {'error': '没有上传文件'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
+        return Response({'error': '没有上传文件'}, status=status.HTTP_400_BAD_REQUEST)
     image_file = request.FILES['image']
-
-    # 验证文件类型
-    allowed_types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-    if image_file.content_type not in allowed_types:
-        return Response(
-            {'error': '不支持的文件类型'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    # 验证文件大小（5MB限制）
-    if image_file.size > 5 * 1024 * 1024:
-        return Response(
-            {'error': '文件大小不能超过5MB'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
     try:
-        content_type = image_file.content_type
-        ext = mimetypes.guess_extension(content_type)
-        if not ext or ext.lower() not in ('.jpg', '.jpeg', '.png', '.gif', '.webp'):
-            ext = '.jpg'
-        if ext.lower() == '.jpeg':
-            ext = '.jpg'
-
-        filename = f"forum_images/{uuid.uuid4()}{ext}"
-
-        # 保存文件
-        file_path = default_storage.save(filename, ContentFile(image_file.read()))
-        file_url = request.build_absolute_uri(default_storage.url(file_path))
-
-        return Response({
-            'url': file_url,
-            'filename': filename
-        })
-
+        stored_path = validate_forum_image_upload(image_file)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception:
         logger.exception("论坛图片上传失败")
-        return Response(
-            {'error': '文件上传失败'},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+        return Response({'error': '文件上传失败'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    from django.core.files.storage import default_storage
+    file_url = request.build_absolute_uri(default_storage.url(stored_path))
+    return Response({'url': file_url, 'filename': stored_path})

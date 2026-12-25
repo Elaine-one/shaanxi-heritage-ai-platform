@@ -145,8 +145,8 @@ test('favorite feedback uses the existing favorited response contract', async ()
     manager.showSuccess = () => {};
     manager.showError = message => assert.fail(message);
     context.fetch = async (url, options) => {
-        assert.equal(url, '/api/creation-favorites/toggle/');
-        assert.deepEqual(JSON.parse(options.body), { creation_id: 3 });
+        assert.equal(url, '/api/creation-favorites/set/');
+        assert.deepEqual(JSON.parse(options.body), { creation_id: 3, favorited: true });
         return { ok: true, json: async () => ({ favorited: true }) };
     };
     await manager.handleCollect(3);

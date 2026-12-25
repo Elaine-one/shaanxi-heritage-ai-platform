@@ -8,13 +8,19 @@ like_count/comment_count 在本文件与 ``api.creation`` 内以 ``F()`` 原子
 仅承担论坛域计数。
 """
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
+from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import F
+from django.utils import timezone
 
 from ..models.creation import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite,
 )
 from ..utils import format_datetime
+from ..services.visibility import visible_creations
+from ..validators import reencode_image_upload
 from .fields import StrictPositiveIDRelatedField, StrictPositiveIntIDField
 from .user import PublicUserSerializer
 
@@ -102,55 +108,70 @@ class UserCreationSerializer(serializers.ModelSerializer):
         return None
 
     def create(self, validated_data):
-        """创建创作，处理文件重命名"""
-        # 处理从视图传递的额外参数（如user）
-        # 这些参数不会在validated_data中，但可以通过self.context获取
+        """创建创作：图片类型强制真实解码重编码，其余类型校验扩展名/大小。"""
+        import uuid
+
         request = self.context.get('request')
         if request and request.user:
             validated_data['author'] = request.user
-
-        # 未指定状态时仍自动发布；尊重创作者明确选择的草稿状态。
         validated_data['status'] = 'draft' if validated_data.get('status') == 'draft' else 'published'
+        creation_type = validated_data.get('type', 'article')
+        allowed_extensions = {
+            'video': ['mp4', 'avi', 'mov'],
+            'photo': ['jpg', 'jpeg', 'png', 'gif'],
+            'music': ['mp3', 'wav'],
+        }
 
-        # 处理文件重命名
-        if 'media_file' in validated_data and validated_data['media_file']:
+        thumbnail = validated_data.pop('thumbnail', None)
+        if thumbnail:
+            try:
+                data, ext = reencode_image_upload(
+                    thumbnail,
+                    allowed_extensions={'jpg', 'jpeg', 'png', 'webp'},
+                    allowed_formats={'JPEG', 'PNG', 'WEBP'},
+                    max_bytes=5 * 1024 * 1024,
+                    max_pixels=4096 * 4096,
+                    keep_animation=False,
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({'thumbnail': str(exc)}) from exc
+            validated_data['thumbnail'] = ContentFile(
+                data, name=f"{uuid.uuid4().hex}.{ext}")
+
+        if validated_data.get('media_file'):
             media_file = validated_data['media_file']
-
-            # 验证文件大小（50MB限制）
             if hasattr(media_file, 'size') and media_file.size > 50 * 1024 * 1024:
                 raise serializers.ValidationError('文件大小不能超过50MB')
-
-            # 验证文件类型
-            allowed_extensions = {
-                'video': ['mp4', 'avi', 'mov'],
-                'photo': ['jpg', 'jpeg', 'png', 'gif'],
-                'music': ['mp3', 'wav']
-            }
-
-            # 根据创作类型确定允许的文件扩展名
-            creation_type = validated_data.get('type', 'article')
             if creation_type in allowed_extensions:
                 file_extension = media_file.name.split('.')[-1].lower()
                 if file_extension not in allowed_extensions[creation_type]:
                     raise serializers.ValidationError(
-                        f'不支持的文件格式。{creation_type}类型支持: {", ".join(allowed_extensions[creation_type])}'
+                        f'不支持的文件格式。{creation_type}类型支持: '
+                        f'{", ".join(allowed_extensions[creation_type])}'
                     )
+            if creation_type == 'photo':
+                try:
+                    data, ext = reencode_image_upload(
+                        media_file,
+                        allowed_extensions={'jpg', 'jpeg', 'png', 'gif'},
+                        allowed_formats={'JPEG', 'PNG', 'GIF'},
+                        max_bytes=50 * 1024 * 1024,
+                        max_pixels=4096 * 4096,
+                        keep_animation=True,
+                        max_size_label='50MB',
+                    )
+                except ValueError as exc:
+                    raise serializers.ValidationError({'media_file': str(exc)}) from exc
+                validated_data['media_file'] = ContentFile(
+                    data, name=f"{uuid.uuid4().hex}.{ext}")
+            else:
+                user_id = request.user.id if request and request.user else 0
+                timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+                file_extension = media_file.name.split('.')[-1].lower()
+                media_file.name = (
+                    f"{user_id}_{timestamp}_{str(uuid.uuid4())[:8]}.{file_extension}")
 
-            # 生成唯一文件名：用户ID_时间戳_随机数.扩展名
-            import uuid
-            from django.utils import timezone
-
-            user_id = request.user.id if request and request.user else 0
-            timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-            random_str = str(uuid.uuid4())[:8]
-            file_extension = media_file.name.split('.')[-1].lower()
-
-            new_filename = f"{user_id}_{timestamp}_{random_str}.{file_extension}"
-            media_file.name = new_filename
-
-        creation = UserCreation.objects.create(**validated_data)
-
-        return creation
+        return UserCreation.objects.create(**validated_data)
 
     def update(self, instance, validated_data):
         """更新创作"""
@@ -191,10 +212,14 @@ class CreationLikeSerializer(serializers.ModelSerializer):
             # 为防御性兜底，直调序列化器时不落半截数据。
             raise serializers.ValidationError('缺少点赞用户')
         creation_id = validated_data.pop('creation_id')
-        creation = UserCreation.objects.get(id=creation_id)
-        like, _created = CreationLike.objects.get_or_create(user=user, creation=creation)
-        if _created:
-            UserCreation.objects.filter(pk=creation.pk).update(like_count=F('like_count') + 1)
+        creation = visible_creations(user).filter(id=creation_id).first()
+        if creation is None:
+            raise NotFound('创作不存在')
+        with transaction.atomic():
+            locked = UserCreation.objects.select_for_update().get(pk=creation.pk)
+            like, created = CreationLike.objects.get_or_create(user=user, creation=locked)
+            if created:
+                UserCreation.objects.filter(pk=locked.pk).update(like_count=F('like_count') + 1)
         return like
 
 
@@ -230,6 +255,16 @@ class CreationCommentSerializer(serializers.ModelSerializer):
             return PublicUserSerializer(parent.user, context=self.context).data
         return None
 
+    def validate_parent_comment(self, value):
+        """禁止更新评论时把父评论改到其他作品或指向自身。"""
+        if value is None or self.instance is None:
+            return value
+        if value.pk == self.instance.pk:
+            raise serializers.ValidationError('评论不能回复自身')
+        if value.creation_id != self.instance.creation_id:
+            raise serializers.ValidationError('父评论不属于该创作')
+        return value
+
     def create(self, validated_data):
         # 视图已经通过serializer.save(user=self.request.user, creation=creation)传入了user和creation
         comment = CreationComment.objects.create(**validated_data)
@@ -240,7 +275,7 @@ class CreationViewHistorySerializer(serializers.ModelSerializer):
     """创作浏览历史序列化器"""
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
-    user_id = StrictPositiveIntIDField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True, required=False)
     creation_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
@@ -249,17 +284,25 @@ class CreationViewHistorySerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'creation', 'viewed_at']
 
     def create(self, validated_data):
-        # 从视图中获取用户和创作实例，而不是从validated_data中
-        # 因为视图已经通过serializer.save(user=self.request.user)传入了user
-        creation_id = validated_data.pop('creation_id', None)
-        validated_data.pop('user_id', None)  # 移除user_id，因为user来自视图
-
-        if creation_id:
-            creation = UserCreation.objects.get(id=creation_id)
-            validated_data['creation'] = creation
-
-        # user已经在validated_data中（来自视图），不需要额外处理
-        view_history = CreationViewHistory.objects.create(**validated_data)
+        user = validated_data.pop('user', None)
+        if user is None:
+            request = self.context.get('request')
+            user = request.user if request is not None else None
+        explicit_user_id = validated_data.pop('user_id', None)
+        if explicit_user_id is not None and (user is None or explicit_user_id != user.id):
+            raise serializers.ValidationError('不能为其他用户记录浏览历史')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            raise serializers.ValidationError('缺少浏览用户')
+        creation_id = validated_data.pop('creation_id')
+        creation = visible_creations(user).filter(id=creation_id).first()
+        if creation is None:
+            raise NotFound('创作不存在')
+        view_history, created = CreationViewHistory.objects.get_or_create(
+            user=user, creation=creation)
+        if not created:
+            CreationViewHistory.objects.filter(pk=view_history.pk).update(
+                viewed_at=timezone.now())
+            view_history.refresh_from_db(fields=['viewed_at'])
         return view_history
 
 
@@ -267,7 +310,7 @@ class CreationFavoriteSerializer(serializers.ModelSerializer):
     """创作收藏序列化器"""
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
-    user_id = StrictPositiveIntIDField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True, required=False)
     creation_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
@@ -276,15 +319,19 @@ class CreationFavoriteSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'creation', 'created_at']
 
     def create(self, validated_data):
-        # 从视图中获取用户和创作实例，而不是从validated_data中
-        # 因为视图已经通过serializer.save(user=self.request.user)传入了user
-        creation_id = validated_data.pop('creation_id', None)
-        validated_data.pop('user_id', None)  # 移除user_id，因为user来自视图
-
-        if creation_id:
-            creation = UserCreation.objects.get(id=creation_id)
-            validated_data['creation'] = creation
-
-        # user已经在validated_data中（来自视图），不需要额外处理
-        favorite = CreationFavorite.objects.create(**validated_data)
+        user = validated_data.pop('user', None)
+        if user is None:
+            request = self.context.get('request')
+            user = request.user if request is not None else None
+        explicit_user_id = validated_data.pop('user_id', None)
+        if explicit_user_id is not None and (user is None or explicit_user_id != user.id):
+            raise serializers.ValidationError('不能为其他用户收藏')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            raise serializers.ValidationError('缺少收藏用户')
+        creation_id = validated_data.pop('creation_id')
+        creation = visible_creations(user).filter(id=creation_id).first()
+        if creation is None:
+            raise NotFound('创作不存在')
+        favorite, _created = CreationFavorite.objects.get_or_create(
+            user=user, creation=creation)
         return favorite

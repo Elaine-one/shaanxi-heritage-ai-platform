@@ -6,6 +6,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
         fields = ['avatar', 'bio', 'display_name']
+        # 头像只经 upload-avatar/clear-avatar 改变，资料 PATCH 不得伪造路径。
+        read_only_fields = ['avatar']
 
 class UserAccountSerializer(serializers.ModelSerializer):
     """当前账号序列化器（含邮箱等账号字段，仅本人资料接口使用）。"""

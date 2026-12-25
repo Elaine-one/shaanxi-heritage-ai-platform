@@ -100,29 +100,29 @@ document.addEventListener('DOMContentLoaded', async function() {
             // 创建文件输入元素
             const fileInput = document.createElement('input');
             fileInput.type = 'file';
-            fileInput.accept = 'image/*';
+            fileInput.accept = 'image/jpeg,image/png,image/webp';
             
             // 监听文件选择事件
             fileInput.addEventListener('change', function(e) {
                 if (this.files && this.files[0]) {
                     const file = this.files[0];
-                    
-                    // 检查文件类型
-                    if (!file.type.match('image.*')) {
+                    const allowed = /\.(jpe?g|png|webp)$/i.test(file.name || '');
+                    // 检查文件类型（以扩展名与后端真实解码双重校验）
+                    if (!allowed) {
                         if (typeof NotificationManager !== 'undefined') {
-                            NotificationManager.error('请选择图片文件');
+                            NotificationManager.error('头像仅支持 JPG、PNG 或 WebP 图片');
                         } else {
-                            alert('请选择图片文件');
+                            alert('头像仅支持 JPG、PNG 或 WebP 图片');
                         }
                         return;
                     }
                     
-                    // 检查文件大小（限制为2MB）
-                    if (file.size > 2 * 1024 * 1024) {
+                    // 检查文件大小（与后端一致：5MB）
+                    if (file.size > 5 * 1024 * 1024) {
                         if (typeof NotificationManager !== 'undefined') {
-                            NotificationManager.error('图片大小不能超过2MB');
+                            NotificationManager.error('头像文件不能超过5MB');
                         } else {
-                            alert('图片大小不能超过2MB');
+                            alert('头像文件不能超过5MB');
                         }
                         return;
                     }

@@ -1,6 +1,6 @@
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 from ..models import Heritage, UserFavorite, UserHistory, News, Policy
-from django.contrib.auth.models import User
 from ..utils import format_datetime
 from .fields import StrictPositiveIntIDField
 from .user import PublicUserSerializer
@@ -49,13 +49,22 @@ class UserFavoriteSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'heritage', 'created_at']
 
     def create(self, validated_data):
-        # 视图 perform_create 会传入请求用户；兼容显式 user_id 的旧调用。
+        # 身份以 request.user 为唯一权威；显式他人 user_id 一律拒绝。
         user = validated_data.pop('user', None)
-        user_id = validated_data.pop('user_id', None)
         if user is None:
-            user = User.objects.get(id=user_id)
-        heritage = Heritage.objects.get(id=validated_data.pop('heritage_id'))
-        return UserFavorite.objects.create(user=user, heritage=heritage, **validated_data)
+            request = self.context.get('request')
+            user = request.user if request is not None else None
+        explicit_user_id = validated_data.pop('user_id', None)
+        if explicit_user_id is not None and (user is None or explicit_user_id != user.id):
+            raise serializers.ValidationError('不能为其他用户收藏')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            raise serializers.ValidationError('缺少收藏用户')
+        heritage = Heritage.objects.filter(id=validated_data.pop('heritage_id')).first()
+        if heritage is None:
+            raise NotFound('非遗项目不存在')
+        favorite, _created = UserFavorite.objects.get_or_create(
+            user=user, heritage=heritage, defaults=validated_data)
+        return favorite
 
 
 class NewsSerializer(serializers.ModelSerializer):
@@ -91,7 +100,7 @@ class UserHistorySerializer(serializers.ModelSerializer):
     """用户浏览历史序列化器"""
     user = PublicUserSerializer(read_only=True)
     heritage = HeritageSerializer(read_only=True)
-    user_id = StrictPositiveIntIDField(write_only=True)
+    user_id = StrictPositiveIntIDField(write_only=True, required=False)
     heritage_id = StrictPositiveIntIDField(write_only=True)
 
     class Meta:
@@ -100,17 +109,24 @@ class UserHistorySerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'heritage', 'visit_time']
 
     def create(self, validated_data):
-        # 从视图中获取用户和非遗实例，而不是从validated_data中
-        # 因为视图已经通过serializer.save(user=self.request.user)传入了user
-        heritage_id = validated_data.pop('heritage_id', None)
-        validated_data.pop('user_id', None)  # 移除user_id，因为user来自视图
-
-        if heritage_id:
-            heritage = Heritage.objects.get(id=heritage_id)
-            validated_data['heritage'] = heritage
-
-        # user已经在validated_data中（来自视图），不需要额外处理
-        history = UserHistory.objects.create(**validated_data)
+        user = validated_data.pop('user', None)
+        if user is None:
+            request = self.context.get('request')
+            user = request.user if request is not None else None
+        explicit_user_id = validated_data.pop('user_id', None)
+        if explicit_user_id is not None and (user is None or explicit_user_id != user.id):
+            raise serializers.ValidationError('不能为其他用户记录浏览历史')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            raise serializers.ValidationError('缺少浏览用户')
+        heritage = Heritage.objects.filter(id=validated_data.pop('heritage_id')).first()
+        if heritage is None:
+            raise NotFound('非遗项目不存在')
+        from django.utils import timezone
+        history, created = UserHistory.objects.get_or_create(
+            user=user, heritage=heritage)
+        if not created:
+            UserHistory.objects.filter(pk=history.pk).update(visit_time=timezone.now())
+            history.refresh_from_db(fields=['visit_time'])
         return history
 
 

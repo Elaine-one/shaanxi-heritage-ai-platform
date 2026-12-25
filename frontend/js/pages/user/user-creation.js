@@ -794,13 +794,15 @@ class UserCreation {
             }
 
 
-            const response = await fetch(`/api/creation-likes/toggle/`, {
+            const creation = this.creations.find(item => item.id === creationId);
+            const desiredLiked = !(creation && (creation.is_liked || creation.liked));
+            const response = await fetch(`/api/creation-likes/set/`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRFToken': csrfToken
                 },
-                body: JSON.stringify({ creation_id: creationId })
+                body: JSON.stringify({ creation_id: creationId, liked: desiredLiked })
             });
 
 
@@ -1642,15 +1644,16 @@ class UserCreation {
             }
             
             const creation = this.creations.find(item => item.id === creationId);
+            const desiredFavorited = !(creation && creation.is_collected);
             if (creation) creation.favoriteRevision = (creation.favoriteRevision || 0) + 1;
             const csrfToken = await this.getCSRFToken();
-            const response = await fetch(`/api/creation-favorites/toggle/`, {
+            const response = await fetch(`/api/creation-favorites/set/`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRFToken': csrfToken
                 },
-                body: JSON.stringify({ creation_id: creationId })
+                body: JSON.stringify({ creation_id: creationId, favorited: desiredFavorited })
             });
             
             if (response.ok) {

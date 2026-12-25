@@ -30,7 +30,7 @@ class ProfileSignalTests(TestCase):
         user.save(update_fields=["last_login"])
         self.assertEqual(UserProfile.objects.get(user=user).display_name, "保留显示名")
 
-    def test_legacy_clear_avatar_route_only_clears_avatar(self):
+    def test_clear_avatar_route_only_clears_avatar_and_legacy_route_retired(self):
         user = User.objects.create_user(username="avatar-user", password="test-only-pass")
         profile = UserProfile.objects.get(user=user)
         profile.avatar = "user_avatars/legacy.png"
@@ -38,11 +38,13 @@ class ProfileSignalTests(TestCase):
         client = APIClient()
         client.force_authenticate(user)
 
-        self.assertEqual(client.get("/api/clear-avatar/").status_code, 405)
-        self.assertEqual(client.delete("/api/clear-avatar/").status_code, 405)
+        # 旧无 profile 前缀路由退役，不可达；新显式动作仅 POST。
+        self.assertEqual(client.post("/api/clear-avatar/").status_code, 404)
+        self.assertEqual(client.get("/api/profile/clear-avatar/").status_code, 405)
+        self.assertEqual(client.delete("/api/profile/clear-avatar/").status_code, 405)
         self.assertTrue(User.objects.filter(pk=user.pk).exists())
 
-        response = client.post("/api/clear-avatar/")
+        response = client.post("/api/profile/clear-avatar/")
         self.assertEqual(response.status_code, 200, response.content)
         profile.refresh_from_db()
         self.assertFalse(profile.avatar)

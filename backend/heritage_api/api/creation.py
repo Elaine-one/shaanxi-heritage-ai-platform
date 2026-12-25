@@ -25,15 +25,10 @@ from ..utils import parse_positive_int_id
 logger = logging.getLogger(__name__)
 
 
-def _visible_creations(user):
-    """返回用户可见的创作：公开只读、作者可见自己的全部、staff 可见全部。"""
-    queryset = UserCreation.objects.all()
-    authenticated = bool(getattr(user, "is_authenticated", False))
-    if authenticated and (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
-        return queryset
-    if authenticated:
-        return queryset.filter(Q(status="published", is_public=True) | Q(author=user))
-    return queryset.filter(status="published", is_public=True)
+from ..services.visibility import visible_creations
+
+# 保持既有内部命名从单点规则导入，避免各调用点各写一套可见性条件。
+_visible_creations = visible_creations
 
 
 class UserCreationViewSet(viewsets.ModelViewSet):
@@ -433,6 +428,39 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
             'like_count': creation.like_count,
         })
 
+    @action(detail=False, methods=['post'], url_path='set')
+    def set_like(self, request):
+        """幂等设置点赞状态：重复请求不会反转。"""
+        user = request.user
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
+        if creation_id is None:
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
+        liked = request.data.get('liked')
+        if not isinstance(liked, bool):
+            return Response({'error': 'liked 必须为布尔值'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            creation = _visible_creations(user).get(id=creation_id)
+        except UserCreation.DoesNotExist:
+            return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
+        with transaction.atomic():
+            locked = UserCreation.objects.select_for_update().get(pk=creation.pk)
+            if liked:
+                _like, created = CreationLike.objects.get_or_create(user=user, creation=locked)
+                if created:
+                    UserCreation.objects.filter(pk=locked.pk).update(
+                        like_count=F('like_count') + 1)
+            else:
+                deleted, _ = CreationLike.objects.filter(user=user, creation=locked).delete()
+                if deleted:
+                    UserCreation.objects.filter(pk=locked.pk, like_count__gt=0).update(
+                        like_count=F('like_count') - 1)
+            locked.refresh_from_db(fields=['like_count'])
+        return Response({
+            'message': '点赞成功' if liked else '取消点赞成功',
+            'liked': liked,
+            'like_count': locked.like_count,
+        })
+
     @action(detail=False, methods=['get'], url_path='check')
     def check_like(self, request):
         """检查是否已点赞"""
@@ -517,6 +545,19 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
         comment.refresh_from_db(fields=['like_count'])
         serializer = self.get_serializer(comment)
         return Response(serializer.data)
+
+    def update(self, request, *args, **kwargs):
+        """仅评论作者可编辑，且父评论校验遵循同一可见创作口径。"""
+        comment = self.get_object()
+        if comment.user_id != request.user.id:
+            return Response({'error': '没有权限修改此评论'}, status=status.HTTP_403_FORBIDDEN)
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        comment = self.get_object()
+        if comment.user_id != request.user.id:
+            return Response({'error': '没有权限修改此评论'}, status=status.HTTP_403_FORBIDDEN)
+        return super().partial_update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         """删除评论 - 重写删除逻辑，添加权限控制"""
@@ -650,6 +691,32 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         if favorited:
             return Response({'message': '收藏成功', 'favorited': True})
         return Response({'message': '取消收藏成功', 'favorited': False})
+
+    @action(detail=False, methods=['post'], url_path='set')
+    def set_favorite(self, request):
+        """幂等设置收藏状态：重复请求不会反转。"""
+        creation_id = parse_positive_int_id(request.data.get('creation_id'))
+        if creation_id is None:
+            return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
+        favorited = request.data.get('favorited')
+        if not isinstance(favorited, bool):
+            return Response({'error': 'favorited 必须为布尔值'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            creation = _visible_creations(request.user).get(id=creation_id)
+        except UserCreation.DoesNotExist:
+            return Response({'error': '创作不存在'}, status=status.HTTP_404_NOT_FOUND)
+        with transaction.atomic():
+            locked = UserCreation.objects.select_for_update().get(pk=creation.pk)
+            if favorited:
+                CreationFavorite.objects.get_or_create(
+                    user=request.user, creation=locked)
+            else:
+                CreationFavorite.objects.filter(
+                    user=request.user, creation=locked).delete()
+        return Response({
+            'message': '收藏成功' if favorited else '取消收藏成功',
+            'favorited': favorited,
+        })
 
     @action(detail=False, methods=['get'], url_path='check')
     def check_favorite(self, request):
