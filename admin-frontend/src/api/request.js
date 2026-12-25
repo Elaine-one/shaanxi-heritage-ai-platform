@@ -47,12 +47,12 @@ request.interceptors.response.use(
       const authStore = useAuthStore()
       authStore.clearUser()
       router.push('/login')
-    } else if (status === 403) {
-      ElMessage.error('没有权限执行此操作')
-    } else if (status === 404) {
-      ElMessage.error('请求的资源不存在')
     } else if (status !== 401) {
-      ElMessage.error(message)
+      // 403/404 优先展示后端给定的安全文案（如"不能禁用当前登录账号"），
+      // 无文案时回退通用描述。
+      ElMessage.error(message || (status === 403
+        ? '没有权限执行此操作'
+        : status === 404 ? '请求的资源不存在' : '请求失败'))
     }
 
     return Promise.reject(error)

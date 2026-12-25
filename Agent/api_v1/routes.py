@@ -429,6 +429,7 @@ async def answer_knowledge_question(
     if deps.knowledge_answer is None:
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.KNOWLEDGE_DEGRADED, message="知识问答暂不可用。",
+            retryable=True,
         )
     previous_turns = tuple((turn.question, turn.answer) for turn in body.previous_turns)
     if "text/event-stream" in request.headers.get("accept", ""):

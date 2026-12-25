@@ -378,13 +378,21 @@ def _build_report_objects(env: dict[str, str]):
     不落盘，进程退出即失），仅用于本地开发与浏览器 E2E；其余取值
     fail-closed 拒绝启动，不静默降级。生产 compose 不设置该键。
     """
-    mode = (env.get("AGENT_DEV_REPORT_OBJECT_STORE") or "").strip()
+    source = env or {}
+    mode = (source.get("AGENT_DEV_REPORT_OBJECT_STORE") or "").strip()
     if not mode:
         return build_report_object_store(env)
     if mode != "inmemory":
         raise ValueError(
             "AGENT_DEV_REPORT_OBJECT_STORE 仅支持 inmemory；生产请留空并"
             "配置 MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY")
+    if any(str(source.get(k) or "").strip()
+           for k in ("MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY")):
+        # 已配置真实 MinIO 时拒绝替身：避免生产误带该键后报告对象静默退化
+        # 为进程内存储（重启丢失、多 worker 不共享）。
+        raise ValueError(
+            "AGENT_DEV_REPORT_OBJECT_STORE=inmemory 与 MINIO_* 配置互斥；"
+            "请移除该 dev 键以使用真实对象存储")
     from Agent.infrastructure.object_store import InMemoryReportObjectStore
     return InMemoryReportObjectStore()
 

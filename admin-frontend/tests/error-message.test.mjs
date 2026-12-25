@@ -15,6 +15,17 @@ test('joins serializer field error dictionaries', () => {
   )
 })
 
+test('expands DRF ListField nested index objects', () => {
+  assert.equal(
+    extractErrorMessage({ gallery_image_urls: { "0": ["请输入链接"] } }),
+    'gallery_image_urls: 0: 请输入链接'
+  )
+  assert.equal(
+    extractErrorMessage({ items: [{ title: ['必填'] }, '第二项错误'] }),
+    'items: title: 必填、第二项错误'
+  )
+})
+
 test('returns empty string for non-object or unknown payloads', () => {
   assert.equal(extractErrorMessage(null), '')
   assert.equal(extractErrorMessage('oops'), '')
