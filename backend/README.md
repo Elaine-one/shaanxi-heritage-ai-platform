@@ -20,6 +20,8 @@ Django 和 Django REST Framework 管理非遗项目、用户身份、内容发�
 
 API 鉴权使用 Django 会话与 CSRF；DRF 仅配置 `SessionAuthentication` 与页码分页，权限由各视图显式声明，没有全局默认权限类。当前未提供 OpenAPI/Swagger/ReDoc 端点，路由以本表、代码与测试为准；Agent 的 OpenAPI 文档入口见[平台架构](../docs/architecture.md#接口与协议文档)。
 
+个人资料仅提供 `/api/profile/me/`（GET）、`/api/profile/update_profile/`（PATCH）、`/api/profile/upload-avatar/` 与 `/api/profile/clear-avatar/`（POST）；历史 `/api/clear-avatar/` 与 `/api/delete-account/` 已退役，账号管理统一使用管理端禁用/启用（不提供物理删号）。`/api/analytics/` 仅 GET、`/api/export-data/` 仅 POST，错误方法返回 405 且无副作用。
+
 整站部署时，[Nginx](../docker/nginx/locations.conf) 将 `/api/v1/` 直接交给 Agent。独立开发时，[同源代理](heritage_api/api/canonical_proxy.py)通过 `CANONICAL_AGENT_SERVICE_URL` 连接 Agent。代理返回 503 时，先检查上游地址和 Agent 就绪状态。
 
 ## 本地开发

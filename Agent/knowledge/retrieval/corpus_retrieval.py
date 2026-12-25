@@ -676,7 +676,9 @@ class CorpusKnowledgeRetriever:
             return RetrievalResult(
                 evidence=(), status=EvidenceStatus.FRESH,
                 requested_mode=RetrievalMode.VECTOR, no_match=True,
-                match_status="generic" if self._catalog_is_governed else "matched",
+                # 无证据时 match_status 必须与 no_match 一致；未注入实体目录的
+                # generic 路径也不能返回 matched（否则调用方/评测误判为命中）。
+                match_status="no_match",
                 feedback="未检索到可靠的非遗资料。",
             )
         return RetrievalResult(

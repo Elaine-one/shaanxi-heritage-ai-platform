@@ -39,7 +39,7 @@ stateDiagram-v2
 状态定义在 [states.py](../../runtime/execution/states.py)。状态迁移全部走带期望状态的持久化更新；终态不可再迁移。关键约束：
 
 - **同一 Thread 同时只允许一个活动 Run**。创建 Run 时在 `runs` 表事务内检查“存在非终态 Run 或仍持有执行租约的 Run”（[run_store.py](../../infrastructure/persistence/run_store.py)），占用时返回 `THREAD_BUSY` 并附带活动 Run 标识；该约束跨进程有效。
-- **执行租约**。创建 Run 时 `execution_token` 随 `queued` 记录一并写入，同一 Thread 的占用判定同时检查非终态状态或仍存租约。租约由持有执行任务的 `finally` 释放（终态结算本身不改租约）；`resume`/`recover` 在状态原子切换时换取新租约；取消或孤儿回收仅在能证明执行站点已废弃或归属明确后回收旧租约。旧令牌无法提交状态变更。
+- **执行租约**。创建 Run 时 `execution_token` 随 `queued` 记录一并写入，同一 Thread 的占用判定同时检查非终态状态或仍存租约。租约由持有执行任务的 `finally` 释放（终态结算本身不改租约）；`resume` 在 `waiting_for_user → running` 原子切换时换取新租约，`recover` 保持 `running` 状态不变、仅在文件锁内校验执行现场后换取新租约；取消或孤儿回收仅在能证明执行站点已废弃或归属明确后回收旧租约。旧令牌无法提交状态变更。
 - **用户消息先于执行**。`start_run` 先把用户消息追加到转录，再启动后台执行任务；任一步失败都会把 Run 落为安全终态。
 - **报告任务可前置激活**。带 `report_action` 的 Run 在首个模型步之前由 TaskPolicy 建立报告操作；恢复时会重新绑定未完成操作。
 
@@ -126,7 +126,7 @@ sequenceDiagram
 ### 答案校验与幂等
 
 - HTTP 层在进入 harness 前校验答案结构（题号配对、选项合法、单选与多选约束）；校验失败返回 422 且 Run 保持 `WAITING_FOR_USER`，可重新提交。面向规划草稿的答案还会经规划侧校验并尝试同步草稿字段，草稿同步失败不阻断恢复。
-- harness 在 `acquire_resume` 的同一事务内完成 `waiting_for_user → running`、清除挂起交互、换发新租约；准入后先把用户答案追加到 MySQL Transcript，再启动恢复循环。同一 `interaction_id` 的重复提交若答案相同返回幂等结果；已被消费后再次提交不同答案返回 `INTERACTION_NOT_FOUND`。
+- harness 在 `acquire_resume` 的同一事务内完成 `waiting_for_user → running`、清除挂起交互、换发新租约；准入后先把用户答案追加到 MySQL Transcript，再在启动恢复循环之前调用准入后回调（仅此时才允许把答案落规划草稿；回调失败降级记录、不阻断恢复也不留下租约占用），最后启动恢复循环。同一 `interaction_id` 的重复提交若答案相同返回幂等结果；已被消费后再次提交不同答案返回 `INTERACTION_NOT_FOUND`。
 - 恢复后的第一个模型步（`before_model`）必须从门面注入的恢复答案读取回答，写入 `user_evidence` 与 `interaction_history`（内核不写 Transcript）；缺失时报 `CHECKPOINT_FAILURE`，不会用渲染文本猜测。答案按题目的字段作用域隔离，供后续需求校验使用（[steps.py](../../runtime/loop/agent_kernel/steps.py)）。
 - Ask 恢复会把挂起期间经过的时间加回 deadline（`_extend_deadline_over_pause`），暂停时间不计入墙钟预算，也不重置原时间预算（[support.py](../../runtime/loop/support.py)）。
 

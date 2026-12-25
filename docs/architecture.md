@@ -71,7 +71,7 @@ flowchart TB
 | 前缀 | 目标 | 说明 |
 | --- | --- | --- |
 | `/` | `/srv/frontend` | 多页静态站，`try_files` 找不到返回 404，不做 SPA 回退；HTML 不缓存 |
-| `/static/`、`/media/` | 后端静态卷、媒体目录 | 只读别名，缓存 7 天 |
+| `/static/`、`/media/` | 后端静态卷、媒体目录 | 只读别名，缓存 7 天；`/media/` 经 `auth_request` 调用 Django 媒体闸门（隐藏禁用账号/不可见创作媒体），并带 `nosniff` 与 CSP 沙箱头 |
 | `/api/v1/` | `agent:8010` | 关闭代理缓冲与缓存，读写超时 300 秒，保证 SSE 增量及时到达 |
 | `/api/` | `backend:8000` | 业务接口，禁用缓存 |
 | `/api/admin/`、`/admin/` | `backend:8000` | 仅放行回环与私有网段来源，其余拒绝 |

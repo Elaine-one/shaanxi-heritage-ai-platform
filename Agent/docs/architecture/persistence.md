@@ -77,6 +77,9 @@ flowchart LR
 - 挂起等待用户回答的 Run 可以跨进程恢复：回答通过 `interaction_id` 找到 Run，经归属、状态与答案校验后从检查点继续；Ask 恢复会把挂起时间加回 deadline（暂停不计入墙钟），Tool 轮/阶段恢复若原 deadline 已过返回 `RUN_LIMIT_EXCEEDED`（[runtime.md](runtime.md)）。
 - `recover` 仅用于“Run 为 `running`、工具回执已持久化、原执行者已不在”的持久工具边界接管，不能用于 `waiting_for_user`。
 - `retire` 只删除检查点与派生态回执，不改归档、转录、用量事件或报告；存在未终结的报告操作时 Thread 删除与 Run 清理都会阻塞。
+- 自动退休默认关闭（`AGENT_AUTO_RETIREMENT_ENABLED=0`，默认阈值 30 天）；候选仅限 `completed`、无执行租约、无待答交互的 Run，失败/取消不能仅按年龄自动回收，需显式人工退休并走证明路径。退休不删除长期记忆、报告、转录或业务版本。
+- `Agent/scripts/audit_runtime_lifecycle.py` 只读统计 checkpoint/记忆主文件、WAL/SHM、有效页/空闲页、表占用、锁文件与活跃租约、代表 Run 增量；`--compact-checkpoint --apply` 仅允许停 Agent 后手工压实。`Agent/scripts/reconcile_report_objects.py` 只读对账 MySQL `artifacts` 引用与 MinIO 对象（含历史版本引用、缺失/哈希不符/in-flight/疑似孤立），不删除对象。
+- 长期记忆读取分页取全量后再排序，避免超过 500 条时截断新偏好；Thread 删除按 provenance 回收，读取失败降级、删除失败由删除台账记录并可重试。
 
 ## Thread 删除与生命周期
 

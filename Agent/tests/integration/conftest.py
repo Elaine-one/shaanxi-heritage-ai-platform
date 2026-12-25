@@ -63,6 +63,10 @@ def _load_test_db_env() -> None:
         "AGENT_DB_PORT": "AGENT_DB_PORT",
         "AGENT_DB_USER": "AGENT_DB_USER",
         "AGENT_DB_PASSWORD": "AGENT_DB_PASSWORD",
+        # 持久化组合与长期记忆的隔离 SQLite 路径（由 harness_test_mysql.py
+        # 生成在实例根目录；不继承开发者真实 Agent/data/runtime）。
+        "AGENT_CHECKPOINT_DB": "AGENT_CHECKPOINT_DB",
+        "AGENT_USER_MEMORY_DB": "AGENT_USER_MEMORY_DB",
         "AGENT_TEST_MYSQL_UUID": "AGENT_TEST_MYSQL_UUID",
         "AGENT_TEST_MYSQL_MARKER": "AGENT_TEST_MYSQL_MARKER",
     }

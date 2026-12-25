@@ -213,7 +213,13 @@ def _mysql_metrics(pool):
             ),
             "orphan_events": scalar(
                 "SELECT COUNT(*) FROM runtime_events e LEFT JOIN runs r "
-                "ON r.run_id=e.run_id WHERE r.run_id IS NULL"
+                "ON r.run_id=e.run_id WHERE r.run_id IS NULL "
+                "AND e.type <> 'model_usage'"
+            ),
+            "retained_usage_events_without_run": scalar(
+                "SELECT COUNT(*) FROM runtime_events e LEFT JOIN runs r "
+                "ON r.run_id=e.run_id WHERE r.run_id IS NULL "
+                "AND e.type = 'model_usage'"
             ),
             "orphan_recovery_rows": scalar(
                 "SELECT COUNT(*) FROM recovery_checkpoints c LEFT JOIN threads t "
@@ -338,6 +344,7 @@ def audit(env=None, checkpoint_path=None):
     normal_policy = {
         "retained_reports_without_thread": mysql["retained_reports_without_thread"],
         "open_operations": mysql["open_operations"],
+        "retained_usage_events_without_run": mysql["retained_usage_events_without_run"],
     }
     if checkpoint.get("exists"):
         for key in ("orphan_checkpoint_threads", "resumable_without_checkpoint"):
