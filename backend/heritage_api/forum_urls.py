@@ -77,6 +77,7 @@ urlpatterns = [
     # 用户相关
     path('users/<int:user_id>/follow-status/', forum_users.check_user_follow_status, name='check-user-follow-status'),
     path('users/<int:user_id>/follow/', forum_users.toggle_user_follow, name='user-follow'),
+    path('users/<int:user_id>/follow/toggle/', forum_users.toggle_follow_command, name='user-follow-toggle'),
     path('users/<int:user_id>/posts/', forum_users.user_posts, name='user-posts'),
     path('users/search/', forum_users.search_users, name='user-search'),
     path('users/active/', forum_users.active_users, name='active-users'),

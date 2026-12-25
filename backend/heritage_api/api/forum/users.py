@@ -43,7 +43,11 @@ def check_user_follow_status(request, user_id):
 @api_view(['POST', 'DELETE'])
 @permission_classes([permissions.IsAuthenticated])
 def toggle_user_follow(request, user_id):
-    """切换用户关注状态"""
+    """关注/取关：POST 幂等建立关注（不切换），DELETE 幂等取关。
+
+    此前 POST 是无参 toggle——重复提交会反转结果，调用方无法安全表达
+    "建立关注"。切换语义保留在 POST /follow/toggle/。
+    """
     target_user = get_object_or_404(User, id=user_id, is_active=True)
 
     if target_user == request.user:
@@ -52,12 +56,29 @@ def toggle_user_follow(request, user_id):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 关注关系与双方统计由计数服务在事务内原子切换
-    is_followed, follower_count = counters.toggle_user_follow(
-        request.user, target_user,
-        unfollow_only=request.method == 'DELETE',
-    )
+    # 关注关系与双方统计由计数服务在事务内原子维护
+    if request.method == 'POST':
+        is_followed, follower_count = counters.follow_user(request.user, target_user)
+    else:
+        is_followed, follower_count = counters.toggle_user_follow(
+            request.user, target_user, unfollow_only=True,
+        )
 
+    return Response({
+        'is_following': is_followed,
+        'is_followed': is_followed,
+        'follower_count': follower_count
+    })
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def toggle_follow_command(request, user_id):
+    """显式切换命令端点：保留旧 toggle 语义（按当前状态反转）。"""
+    target_user = get_object_or_404(User, id=user_id, is_active=True)
+    if target_user == request.user:
+        return Response({'error': '不能关注自己'}, status=status.HTTP_400_BAD_REQUEST)
+    is_followed, follower_count = counters.toggle_user_follow(request.user, target_user)
     return Response({
         'is_following': is_followed,
         'is_followed': is_followed,

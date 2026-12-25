@@ -269,7 +269,16 @@ class FollowToggleTests(ForumInteractionTestCase):
         self.assertEqual(self._stats(self.target).follower_count, 1)
         self.assertEqual(self._stats(self.user).following_count, 1)
 
+        # POST follow 语义为幂等建立（M1 改造）：重复 POST 不再切换取关，
+        # 计数保持不变；显式切换走 /follow/toggle/。
         response = self.client.post(f"/api/forum/users/{self.target.pk}/follow/")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["is_following"])
+        self.assertEqual(response.json()["follower_count"], 1)
+        self.assertEqual(self._stats(self.target).follower_count, 1)
+        self.assertEqual(self._stats(self.user).following_count, 1)
+
+        response = self.client.post(f"/api/forum/users/{self.target.pk}/follow/toggle/")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertFalse(response.json()["is_following"])
         self.assertEqual(response.json()["follower_count"], 0)

@@ -209,16 +209,23 @@ const forumAPI = {
         return await apiRequest(`/forum/users/search/?q=${encodeURIComponent(query)}`);
     },
     
-    // 关注用户
+    // 关注用户（幂等建立：重复 POST 不会反转）
     followUser: async (userId) => {
         return await apiRequest(`/forum/users/${userId}/follow/`, {
             method: 'POST'
         });
     },
-    
-    // 切换用户关注状态
-    toggleUserFollow: async (userId) => {
+
+    // 取消关注（幂等删除）
+    unfollowUser: async (userId) => {
         return await apiRequest(`/forum/users/${userId}/follow/`, {
+            method: 'DELETE'
+        });
+    },
+
+    // 切换用户关注状态（显式 toggle 命令端点）
+    toggleUserFollow: async (userId) => {
+        return await apiRequest(`/forum/users/${userId}/follow/toggle/`, {
             method: 'POST'
         });
     },

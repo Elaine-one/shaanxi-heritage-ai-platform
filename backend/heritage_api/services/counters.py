@@ -226,6 +226,27 @@ def toggle_post_favorite(user, post):
     return is_favorited, locked_post.favorite_count
 
 
+def follow_user(actor, target):
+    """幂等建立关注（POST 语义）：已关注时保持原状，不切换。
+
+    返回 (is_followed, follower_count)；统计同步与锁序同 toggle_user_follow
+    （统计行按主键排序加锁，防互相关注并发死锁；计数带防重复）。
+    """
+    with transaction.atomic():
+        follow, created = ForumUserFollow.objects.get_or_create(
+            follower=actor, following=target)
+        if created:
+            follower_stats_pk = ForumUserStats.objects.get_or_create(user=actor)[0].pk
+            following_stats_pk = ForumUserStats.objects.get_or_create(user=target)[0].pk
+            for pk in sorted((follower_stats_pk, following_stats_pk)):
+                ForumUserStats.objects.select_for_update().get(pk=pk)
+            ForumUserStats.objects.filter(pk=follower_stats_pk).update(
+                following_count=F('following_count') + 1)
+            ForumUserStats.objects.filter(pk=following_stats_pk).update(
+                follower_count=F('follower_count') + 1)
+    return True, target.followers.count()
+
+
 def toggle_user_follow(actor, target, *, unfollow_only=False):
     """切换/取消用户关注并同步双方统计；返回 (is_followed, follower_count)。
 
