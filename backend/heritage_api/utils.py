@@ -209,25 +209,12 @@ def handle_view_count_increase(instance, content_type='generic'):
     Returns:
         更新后的浏览量数值
     """
-    # News/Policy 为低频编辑内容：每次阅读直接在数据库原子递增（F() 更新），不经 Redis。
-    if content_type in ('news', 'policy'):
-        from django.db.models import F
-        type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
-        instance.refresh_from_db(fields=['view_count'])
-        return instance.view_count
-
-    try:
-        from .redis_utils import redis_client
-        if redis_client.incr_view_count(content_type, instance.id) is None:
-            raise RuntimeError('View counter unavailable')
-        logger.debug(f"{content_type} {instance.id} 浏览量已通过Redis增加")
-
-    except Exception as e:
-        logger.warning(f"Redis增加浏览量失败: {e}，降级到数据库直接更新")
-        from django.db.models import F
-        type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
-        instance.refresh_from_db(fields=['view_count'])
-
+    # 全部内容类型统一走数据库 F() 原子递增：历史 Redis 分支只增 Redis、
+    # 不回写数据库（get_view_count 无生产调用方），导致 DB/列表/统计/
+    # 管理端永远看不到增量，接口还返回过期值。
+    from django.db.models import F
+    type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
+    instance.refresh_from_db(fields=['view_count'])
     return instance.view_count
 
 
