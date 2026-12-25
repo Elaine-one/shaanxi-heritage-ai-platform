@@ -40,6 +40,9 @@ async function initPage() {
         // 首页资讯预览（无数据时展示空状态）
         initNewsPreview();
 
+        // 统计横幅：收录项目按级别 + 公开创作作品（数据来自真实接口）
+        initStats();
+
         // 初始化搜索
         initSearch(data);
         
@@ -50,6 +53,50 @@ async function initPage() {
         if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
             window.Notify.showErrorMessage('加载数据失败，请刷新页面重试');
         }
+    }
+}
+
+/**
+ * 统计横幅：名录收录按级别（/items/stats/）+ 公开创作作品
+ * （/creations/statistics/）。接口失败时保持 '--' 占位，不展示固定数字。
+ */
+async function initStats() {
+    const setText = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    };
+
+    const fallback = () => ['stat-national', 'stat-provincial', 'stat-city', 'stat-creations']
+        .forEach((id, i) => setText(id, i < 3 ? '--' : '--'));
+
+    try {
+        const [stats, creationStats] = await Promise.all([
+            window.API.heritage.getStats(),
+            fetch('/api/creations/statistics/').then((response) => (
+                response.ok ? response.json() : null)),
+        ]);
+
+        const byLevel = {};
+        (Array.isArray(stats && stats.by_level) ? stats.by_level : []).forEach((row) => {
+            if (row && row.level) byLevel[String(row.level).trim()] = row.count;
+        });
+        const pick = (id, ...keys) => {
+            const value = keys.map((key) => byLevel[key]).find(
+                (count) => count !== undefined && count !== null);
+            setText(id, value !== undefined ? value : '--');
+        };
+
+        // 级别值为名录自由文本：主键匹配常见口径，其余级别不计入前三格
+        pick('stat-national', '国家级');
+        pick('stat-provincial', '省级');
+        pick('stat-city', '市级', '市县级', '市级以上');
+
+        const creationTotal = creationStats
+            && typeof creationStats.total === 'number' ? creationStats.total : '--';
+        setText('stat-creations', creationTotal);
+    } catch (error) {
+        console.error('统计横幅加载失败:', error);
+        fallback();
     }
 }
 

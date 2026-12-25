@@ -3,7 +3,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
-from django.db.models import Q
+from django.db.models import Q, Count
 import logging
 
 from ..models import Heritage, UserFavorite, News, Policy
@@ -126,7 +126,24 @@ class HeritageViewSet(viewsets.ModelViewSet):
                     formatted_regions.append({'id': stripped_name, 'name': stripped_name})
                     seen_regions.add(stripped_name)
         return Response(formatted_regions)
-    
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """名录统计：收录总数与按级别分布（首页统计横幅动态数据源）。
+
+        数字取自真实名录（与列表页同一查询范围），首页不再使用与平台
+        收录无关的固定宣传数字；level 为自由文本，按出现值聚合。
+        """
+        by_level = list(
+            Heritage.objects.exclude(level__isnull=True)
+            .exclude(level__exact='')
+            .values('level').annotate(count=Count('id')).order_by('-count')
+        )
+        return Response({
+            'total': sum(item['count'] for item in by_level),
+            'by_level': by_level,
+        })
+
 
 
 class UserFavoriteViewSet(viewsets.ModelViewSet):

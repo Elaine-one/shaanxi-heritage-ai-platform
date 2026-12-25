@@ -46,3 +46,33 @@ class HeritageSerializationTests(TestCase):
         data = HeritageSerializer(other).data
         assert data["name"] == "另一项目" and data["inheritors"] == "赵丙、钱丁"
         assert data["history"] == "正常历史资料。" and "fact_credibility" not in data
+
+
+class HeritageStatsEndpointTests(TestCase):
+    """首页统计横幅的动态数据源：按真实名录聚合，不含固定宣传数字。"""
+
+    def setUp(self):
+        for index, level in enumerate(("国家级", "国家级", "省级", "市级", "", None)):
+            Heritage.objects.create(
+                name=f"统计项目{index}", level=level, category="传统戏剧", region="渭南市")
+
+    def test_stats_aggregates_by_level_and_ignores_blank(self):
+        from rest_framework.test import APIClient
+        client = APIClient()
+        response = client.get("/api/items/stats/")
+        assert response.status_code == 200, response.content
+        payload = response.json()
+        by_level = {row["level"]: row["count"] for row in payload["by_level"]}
+        assert by_level == {"国家级": 2, "省级": 1, "市级": 1}
+        assert payload["total"] == 4
+
+    def test_stats_is_get_only_without_side_effects(self):
+        """写方法不可获得统计结果（405/403/400 等非 2xx），且无任何写副作用。"""
+        from rest_framework.test import APIClient
+        client = APIClient()
+        for method in ("post", "put", "patch", "delete"):
+            caller = getattr(client, method)
+            response = caller("/api/items/stats/")
+            assert response.status_code < 200 or response.status_code >= 300, (
+                method, response.status_code)
+        assert Heritage.objects.count() == 6

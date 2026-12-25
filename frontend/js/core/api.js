@@ -111,6 +111,10 @@ const heritageAPI = {
     getRegions: () => {
         return apiRequest('/items/regions/');
     },
+
+    getStats: () => {
+        return apiRequest('/items/stats/');
+    },
     
     addFavorite: (heritageId) => {
         return apiRequest('/favorites/add/', {
