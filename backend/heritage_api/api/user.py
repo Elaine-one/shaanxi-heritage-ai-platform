@@ -6,6 +6,7 @@ import json
 import logging
 import zipfile
 
+from django.db import transaction
 from django.db.models import Count, F, Sum
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse
@@ -62,21 +63,31 @@ class UserProfileViewSet(viewsets.GenericViewSet):
 
         user = request.user
         profile, _ = UserProfile.objects.get_or_create(user=user)
-        old_avatar = profile.avatar
+        old_name = profile.avatar.name if profile.avatar else ""
         profile.avatar = stored_name
         profile.save(update_fields=['avatar'])
-        if old_avatar and old_avatar.name != stored_name:
-            old_avatar.delete(save=False)
+        # 引用已切换后再清理旧文件；失败仅遗留孤儿文件（记 warning），
+        # 不因清理失败把已成功的上传当作错误返回。
+        if old_name and old_name != stored_name:
+            from ..services.media_cleanup import delete_storage_files
+            transaction.on_commit(lambda: delete_storage_files([old_name]))
         return Response(UserProfileSerializer(profile).data)
 
     def clear_avatar(self, request):
-        """清除用户头像（设置为默认头像）"""
+        """清除用户头像（设置为默认头像）。
+
+        先解除数据库引用并提交，再删文件：清理失败仅遗留孤儿文件，
+        不产生指向已删文件的悬空引用。
+        """
         user = request.user
         profile, _ = UserProfile.objects.get_or_create(user=user)
+        old_name = profile.avatar.name if profile.avatar else ""
         if profile.avatar:
-            profile.avatar.delete(save=False)
-        profile.avatar = None
-        profile.save(update_fields=['avatar'])
+            profile.avatar = None
+            with transaction.atomic():
+                profile.save(update_fields=['avatar'])
+            from ..services.media_cleanup import delete_storage_files
+            transaction.on_commit(lambda: delete_storage_files([old_name]))
         return Response(UserProfileSerializer(profile).data)
 
 

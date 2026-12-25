@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """创作/评论/互动 API 回归测试（隔离 SQLite）。"""
+import tempfile
 from datetime import timedelta
 
 from django.contrib.auth.models import User
+from django.test import override_settings
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -14,6 +16,10 @@ from heritage_api.models.creation import (
 
 class CreationWorkflowTests(TestCase):
     def setUp(self):
+        media_dir = tempfile.mkdtemp(prefix="heritage-5d-creation-media-")
+        override = override_settings(MEDIA_ROOT=media_dir)
+        override.enable()
+        self.addCleanup(override.disable)
         self.owner = User.objects.create_user(username="owner", password="test-only-pass")
         self.other = User.objects.create_user(username="other", password="test-only-pass")
         self.staff = User.objects.create_user(username="staff", password="test-only-pass", is_staff=True)
@@ -206,3 +212,68 @@ class CreationWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 201, response.content)
         self.assertTrue(response.json()["is_public"])
+
+
+    def test_delete_media_cleaned_after_commit_with_shared_retention(self):
+        """创作删除：行删除先行提交，媒体文件在 on_commit 清理；共享名保留。
+
+        失败模式统一为遗留孤儿文件而非悬空引用（用户原创媒体不可重建）。
+        """
+        from django.core.files.base import ContentFile
+        work = UserCreation.objects.create(
+            author=self.owner, title="带图作品", description="说明", type="photo",
+            status="published")
+        work.media_file.save("shared.png", ContentFile(b"shared-bytes"), save=True)
+        shared_name = work.media_file.name
+        # 第二行直接引用同一存储名（绕过存储层自动改名，模拟真实共享引用）
+        other = UserCreation.objects.create(
+            author=self.owner, title="共享同名作品", description="说明", type="photo",
+            status="published", media_file=shared_name)
+        # work 独占一个缩略图，删除后应被清理
+        work.thumbnail.save("unique.png", ContentFile(b"unique-bytes"), save=True)
+        unique_name = work.thumbnail.name
+        storage = work.media_file.storage
+        self.assertTrue(storage.exists(shared_name))
+        self.assertTrue(storage.exists(unique_name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(f"/api/creations/{work.pk}/")
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(UserCreation.objects.filter(pk=work.pk).exists())
+        # 独占文件已清理；仍被 other.media_file 引用的共享名保留
+        self.assertTrue(storage.exists(shared_name))
+        self.assertFalse(storage.exists(unique_name))
+
+
+    def test_author_cannot_self_feature_or_set_admin_status(self):
+        """is_featured 只读（精选走管理员动作）；作者 PATCH 不可设审核语义状态。"""
+        response = self.client.patch(
+            f"/api/creations/{self.work.pk}/",
+            {"is_featured": True, "status": "rejected"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.work.refresh_from_db()
+        self.assertFalse(self.work.is_featured)
+        self.assertEqual(self.work.status, "published")
+
+        # 作者仍可自行 draft/published 迁移；staff 不受限制
+        response = self.client.patch(
+            f"/api/creations/{self.work.pk}/", {"status": "draft"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status, "draft")
+
+        # multipart 更新缺省布尔不回写（partial 语义保留原值）
+        response = self.client.patch(
+            f"/api/creations/{self.work.pk}/", {"title": "改标题"}, format="multipart")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.title, "改标题")
+        self.assertEqual(self.work.status, "draft")
+
+        response = self.staff_client.patch(
+            f"/api/creations/{self.work.pk}/", {"status": "rejected"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.status, "rejected")

@@ -153,12 +153,20 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         self._authorize_owner_or_staff(instance)
-        from ..services.media_cleanup import delete_creation_media_if_unreferenced
-        deletion = delete_creation_media_if_unreferenced(instance)
+        from ..services.media_cleanup import delete_media_names_if_unreferenced
         pk = instance.pk
-        instance.delete()
-        if deletion:
-            logger.info("创作删除并清理媒体文件 id=%s files=%s", pk, deletion)
+        media_names = [name for name in (
+            getattr(instance.media_file, "name", ""),
+            getattr(instance.thumbnail, "name", ""),
+        ) if name]
+        # 行删除先行提交，文件清理挂到提交后执行：清理失败仅遗留孤儿文件，
+        # 不产生指向已删文件的悬空引用（媒体为用户原创内容，不可重建）。
+        with transaction.atomic():
+            instance.delete()
+        if media_names:
+            transaction.on_commit(
+                lambda: delete_media_names_if_unreferenced(media_names))
+            logger.info("创作删除并挂起媒体清理 id=%s files=%s", pk, media_names)
 
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):

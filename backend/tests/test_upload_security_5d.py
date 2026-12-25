@@ -90,17 +90,38 @@ class UploadSecurityTests(TestCase):
             self.assertEqual(image.format, "PNG")
             self.assertEqual(image.size, (32, 32))
 
-        response = self.client.post(
-            "/api/profile/upload-avatar/",
-            {"avatar": self._avatar("photo.jpg", jpeg_bytes(), "image/jpeg")},
-            format="multipart",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                "/api/profile/upload-avatar/",
+                {"avatar": self._avatar("photo.jpg", jpeg_bytes(), "image/jpeg")},
+                format="multipart",
+            )
         self.assertEqual(response.status_code, 200, response.content)
         profile.refresh_from_db()
         self.assertTrue(profile.avatar.name.startswith("user_avatars/"))
         self.assertTrue(profile.avatar.name.endswith(".jpg"))
         self.assertNotEqual(profile.avatar.name, first_name)
+        # 旧头像在数据库引用切换后（on_commit）删除
         self.assertFalse(profile.avatar.storage.exists(first_name))
+
+    def test_avatar_clear_removes_file_after_reference_release(self):
+        """清除头像：先解除引用提交，再删文件（on_commit）；不留悬空引用。"""
+        upload_response = self.client.post(
+            "/api/profile/upload-avatar/",
+            {"avatar": self._avatar("photo.png", png_bytes((44, 22, 11)))},
+            format="multipart",
+        )
+        self.assertEqual(upload_response.status_code, 200, upload_response.content)
+        profile = UserProfile.objects.get(user=self.user)
+        stored_name = profile.avatar.name
+        self.assertTrue(profile.avatar.storage.exists(stored_name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            clear_response = self.client.post("/api/profile/clear-avatar/")
+        self.assertEqual(clear_response.status_code, 200, clear_response.content)
+        profile.refresh_from_db()
+        self.assertFalse(profile.avatar)
+        self.assertFalse(profile.avatar.storage.exists(stored_name))
 
     def test_forum_upload_rejects_fake_image_and_accepts_real_png(self):
         bad = self.client.post(
@@ -188,6 +209,34 @@ class UploadSecurityTests(TestCase):
                 self.assertEqual(image.format, "PNG")
                 self.assertEqual(image.size, (32, 32))
         self.assertFalse(creation.media_file.storage.exists(old_name))
+
+    def test_creation_update_type_change_cannot_bypass_image_reencode(self):
+        """改 type 为 article 同时上传假图（HTML 冒充 .jpg）仍被真实解码拒绝。"""
+        creation = self._create_photo_creation()
+
+        fake = SimpleUploadedFile(
+            "fake.jpg", b"<html>fake image</html>", content_type="image/jpeg")
+        response = self.client.patch(
+            f"/api/creations/{creation.pk}/",
+            {"type": "article", "media_file": fake},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400, response.content[:200])
+
+        # 图片扩展名上传到非 photo 类型同样强制重编码（article 附图不落原文）
+        real = SimpleUploadedFile(
+            "cover.png", png_bytes((2, 140, 90)), content_type="image/png")
+        ok = self.client.patch(
+            f"/api/creations/{creation.pk}/",
+            {"type": "article", "media_file": real},
+            format="multipart",
+        )
+        self.assertEqual(ok.status_code, 200, ok.content[:300])
+        creation.refresh_from_db()
+        self.assertEqual(creation.type, "article")
+        with creation.media_file.open("rb") as handle:
+            with Image.open(io.BytesIO(handle.read())) as image:
+                self.assertEqual(image.format, "PNG")
 
     def test_creation_update_thumbnail_reencodes_and_none_clears_file(self):
         """PATCH 缩略图同样重编码；置空时同步清理旧文件，不留孤儿。"""
