@@ -189,12 +189,14 @@ for (const kind of ['news', 'policy']) {
         env.context.respond = () => response(1, 4);
         env.context.respondView = async () => 7;
         await env.show(item);
+        await new Promise(resolve => setImmediate(resolve));
         assert.equal(env.displayed[0].view_count, 7);
         assert.equal(item.view_count, 7);
         env.context.respond = () => response(1, 9);
         env.context.respondView = async () => null;
         env.page.closeModal();
         await env.show(item);
+        await new Promise(resolve => setImmediate(resolve));
         assert.equal(env.displayed[1].view_count, 9, 'failed count POST keeps the fetched detail value');
     });
 
