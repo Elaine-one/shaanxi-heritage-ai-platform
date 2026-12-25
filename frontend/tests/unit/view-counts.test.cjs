@@ -16,7 +16,15 @@ function setup(kind) {
         Sanitizer: require('./helpers/sanitizer-stub.cjs'),
         module: { exports: {} },
         console: { error() {} },
-        window: { alert: message => alerts.push(message) },
+        window: {
+            alert: message => alerts.push(message),
+            // 浏览计数经由 core/api.js 的 recordContentView 触发 POST view/；
+            // 测试通过 respondView 决定返回计数（默认 null = 计数接口失败）。
+            API: { recordContentView: async url => {
+                calls.push([url, { method: 'POST' }]);
+                return context.respondView ? await context.respondView(url) : null;
+            } },
+        },
         document: {
             body: { style: { overflow: 'auto' } },
             addEventListener() {},
@@ -93,14 +101,17 @@ for (const kind of ['news', 'policy']) {
         assert.equal(env.calls[0][1].cache, 'no-store');
         pending.resolve(response(1, 1));
         await opening;
+        assert.equal(env.calls.length, 2, 'opening fires the detail GET and one view-count POST');
+        assert.equal(env.calls[1][0], `/api/${kind === 'news' ? 'news' : 'policies'}/1/view/`);
+        assert.equal(env.calls[1][1].method, 'POST');
         assert.equal(env.displayed[0].view_count, 1);
         assert.equal(item.view_count, 1);
         await env.show(item);
-        assert.equal(env.calls.length, 1, 'already open detail does not increment again');
+        assert.equal(env.calls.length, 2, 'already open detail does not increment again');
         env.page.closeModal();
         env.context.respond = () => response(1, 2);
         await env.show(item);
-        assert.equal(env.calls.length, 2, 'explicit reopening is a new view');
+        assert.equal(env.calls.length, 4, 'explicit reopening is a new view');
         env.runTimers();
         assert.equal(env.modal.style.display, 'block', 'old close timer cannot hide new opening');
     });
@@ -160,7 +171,7 @@ for (const kind of ['news', 'policy']) {
         const card = env.page[kind === 'news' ? 'createNewsCard' : 'createPolicyCard'](stale, 0);
         assert.equal(stale.view_count, 9);
         assert.match(card.innerHTML, /data-view-count><i class="fas fa-eye"><\/i> 9/);
-        assert.equal(env.calls.length, 1, 'rendering does not fetch counted details');
+        assert.equal(env.calls.length, 2, 'detail view is one GET plus one count POST, card rendering fetches nothing');
     });
 
     test(`${kind}: opening without a list card still updates source object`, async () => {
@@ -170,6 +181,21 @@ for (const kind of ['news', 'policy']) {
         await env.show(item);
         assert.equal(item.view_count, 8);
         assert.equal(env.displayed[0].view_count, 8);
+    });
+
+    test(`${kind}: view-count POST refreshes the displayed counter, failure keeps the fetched value`, async () => {
+        const env = setup(kind);
+        const item = { id: 1, view_count: 0 };
+        env.context.respond = () => response(1, 4);
+        env.context.respondView = async () => 7;
+        await env.show(item);
+        assert.equal(env.displayed[0].view_count, 7);
+        assert.equal(item.view_count, 7);
+        env.context.respond = () => response(1, 9);
+        env.context.respondView = async () => null;
+        env.page.closeModal();
+        await env.show(item);
+        assert.equal(env.displayed[1].view_count, 9, 'failed count POST keeps the fetched detail value');
     });
 
     for (const failure of ['http', 'html', 'network', 'wrong-id', 'bad-count']) {
@@ -191,7 +217,7 @@ for (const kind of ['news', 'policy']) {
             env.context.respond = () => response(1, 3);
             await env.show(item);
             assert.equal(env.displayed.length, 1);
-            assert.equal(env.calls.length, 2);
+            assert.equal(env.calls.length, 3);
         });
     }
 }

@@ -9,7 +9,12 @@ function surface() {
     const busy = [];
     const context = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, URLSearchParams, Sanitizer: require('./helpers/sanitizer-stub.cjs'),
-        window: { checkLoginStatus: async () => false, location: { pathname: '/pages/user-creation.html' } },
+        window: {
+            checkLoginStatus: async () => false,
+            location: { pathname: '/pages/user-creation.html' },
+            // 打开作品会经 core/api.js 记录浏览；此处桩化不影响展示断言。
+            API: { recordContentView: async () => null },
+        },
         document: { addEventListener() {}, querySelector: () => null, getElementById: () => ({ setAttribute: (key, value) => busy.push([key, value]) }) }
     });
     vm.runInContext(source + '\nthis.Manager = UserCreation;', context);

@@ -42,13 +42,19 @@ class CreationApiRegressionTests(TestCase):
             status="published", tags=["皮影", "社火"],
         )
 
-    def test_creation_detail_ok_and_increments_view_count(self):
-        # 详情响应含 view_count 且请求详情使其 +1（测试环境无 Redis，走数据库降级更新）。
-        # news/policy 的完整 view_count 覆盖见 tests/test_news_policy_view_counts.py。
+    def test_creation_detail_is_pure_read_and_view_endpoint_counts(self):
+        # GET 详情为纯读；浏览计数由匿名可用的 POST view/ 显式记录
+        # （测试环境无 Redis，走数据库降级更新）。news/policy 的完整
+        # view_count 覆盖见 tests/test_news_policy_view_counts.py。
         response = self.client.get(f"/api/creations/{self.work.pk}/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["title"], "回归作品")
-        self.assertEqual(response.json()["view_count"], 1)
+        self.assertEqual(response.json()["view_count"], 0)
+        self.work.refresh_from_db()
+        self.assertEqual(self.work.view_count, 0)
+        counted = self.client.post(f"/api/creations/{self.work.pk}/view/")
+        self.assertEqual(counted.status_code, 200)
+        self.assertEqual(counted.json()["view_count"], 1)
         self.work.refresh_from_db()
         self.assertEqual(self.work.view_count, 1)
 

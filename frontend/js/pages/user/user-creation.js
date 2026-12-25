@@ -58,6 +58,8 @@ class UserCreation {
             }
             this.creations = [work, ...this.creations.filter(item => String(item.id) !== id)];
             this.renderCreations();
+            // 打开作品即算一次浏览：计数接口失败时静默，不影响作品展示。
+            window.API.recordContentView(`/api/creations/${encodeURIComponent(id)}/view/`);
         } catch (error) { this.showError(error.message); }
     }
 
@@ -198,7 +200,7 @@ class UserCreation {
             // 构建查询参数
             let queryParams = new URLSearchParams({
                 page: this.currentPage,
-                size: this.pageSize,
+                page_size: this.pageSize,
                 sort: this.currentSort,
                 category: this.currentCategory,
                 status: 'published'

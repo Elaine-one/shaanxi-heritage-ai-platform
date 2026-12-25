@@ -139,6 +139,23 @@ const heritageAPI = {
     }
 };
 
+// 浏览计数专用：GET 详情已改为纯读，计数由 POST .../view/ 显式记录。
+// 失败返回 null，由调用方保持既有计数展示，不阻塞详情内容。
+async function recordContentView(url) {
+    const headers = {};
+    const csrfToken = readCsrfCookie('csrftoken');
+    if (csrfToken) headers['X-CSRFToken'] = csrfToken;
+    try {
+        const response = await fetch(url, { method: 'POST', headers, credentials: 'include' });
+        if (!response.ok) return null;
+        const data = await response.json();
+        return (Number.isInteger(data.view_count) && data.view_count >= 0) ? data.view_count : null;
+    } catch (error) {
+        return null;
+    }
+}
+
 window.API = {
-    heritage: heritageAPI
+    heritage: heritageAPI,
+    recordContentView
 };

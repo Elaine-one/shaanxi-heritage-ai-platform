@@ -20,7 +20,7 @@ from ..serializers.creation import (
     UserCreationSerializer, CreationLikeSerializer, CreationCommentSerializer,
     CreationViewHistorySerializer, CreationFavoriteSerializer,
 )
-from ..utils import parse_positive_int_id
+from ..utils import handle_view_count_increase, parse_positive_int_id
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         """根据请求方法设置不同的权限"""
-        if self.action in ['list', 'retrieve', 'trending_tags', 'statistics', 'creation_types', 'status_options']:
+        if self.action in ['list', 'retrieve', 'view', 'trending_tags', 'statistics', 'creation_types', 'status_options']:
             # 列表、详情查看、热门标签、统计数据等不需要认证
             permission_classes = [AllowAny]
         else:
@@ -111,15 +111,18 @@ class UserCreationViewSet(viewsets.ModelViewSet):
                 Q(description__icontains=search)
             )
 
-        # 是否精选
-        is_featured = self.request.query_params.get('is_featured')
-        if is_featured is not None:
-            queryset = queryset.filter(is_featured=is_featured.lower() == 'true')
-
-        # 是否公开
-        is_public = self.request.query_params.get('is_public')
-        if is_public is not None:
-            queryset = queryset.filter(is_public=is_public.lower() == 'true')
+        # 是否精选/公开（严格布尔：非法值 400，不再把乱码一律当 False）
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+        from ..utils import QueryParamError, parse_query_bool
+        for param in ('is_featured', 'is_public'):
+            raw = self.request.query_params.get(param)
+            if raw is not None:
+                try:
+                    parsed = parse_query_bool(raw, param=param)
+                except QueryParamError as exc:
+                    raise DRFValidationError(str(exc)) from None
+                if parsed is not None:
+                    queryset = queryset.filter(**{param: parsed})
 
         # 列表排序：热门/精选推荐/最新发布（前端传 sort=latest|hot|featured）
         sort = self.request.query_params.get('sort')
@@ -130,15 +133,17 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         return queryset.order_by('-created_at')
 
     def retrieve(self, request, *args, **kwargs):
-        """获取创作详情，同时增加浏览量"""
+        """创作详情（纯读：浏览计数改由 POST view/ 显式记录）。"""
         instance = self.get_object()
-
-        # 增加浏览量
-        from ..utils import handle_view_count_increase
-        handle_view_count_increase(instance, 'creation')
-
         serializer = self.get_serializer(instance)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['post'])
+    def view(self, request, pk=None):
+        """记录一次创作浏览，返回最新浏览量。"""
+        instance = self.get_object()
+        count = handle_view_count_increase(instance, 'creation')
+        return Response({'view_count': count})
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
@@ -567,14 +572,8 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
                 comment_count=F('comment_count') + 1)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-    @action(detail=True, methods=['post'])
-    def like(self, request, pk=None):
-        """点赞评论"""
-        comment = self.get_object()
-        type(comment).objects.filter(pk=comment.pk).update(like_count=F('like_count') + 1)
-        comment.refresh_from_db(fields=['like_count'])
-        serializer = self.get_serializer(comment)
-        return Response(serializer.data)
+    # 历史上的 POST .../comments/{id}/like/（每次调用无条件 like_count+1、
+    # 无点赞关系表去重）已退役：全仓无调用方，允许破坏性收窄，请求自然 404。
 
     def update(self, request, *args, **kwargs):
         """仅评论作者可编辑，且父评论校验遵循同一可见创作口径。"""

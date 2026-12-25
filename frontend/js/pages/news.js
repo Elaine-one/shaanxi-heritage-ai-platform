@@ -474,6 +474,9 @@ class NewsPage {
             if (updated.id !== news.id || !Number.isInteger(updated.view_count) || updated.view_count < 0) {
                 throw new Error('详情接口计数无效');
             }
+            // 详情接口已为纯读，浏览计数由 POST view/ 显式记录；失败保持既有值。
+            const freshCount = await window.API.recordContentView(`/api/news/${news.id}/view/`);
+            if (freshCount !== null) updated.view_count = freshCount;
             this.syncViewCount(updated);
             news.view_count = updated.view_count;
             // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。

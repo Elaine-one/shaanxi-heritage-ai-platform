@@ -23,19 +23,25 @@ class NewsPolicyViewCountTests(TestCase):
         self.items = ((self.news, "news"), (self.policy, "policies"))
 
     @mock.patch("heritage_api.redis_utils.redis_client")
-    def test_detail_persists_and_returns_database_count_without_redis(self, redis):
+    def test_detail_is_pure_read_and_view_endpoint_persists_count(self, redis):
+        """GET 详情不再改变计数；计数由匿名可用的 POST view/ 显式记录。"""
         redis.get_view_count.side_effect = RuntimeError("Redis unavailable")
         redis.incr_view_count.side_effect = RuntimeError("Redis unavailable")
         for item, endpoint in self.items:
             with self.subTest(endpoint=endpoint):
-                response = self.client.get(f"/api/{endpoint}/{item.pk}/")
-                self.assertEqual(response.status_code, 200)
+                # 纯读详情：重复 GET 不改变计数。
+                for _ in range(2):
+                    response = self.client.get(f"/api/{endpoint}/{item.pk}/")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response["Cache-Control"], "no-store")
+                    self.assertEqual(response.json()["view_count"], 10)
                 item.refresh_from_db()
-                self.assertEqual(item.view_count, 11)
-                self.assertEqual(response.json()["view_count"], 11)
-                self.assertEqual(response["Cache-Control"], "no-store")
-                # 新请求重新从数据库读取，不依赖先前的 Python 实例或缓存。
-                again = self.client.get(f"/api/{endpoint}/{item.pk}/")
+                self.assertEqual(item.view_count, 10)
+                # POST view/ 匿名可用，走数据库原子加一并返回最新值。
+                counted = self.client.post(f"/api/{endpoint}/{item.pk}/view/")
+                self.assertEqual(counted.status_code, 200)
+                self.assertEqual(counted.json()["view_count"], 11)
+                again = self.client.post(f"/api/{endpoint}/{item.pk}/view/")
                 self.assertEqual(again.json()["view_count"], 12)
                 item.refresh_from_db()
                 self.assertEqual(item.view_count, 12)
