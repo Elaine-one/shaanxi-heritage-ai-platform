@@ -26,7 +26,12 @@ logger = logging.getLogger(__name__)
 def admin_login(request):
     username = request.data.get('username')
     password = request.data.get('password')
-    remember_me = request.data.get('remember_me', False)
+    # 与公共登录同一口径：JSON 真布尔，multipart 接受 "true"/"false"
+    # 字符串；非法值与 "false" 一样按短会话处理（parse_strict_bool
+    # 对非法值返回 None）。
+    from ..utils import parse_strict_bool
+    remember_me = parse_strict_bool(
+        request.data.get('remember_me'), accept_string=True) or False
 
     if not username or not password:
         return Response(

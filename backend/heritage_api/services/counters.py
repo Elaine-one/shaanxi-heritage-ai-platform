@@ -10,7 +10,7 @@
 本模块只承担计数副作用，供序列化器 ``create``/``update`` 与互动视图调用。
 调用方若需“对象创建与计数同事务”，应在外层再包 ``transaction.atomic``。
 """
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -233,8 +233,12 @@ def follow_user(actor, target):
     （统计行按主键排序加锁，防互相关注并发死锁；计数带防重复）。
     """
     with transaction.atomic():
-        follow, created = ForumUserFollow.objects.get_or_create(
-            follower=actor, following=target)
+        try:
+            follow, created = ForumUserFollow.objects.get_or_create(
+                follower=actor, following=target)
+        except IntegrityError:
+            follow = ForumUserFollow.objects.get(follower=actor, following=target)
+            created = False
         if created:
             follower_stats_pk = ForumUserStats.objects.get_or_create(user=actor)[0].pk
             following_stats_pk = ForumUserStats.objects.get_or_create(user=target)[0].pk
@@ -260,8 +264,12 @@ def toggle_user_follow(actor, target, *, unfollow_only=False):
                 follower=actor, following=target).delete()
             is_followed = False
         else:
-            follow, created = ForumUserFollow.objects.get_or_create(
-                follower=actor, following=target)
+            try:
+                follow, created = ForumUserFollow.objects.get_or_create(
+                    follower=actor, following=target)
+            except IntegrityError:
+                follow = ForumUserFollow.objects.get(follower=actor, following=target)
+                created = False
             if created:
                 is_followed = True
                 removed = 0

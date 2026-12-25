@@ -135,8 +135,15 @@ def toggle_post_pin(request, post_id):
     """
     post = get_object_or_404(ForumPost, id=post_id)
 
-    from ...utils import parse_strict_bool
-    requested = parse_strict_bool(request.data.get('pinned')) if isinstance(request.data, dict) else None
+    from ...utils import QueryParamError, parse_strict_bool
+    if isinstance(request.data, dict) and 'pinned' in request.data:
+        # 键存在但值非法（如字符串 "false"）必须 400，不得静默反向 toggle。
+        try:
+            requested = parse_strict_bool(request.data['pinned'])
+        except QueryParamError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    else:
+        requested = None
     post.is_pinned = requested if requested is not None else (not post.is_pinned)
     post.save(update_fields=['is_pinned'])
 
@@ -155,8 +162,14 @@ def toggle_post_feature(request, post_id):
     """
     post = get_object_or_404(ForumPost, id=post_id)
 
-    from ...utils import parse_strict_bool
-    requested = parse_strict_bool(request.data.get('featured')) if isinstance(request.data, dict) else None
+    from ...utils import QueryParamError, parse_strict_bool
+    if isinstance(request.data, dict) and 'featured' in request.data:
+        try:
+            requested = parse_strict_bool(request.data['featured'])
+        except QueryParamError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    else:
+        requested = None
     post.is_featured = requested if requested is not None else (not post.is_featured)
     post.save(update_fields=['is_featured'])
 
