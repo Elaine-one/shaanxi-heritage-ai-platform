@@ -1,8 +1,10 @@
 # 管理后台
 
-[平台总览](../README.md) · [业务服务](../backend/README.md) · [访客网站](../frontend/README.md)
+[平台总览](../README.md) · [平台架构](../docs/architecture.md) · [功能与界面导览](../docs/features.md#管理后台) · [业务服务](../backend/README.md) · [访客网站](../frontend/README.md)
 
-管理后台使用 Vue 3、Vite、Pinia 和 Element Plus，面向平台管理人员。入口为 `/vue-admin/`，与 Django 自带的 `/admin/` 分开。
+管理后台使用 Vue 3、Vite、Pinia 和 Element Plus，面向平台管理人员。入口为 `/vue-admin/`，与 Django 自带的 `/admin/` 分开；两者使用同一套 Django 会话与权限。
+
+![管理后台非遗项目管理区域，展示筛选条件与项目档案列表](../docs/assets/screenshots/admin-heritage.jpg)
 
 ## 运行方式
 
@@ -44,7 +46,3 @@ npm run build
 ```
 
 [测试](tests/)覆盖接口响应、表单、富文本与工作台等行为。构建会清空并重新生成 `backend/admin_static/`，请勿在该目录存放手工维护的文件。整站入口显示旧页面时，检查构建时间和 Nginx 挂载目录。
-
-## 授权
-
-本模块用于作品展示。使用范围与例外见[根目录权利声明](../LICENSE)，第三方内容适用各自条款。

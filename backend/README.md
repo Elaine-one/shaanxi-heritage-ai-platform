@@ -1,19 +1,24 @@
 # Django 业务服务
 
-[平台总览](../README.md) · [访客网站](../frontend/README.md) · [管理后台](../admin-frontend/README.md) · [Agent 服务](../Agent/README.md)
+[平台总览](../README.md) · [平台架构](../docs/architecture.md) · [工程指南](../docs/engineering.md) · [访客网站](../frontend/README.md) · [管理后台](../admin-frontend/README.md) · [Agent 服务](../Agent/README.md)
 
-Django 和 Django REST Framework 管理非遗项目、用户身份、内容发布与社区互动。业务数据存储在 MySQL，Redis 用于缓存、验证码和登录限流。
+Django 和 Django REST Framework 管理非遗项目、用户身份、内容发布与社区互动。业务数据存储在 MySQL，Redis 用于缓存、验证码与登录限流。跨模块的部署拓扑、身份传递与数据归属见[平台架构与部署](../docs/architecture.md)；本文件说明 Django 模块自身的入口、开发与测试。
 
 ## 服务入口
 
 | 路径 | 职责 | 实现 |
 | --- | --- | --- |
-| `/api/` | 名录、地图、资讯、政策及个人数据 | [业务路由](heritage_api/urls.py) |
-| `/api/auth/` | 注册、登录、退出和密码重置 | [用户认证](heritage_api/api/auth/) |
+| `/api/` | 名录、地图配置、资讯、政策及个人数据 | [业务路由](heritage_api/urls.py) |
+| `/api/auth/` | 注册、登录、退出、验证码与密码重置 | [用户认证](heritage_api/api/auth/) |
 | `/api/forum/` | 帖子、评论和社区互动 | [论坛路由](heritage_api/forum_urls.py) |
-| `/api/admin/` | 管理端身份、内容管理与操作记录 | [管理接口](heritage_api/api/admin/)、[内容管理](heritage_api/api/admin/content.py) |
-| `/api/agent-auth/` | 校验会话、按授权读取用户收藏 | [身份接口](heritage_api/api/agent_auth.py) |
+| `/api/admin/` | 管理端身份、内容管理、社区治理与操作记录 | [管理接口](heritage_api/api/admin/)、[内容管理](heritage_api/api/admin/content.py) |
+| `/api/agent-auth/` | 校验 Agent 请求的会话、按授权读取用户收藏 | [身份接口](heritage_api/api/agent_auth.py) |
+| `/api/v1/` | 独立开发时同源代理到 Agent；整站由 Nginx 直接转发 | [同源代理](heritage_api/api/canonical_proxy.py) |
+| `/admin/` | Django 内置管理后台（超级管理员） | [站点路由](heritage_project/urls.py) |
+| `/vue-admin/` | 管理后台静态入口；整站由 Nginx 提供，Django 开发路由兜底 | [站点路由](heritage_project/urls.py) |
 | `/health` | 服务健康检查 | [站点路由](heritage_project/urls.py) |
+
+API 鉴权使用 Django 会话与 CSRF；DRF 仅配置 `SessionAuthentication` 与页码分页，权限由各视图显式声明，没有全局默认权限类。当前未提供 OpenAPI/Swagger/ReDoc 端点，路由以本表、代码与测试为准；Agent 的 OpenAPI 文档入口见[平台架构](../docs/architecture.md#接口与协议文档)。
 
 整站部署时，[Nginx](../docker/nginx/locations.conf) 将 `/api/v1/` 直接交给 Agent。独立开发时，[同源代理](heritage_api/api/canonical_proxy.py)通过 `CANONICAL_AGENT_SERVICE_URL` 连接 Agent。代理返回 503 时，先检查上游地址和 Agent 就绪状态。
 
@@ -46,7 +51,7 @@ uv run --locked python manage.py migrate
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-通过 [健康检查](http://127.0.0.1:8000/health) 确认服务响应。迁移负责建立表结构。[历史导入脚本](heritage_api/management/commands/import_heritage_data.py)依赖未随仓库提供的前端 JS 数据和图片目录，不能用于全新检出的初始化。
+通过 [健康检查](http://127.0.0.1:8000/health) 确认服务响应。迁移只负责建立表结构；[历史数据导入命令](heritage_api/management/commands/import_heritage_data.py)已停用并显式报错，项目资料需通过管理后台或自行准备的数据导入。
 
 ## 测试
 
@@ -69,7 +74,3 @@ DJANGO_SECRET_KEY=ci-test-secret-key BAIDU_MAP_AK=ci-test-baidu-ak ALLOWED_HOSTS
 ```
 
 该测试验证 Django 会话、CSRF 校验与 Agent HTTP/SSE 的协作，不覆盖 Nginx、真实浏览器或外部模型。
-
-## 授权
-
-本模块用于作品展示。使用范围与例外见[根目录权利声明](../LICENSE)，第三方内容适用各自条款。

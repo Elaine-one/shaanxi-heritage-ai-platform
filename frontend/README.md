@@ -1,8 +1,10 @@
 # 访客网站
 
-[平台总览](../README.md) · [业务接口](../backend/README.md) · [智能助手](../Agent/README.md) · [前端测试](tests/README.md)
+[平台总览](../README.md) · [平台架构](../docs/architecture.md) · [功能与界面导览](../docs/features.md) · [业务接口](../backend/README.md) · [智能助手](../Agent/README.md) · [前端测试](tests/README.md)
 
-访客网站使用 HTML、CSS 和原生 JavaScript。每个页面都有独立入口，名录、地图、社区和个人中心共享登录状态、请求封装与交互组件。
+访客网站使用 HTML、CSS 和原生 JavaScript。每个页面都有独立入口，名录、地图、社区和个人中心共享登录状态、请求封装与交互组件。页面与截图说明见[功能与界面导览](../docs/features.md)。
+
+![非遗地图页面，左侧项目列表与右侧分布地图](../docs/assets/screenshots/heritage-map.jpg)
 
 ## 本地预览
 
@@ -18,8 +20,11 @@
 | 地图与详情 | [非遗地图](pages/heritage-map.html)、[项目详情](pages/heritage-detail.html) | [地图、侧栏与详情](js/pages/heritage/) |
 | 资讯与政策 | [资讯](pages/news.html)、[政策](pages/policy.html) | [资讯列表](js/pages/news.js)、[政策列表](js/pages/policy.js) |
 | 社区与创作 | [论坛](pages/forum.html)、[创作中心](pages/creation-center.html) | [论坛交互](js/pages/forum/)、[作品管理](js/pages/user/creation-center.js) |
-| 个人空间 | [个人中心](pages/profile.html) | [个人资料](js/pages/user/profile.js)、[旅行计划](js/pages/user/compact-planning.js) |
+| 个人空间 | [个人中心](pages/profile.html) | [个人资料](js/pages/user/profile.js)、[简版规划对话](js/pages/user/compact-planning.js)（保存的计划与攻略在工作台查看） |
 | 智能助手 | [对话工作台](pages/agent-workbench.html) | [悬浮问答](js/components/knowledge-assistant.js)、[工作台](js/pages/agent-workbench.js) |
+| 登录与账号 | [登录](pages/login.html)、[注册](pages/register.html)、[找回密码](pages/forgot-password.html) | 登录弹窗与身份模块共用同一会话接口 |
+
+悬浮问答由 [knowledge-assistant.js](js/components/knowledge-assistant.js) 在首页、名录、项目详情、地图、资讯、政策、论坛、创作中心、用户创作与个人中心等页面注入，匿名可用。
 
 ## 请求与界面状态
 
@@ -34,7 +39,3 @@
 ```bash
 node --test frontend/tests/unit/*.test.cjs
 ```
-
-## 授权
-
-本模块用于作品展示。使用范围与例外见[根目录权利声明](../LICENSE)，第三方内容适用各自条款。

@@ -1,6 +1,6 @@
 # 开发、数据维护与验证
 
-[平台总览](../README.md) · [访客网站](../frontend/README.md) · [管理后台](../admin-frontend/README.md) · [Django](../backend/README.md) · [Agent](../Agent/README.md)
+[平台总览](../README.md) · [平台架构与部署](architecture.md) · [功能与界面导览](features.md) · [访客网站](../frontend/README.md) · [管理后台](../admin-frontend/README.md) · [Django](../backend/README.md) · [Agent](../Agent/README.md)
 
 这份指南说明跨模块变更从哪里开始、需要验证哪些边界。文中的人工检查适用于获得授权的开发环境。仓库当前的自动化范围以 [CI 工作流](../.github/workflows/ci.yml)为准。
 
@@ -22,28 +22,9 @@
 
 ### 登录与权限
 
-```mermaid
-sequenceDiagram
-    accTitle: 登录态在业务服务与规划服务之间的传递
-    participant B as 浏览器
-    participant N as Nginx
-    participant D as Django
-    participant A as Agent
-    B->>N: 登录请求
-    N->>D: 业务认证
-    D-->>B: 经网关返回会话 Cookie
-    B->>N: 提交规划请求
-    N->>A: 转发会话与请求校验信息
-    A->>D: 请求验证当前用户
-    D-->>A: 返回身份或拒绝
-    alt 身份有效且有权访问会话
-        A-->>B: 经网关返回 Run 标识
-    else 校验失败
-        A-->>B: 返回错误，不启动执行
-    end
-```
+规划接口要求登录。登录态由 Django 会话 Cookie 承载，Agent 请求到达后调用 Django 的 `/api/agent-auth/verify/` 校验会话（非安全方法再校验 CSRF），再按用户校验 Thread、Run、计划与报告归属；管理后台的界面守卫不替代 Django 管理 API 的权限检查，Django 内置 `/admin/` 与 `/vue-admin/` 共用同一套账号与会话。站点悬浮问答使用独立的匿名接口路径，不经上述规划会话流程。
 
-Django [校验会话](../backend/heritage_api/api/agent_auth.py)，Agent 在[路由层](../Agent/api_v1/routes.py)检查目标资源归属。管理端的路由守卫控制界面访问，真正的管理权限由 [Django 管理接口](../backend/heritage_api/api/admin_api.py)执行。站点悬浮问答有单独的匿名请求路径，不经上述规划会话流程。
+跨服务身份与访问校验的时序、转发头白名单与管理面访问限制见[平台架构与部署](architecture.md#跨服务身份与访问校验)。
 
 ## 数据更新
 
@@ -52,14 +33,15 @@ Django [校验会话](../backend/heritage_api/api/agent_auth.py)，Agent 在[路
 ```mermaid
 flowchart TB
     accTitle: 业务名录、公开语料与知识图谱的数据来源
+    accDescr: 管理后台通过 Django 业务接口写入 MySQL 业务库，业务库同时支撑名录与详情展示。语料与图谱由独立维护命令从业务库同步到 Chroma 索引与 Neo4j；已发布语料供站点问答与智能规划引用，图谱与外部在线查询供智能规划使用。
     editor["管理后台"] --> django["Django 业务接口"]
     django --> db[("MySQL 业务库")]
     db --> site["名录与项目详情"]
     db --> corpus["人工同步语料<br/>选取字段 · 切块 · 建索引"]
-    db --> graph["人工同步关系<br/>项目 · 地区 · 传承关系"]
+    db --> graphsync["人工同步关系<br/>项目 · 地区 · 传承关系"]
     corpus --> idx[("Chroma 索引")]
     corpus --> rev[("语料版本与发布记录")]
-    graph --> neo[("Neo4j 图谱")]
+    graphsync --> neo[("Neo4j 图谱")]
     idx --> read["已发布语料检索"]
     rev --> read
     read --> qa["站点问答"]
@@ -68,7 +50,7 @@ flowchart TB
     online["在线查询<br/>时刻 · 交通 · 预约条件"] --> plan
 ```
 
-更新名录时，通过后台表单修改业务字段，保存后页面按业务数据展示。语料和图谱由独立维护命令同步，网站保存操作不会触发整库重建。
+更新名录时，通过后台表单修改业务字段，保存后页面按业务数据展示。语料和图谱由独立维护命令同步，网站保存操作不会触发整库重建。语料发布与下架在下一次 Agent 装配（重启）后生效；索引重建期间在线检索可能短暂不可用，维护前先看[知识能力说明](../Agent/docs/features/knowledge.md#语料维护与发布)。
 
 | 问题 | 优先核对 | 不应据此推断 |
 | --- | --- | --- |
@@ -90,12 +72,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     accTitle: 从局部修改到集成验证
+    accDescr: 开发从明确预期行为与失败场景开始，定位调用方、接口与数据所有者后更新实现、测试和文档并在本地复测；创建 PR 或推送到 main/develop 后由 GitHub Actions 并行运行 Agent、Django、访客网站与管理后台测试，再人工核对受影响的集成路径。
     scope["明确预期行为与失败场景"] --> contract["定位调用方、接口与数据所有者"]
     contract --> local["更新实现、测试和文档<br/>在本地复现并复测"]
     local --> trigger["创建 PR 或推送到 main / develop"]
     subgraph ci["GitHub Actions · 并行任务"]
         agent["Agent<br/>默认测试集"]
-        django["Django<br/>隔离库测试"]
+        django["Django 测试<br/>SQLite 内存库"]
         web["访客网站<br/>Node 单测"]
         admin["管理后台<br/>单测与构建"]
     end
