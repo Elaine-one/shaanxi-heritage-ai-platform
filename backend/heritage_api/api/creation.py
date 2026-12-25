@@ -282,6 +282,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             today_creations = UserCreation.objects.filter(
                 status='published',
                 is_public=True,
+                author__is_active=True,
                 created_at__date=today
             ).count()
 
@@ -290,6 +291,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             week_creations = UserCreation.objects.filter(
                 status='published',
                 is_public=True,
+                author__is_active=True,
                 created_at__date__gte=week_start
             ).count()
 
@@ -298,6 +300,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             month_creations = UserCreation.objects.filter(
                 status='published',
                 is_public=True,
+                author__is_active=True,
                 created_at__date__gte=month_start
             ).count()
 

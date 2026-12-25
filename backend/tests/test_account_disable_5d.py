@@ -166,3 +166,27 @@ class AccountDisableEnableTests(TestCase):
         self.assertEqual(self.anon.get(
             '/api/media/auth/', HTTP_X_ORIGINAL_URI='/media/forum_images/active-img.png'
         ).status_code, 200)
+
+    def test_statistics_exclude_disabled_author_in_all_windows(self):
+        """创作统计 total/today/week/month/by_type 与可见性同一口径。"""
+        def statistics():
+            return self.anon.get('/api/creations/statistics/').json()
+
+        before = statistics()
+        self.assertGreaterEqual(before['total'], 1)
+        self.assertGreaterEqual(before['today'], 1)
+        self.assertGreaterEqual(before['week'], 1)
+        self.assertGreaterEqual(before['month'], 1)
+        self.assertTrue(any(row['type'] == 'photo' for row in before['by_type']))
+
+        self.assertEqual(self._disable(False).status_code, 200)
+        after = statistics()
+        # 其他作者本月无创作：禁用作者在全部窗口与类型分布中不再计入
+        self.assertEqual(after['total'], 0)
+        self.assertEqual(after['today'], 0)
+        self.assertEqual(after['week'], 0)
+        self.assertEqual(after['month'], 0)
+        self.assertEqual(after['by_type'], [])
+
+        self.assertEqual(self._disable(True).status_code, 200)
+        self.assertGreaterEqual(statistics()['total'], 1)

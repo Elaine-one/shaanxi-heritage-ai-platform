@@ -13,6 +13,7 @@ from .models.forum import (
     ForumPostFavorite, ForumUserFollow, ForumReport,
     ForumAnnouncement, ForumRule, ForumUserStats
 )
+from .services import counters
 
 
 # 内联类定义
@@ -343,6 +344,17 @@ class ForumPostAdmin(admin.ModelAdmin):
     )
     
     readonly_fields = ('view_count', 'like_count', 'comment_count', 'favorite_count', 'created_at', 'updated_at', 'last_reply_at')
+
+    def save_model(self, request, obj, form, change):
+        """状态编辑（含 changelist 的 list_editable）与管理 API 同口径：
+        deleted 边界变化时同步作者发帖计数，避免后台直改造成统计漂移。"""
+        old_status = (
+            ForumPost.objects.filter(pk=obj.pk).values_list('status', flat=True).first()
+            if change else None
+        )
+        super().save_model(request, obj, form, change)
+        if change:
+            counters.on_forum_post_status_changed(obj, old_status, obj.status)
 
 
 @admin.register(ForumTag)

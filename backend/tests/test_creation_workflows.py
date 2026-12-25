@@ -166,3 +166,43 @@ class CreationWorkflowTests(TestCase):
         self.assertTrue(self.work.is_featured)
         self.assertGreater(self.work.updated_at, past)
         self.assertIsNotNone(self.work.published_at)
+
+    def test_multipart_create_keeps_model_default_visibility(self):
+        """multipart 创建缺省布尔沿用模型默认，不被 DRF 静默写成 False。
+
+        前端创建表单不提交 ``is_public``：若被 DRF 的 HTML 形态缺省
+        （BooleanField → False）覆盖，用户通过 UI 发的每一件作品都会变成
+        仅自己可见。回归锁定缺省公开、显式 false 仍生效。
+        """
+        response = self.client.post(
+            "/api/creations/",
+            {"title": "multipart 缺省可见性", "description": "说明",
+             "type": "article", "tags": "[]"},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertTrue(body["is_public"])
+        self.assertEqual(body["status"], "published")
+
+        response = self.client.post(
+            "/api/creations/",
+            {"title": "multipart 显式私密", "description": "说明",
+             "type": "article", "tags": "[]", "is_public": "false",
+             "status": "draft"},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertFalse(body["is_public"])
+        self.assertEqual(body["status"], "draft")
+
+        # JSON 路径同样不提交时沿用模型默认
+        response = self.client.post(
+            "/api/creations/",
+            {"title": "json 缺省可见性", "description": "说明",
+             "type": "article", "tags": []},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertTrue(response.json()["is_public"])
