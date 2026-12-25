@@ -239,8 +239,13 @@ class UserCreationSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+        # 文件清理必须在事务提交后执行：与 perform_destroy / L4 一致性约定
+        # 一致。直接调用在 rollback 场景下会删掉仍被 DB 引用的文件，造成
+        # 悬空引用；on_commit 下失败模式统一为遗留孤儿文件。
         if replaced_names:
-            delete_media_names_if_unreferenced(replaced_names, exclude_pk=instance.pk)
+            transaction.on_commit(
+                lambda names=list(replaced_names), pk=instance.pk:
+                    delete_media_names_if_unreferenced(names, exclude_pk=pk))
         return instance
 
 

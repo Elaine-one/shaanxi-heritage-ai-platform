@@ -245,6 +245,32 @@ class CreationWorkflowTests(TestCase):
         self.assertFalse(storage.exists(unique_name))
 
 
+    def test_update_media_cleanup_deferred_until_commit(self):
+        """媒体替换清理走 on_commit：未提交前不删文件，避免 rollback 悬空引用。"""
+        from django.core.files.base import ContentFile
+        import base64
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+            "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        work = UserCreation.objects.create(
+            author=self.owner, title="带图作品", description="说明", type="photo",
+            status="published")
+        work.media_file.save("old.png", ContentFile(png), save=True)
+        old_name = work.media_file.name
+        storage = work.media_file.storage
+        self.assertTrue(storage.exists(old_name))
+
+        # 捕获 on_commit 回调但不执行：清理应被推迟，文件保留
+        with self.captureOnCommitCallbacks(execute=False):
+            response = self.client.patch(
+                f"/api/creations/{work.pk}/",
+                {"media_file": ContentFile(png, name="new.png")},
+                format="multipart",
+            )
+        self.assertIn(response.status_code, (200, 201), response.content)
+        self.assertTrue(storage.exists(old_name),
+                        "提交前清理不得执行，否则 rollback 会留下悬空引用")
+
     def test_author_cannot_self_feature_or_set_admin_status(self):
         """is_featured 只读（精选走管理员动作）；作者 PATCH 不可设审核语义状态。"""
         response = self.client.patch(
