@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import router from '@/router'
 import { ElMessage } from 'element-plus'
 import { assertAdminJson } from '@/utils/admin-response'
+import { extractErrorMessage } from '@/utils/error-message'
 
 const request = axios.create({
   baseURL: '/api',
@@ -40,7 +41,7 @@ request.interceptors.response.use(
   },
   (error) => {
     const status = error.response?.status
-    const message = error.response?.data?.message || error.response?.data?.detail || '请求失败'
+    const message = extractErrorMessage(error.response?.data) || '请求失败'
 
     if (status === 401) {
       const authStore = useAuthStore()
