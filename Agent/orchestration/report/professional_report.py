@@ -153,12 +153,30 @@ def _cover_meta(requirements, days: list[dict]) -> str:
         return (f'<div><span>{html_lib.escape(label)}</span>'
                 f'<strong>{html_lib.escape(str(value or "待定"))}</strong></div>')
 
-    party = annotated(_requirement_value(requirements, "companion_count"),
-                      "companion_count")
-    group = annotated(_human_value("companion_group",
-                                   _requirement_value(requirements, "companion_group")),
-                      "companion_group")
-    party_text = " · ".join(str(part) for part in (party, group) if part) or "待定"
+    def companion_text() -> str:
+        count = _requirement_value(requirements, "companion_count")
+        group = _human_value(
+            "companion_group",
+            _requirement_value(requirements, "companion_group"),
+        )
+        count_text = str(count or "").strip()
+        if count_text and not count_text.endswith("人"):
+            count_text = f"{count_text} 人"
+        group_text = str(group or "").strip()
+        if not group_text:
+            return count_text or "待定"
+        if not count_text:
+            return group_text
+        # “1 人”与“一个人”语义重复：只保留带单位的人数表达，避免
+        # “1 · 一个人”这类原值拼接；其他群体类型保留解释性描述。
+        if group_text == "一个人" and count_text in ("1 人", "1.0 人", "1 位"):
+            return count_text
+        if group_text == count_text:
+            return count_text
+        return f"{count_text} · {group_text}"
+
+    party_text = annotated(
+        companion_text(), "companion_count", "companion_group") or "待定"
     mode_value = _requirement_value(requirements, "travel_mode")
     mode = annotated(_human_value("travel_mode", mode_value), "travel_mode")
     if not mode_value:

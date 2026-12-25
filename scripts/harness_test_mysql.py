@@ -66,6 +66,10 @@ def start(binary: Path, root: Path, port: int) -> None:
     values = dict(AGENT_DB_HOST="127.0.0.1", AGENT_DB_PORT=str(port),
                   AGENT_DB_NAME="heritage_agent_v1", AGENT_DB_USER="harness_test",
                   AGENT_DB_PASSWORD=password, AGENT_DB_POOL_SIZE="8",
+                  # 集成测试与独立 MySQL 实例配套的 SQLite 路径：必须位于本实例
+                  # 根目录，禁止继承开发者真实 Agent/data/runtime 文件。
+                  AGENT_CHECKPOINT_DB=str((root / "checkpoint.db").resolve()),
+                  AGENT_USER_MEMORY_DB=str((root / "user-memory.db").resolve()),
                   AGENT_TEST_MYSQL_UUID=server_uuid, AGENT_TEST_MYSQL_MARKER=marker)
     env_file = root / "test.env"
     env_file.write_text("\n".join(f"{key}={value}" for key, value in values.items()) + "\n", encoding="utf-8")

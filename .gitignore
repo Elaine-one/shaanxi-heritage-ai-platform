@@ -36,6 +36,8 @@ Agent/data/*
 !/scripts/llm_verify_inheritors.py
 !/scripts/match_dynasties.py
 !/scripts/test_inheritor_parser.py
+# CI 可移植文档检查（公开资产）
+!/scripts/check_portable_docs.py
 # 部署辅助脚本（公开资产）：生成本机自签 TLS 证书
 !/scripts/generate-local-cert.sh
 /backend/scripts/

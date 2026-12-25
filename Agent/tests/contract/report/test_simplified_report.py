@@ -3194,3 +3194,25 @@ def test_complete_label_and_distance_rounding_do_not_overclaim():
     assert _format_distance(35.171) == "35.2"
     assert _format_distance(6.0) == "6"
     assert _format_distance(None) == "—"
+
+
+def test_cover_meta_companion_count_unit_and_solo_dedup():
+    from Agent.orchestration.report.professional_report import _cover_meta
+    from Agent.orchestration.report.magazine_report import render_magazine_report_html
+    days = build_report_days(_payload(), [])
+    requirements = {
+        "companion_count": {"value": 1, "source": "user_input"},
+        "companion_group": {"value": "solo", "source": "user_input"},
+    }
+    cover = _cover_meta(requirements, days)
+    assert "1 · 一个人" not in cover
+    assert "<strong>1 人</strong>" in cover
+    requirements["companion_count"] = {"value": 2, "source": "user_input"}
+    requirements["companion_group"] = {"value": "friends", "source": "user_input"}
+    cover2 = _cover_meta(requirements, days)
+    assert "2 人 · 朋友结伴" in cover2
+    sections = parse_commentary("## 总览\n概述\n### 第 1 天\n内容", required_days=1)
+    magazine = render_magazine_report_html(
+        days, sections, title="同行", meta="", assessment="complete",
+        requirements=requirements)
+    assert "2 人 · 朋友结伴" in magazine

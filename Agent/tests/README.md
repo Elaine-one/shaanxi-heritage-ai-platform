@@ -39,13 +39,13 @@ python -m pytest Agent/tests/contract/knowledge/test_heritage_tools.py Agent/tes
 
 ## MySQL 集成
 
-只接受显式隔离实例，不读取开发库配置。通过 `python scripts/harness_test_mysql.py start --help` 查看创建命令，使用新实例目录。将 PowerShell 环境变量 `AGENT_DB_ENV_FILE` 设为该实例的 `test.env` 绝对路径，再运行：
+只接受显式隔离实例，不读取开发库配置。通过 `python scripts/harness_test_mysql.py start --help` 查看创建命令，使用新实例目录。生成的 `test.env` 已同时包含隔离的 `AGENT_CHECKPOINT_DB` 与 `AGENT_USER_MEMORY_DB`（位于该实例根目录，不会读取真实运行时文件）。将 PowerShell 环境变量 `AGENT_DB_ENV_FILE` 设为该实例的 `test.env` 绝对路径，再运行：
 
 ```powershell
 python -m pytest Agent/tests/integration --db-env-file "$env:AGENT_DB_ENV_FILE" -q -o log_cli=false
 ```
 
-fixture 在迁移或写入前核对 server_uuid、专用 marker 与库名。不可把 `Agent/.env` 用作测试配置；停止实例后保留数据供回查。
+若手工提供自己的隔离 MySQL 配置，必须同时设置 `AGENT_DB_ENV_FILE` 与 `AGENT_CHECKPOINT_DB`（以及 `AGENT_USER_MEMORY_DB` 或让其与检查点同目录默认派生），否则持久化组合测试会因缺少检查点路径明确失败。fixture 在迁移或写入前核对 server_uuid、专用 marker 与库名。不可把 `Agent/.env` 用作测试配置；停止实例后保留数据供回查。
 
 ## 本地知识质量
 

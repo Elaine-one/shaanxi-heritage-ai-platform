@@ -39,6 +39,18 @@ const CACHE_DURATION = 1000; // 1秒缓存
  */
 function getFormattedDateTime(options = DATE_FORMAT_OPTIONS.FULL) {
     const now = new Date();
+    const hasTime = options && (Object.prototype.hasOwnProperty.call(options, 'hour')
+        || Object.prototype.hasOwnProperty.call(options, 'minute')
+        || Object.prototype.hasOwnProperty.call(options, 'second'));
+    const hasDate = options && (Object.prototype.hasOwnProperty.call(options, 'year')
+        || Object.prototype.hasOwnProperty.call(options, 'month')
+        || Object.prototype.hasOwnProperty.call(options, 'day'));
+    if (hasTime && !hasDate) {
+        return now.toLocaleTimeString('zh-CN', options);
+    }
+    if (hasTime && hasDate) {
+        return now.toLocaleString('zh-CN', options);
+    }
     return now.toLocaleDateString('zh-CN', options);
 }
 
