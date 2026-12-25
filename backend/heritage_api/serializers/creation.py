@@ -7,8 +7,11 @@ like_count/comment_count 在本文件与 ``api.creation`` 内以 ``F()`` 原子
 回退 ``F()``）；favorite/share 计数当前无自动维护路径；``services.counters``
 仅承担论坛域计数。
 """
+import uuid
+
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
+from rest_framework.fields import empty
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import F
@@ -19,16 +22,41 @@ from ..models.creation import (
     CreationViewHistory, CreationFavorite,
 )
 from ..utils import format_datetime
+from ..services.media_cleanup import delete_media_names_if_unreferenced
 from ..services.visibility import visible_creations
 from ..validators import reencode_image_upload
 from .fields import StrictPositiveIDRelatedField, StrictPositiveIntIDField
 from .user import PublicUserSerializer
+
+# 各创作类型允许的媒体扩展名（create/update 共用；article 无附件）。
+CREATION_MEDIA_EXTENSIONS = {
+    'video': ['mp4', 'avi', 'mov'],
+    'photo': ['jpg', 'jpeg', 'png', 'gif'],
+    'music': ['mp3', 'wav'],
+}
+
+
+class MultipartBooleanField(serializers.BooleanField):
+    """multipart/HTML 表单创建时缺失布尔不用 DRF 的 False 兜底。
+
+    DRF 对 HTML 形态输入的非 partial 创建，缺失字段一律返回
+    ``default_empty_html``，而 ``BooleanField`` 固定为 ``False``——
+    multipart 上传里未提交的 ``is_public`` 会被静默写成私密，覆盖模型
+    默认值。此回退到字段 ``default``（缺省即跳过、沿用模型默认）；
+    显式提交的 ``true/false`` 行为不变。
+    """
+
+    default_empty_html = empty
 
 
 class UserCreationSerializer(serializers.ModelSerializer):
     """用户创作序列化器"""
     user = PublicUserSerializer(source='author', read_only=True)
     tags = serializers.JSONField()
+
+    # 可写布尔显式声明为 MultipartBooleanField：multipart 创建缺省时不落 False
+    is_featured = MultipartBooleanField(required=False)
+    is_public = MultipartBooleanField(required=False)
 
     # 统计字段
     like_count = serializers.IntegerField(read_only=True)
@@ -107,22 +135,13 @@ class UserCreationSerializer(serializers.ModelSerializer):
             return obj.media_file.url
         return None
 
-    def create(self, validated_data):
-        """创建创作：图片类型强制真实解码重编码，其余类型校验扩展名/大小。"""
-        import uuid
+    def _prepare_media(self, validated_data, creation_type, actor_id):
+        """create/update 共用的媒体处理（原地修改 validated_data）。
 
-        request = self.context.get('request')
-        if request and request.user:
-            validated_data['author'] = request.user
-        validated_data['status'] = 'draft' if validated_data.get('status') == 'draft' else 'published'
-        creation_type = validated_data.get('type', 'article')
-        allowed_extensions = {
-            'video': ['mp4', 'avi', 'mov'],
-            'photo': ['jpg', 'jpeg', 'png', 'gif'],
-            'music': ['mp3', 'wav'],
-        }
-
-        thumbnail = validated_data.pop('thumbnail', None)
+        缩略图与照片强制真实解码重编码，视频/音乐校验扩展名与大小并按
+        服务端命名改名；任何校验失败直接 400，不落盘。
+        """
+        thumbnail = validated_data.get('thumbnail')
         if thumbnail:
             try:
                 data, ext = reencode_image_upload(
@@ -138,16 +157,16 @@ class UserCreationSerializer(serializers.ModelSerializer):
             validated_data['thumbnail'] = ContentFile(
                 data, name=f"{uuid.uuid4().hex}.{ext}")
 
-        if validated_data.get('media_file'):
-            media_file = validated_data['media_file']
+        media_file = validated_data.get('media_file')
+        if media_file:
             if hasattr(media_file, 'size') and media_file.size > 50 * 1024 * 1024:
                 raise serializers.ValidationError('文件大小不能超过50MB')
-            if creation_type in allowed_extensions:
+            if creation_type in CREATION_MEDIA_EXTENSIONS:
                 file_extension = media_file.name.split('.')[-1].lower()
-                if file_extension not in allowed_extensions[creation_type]:
+                if file_extension not in CREATION_MEDIA_EXTENSIONS[creation_type]:
                     raise serializers.ValidationError(
                         f'不支持的文件格式。{creation_type}类型支持: '
-                        f'{", ".join(allowed_extensions[creation_type])}'
+                        f'{", ".join(CREATION_MEDIA_EXTENSIONS[creation_type])}'
                     )
             if creation_type == 'photo':
                 try:
@@ -165,21 +184,47 @@ class UserCreationSerializer(serializers.ModelSerializer):
                 validated_data['media_file'] = ContentFile(
                     data, name=f"{uuid.uuid4().hex}.{ext}")
             else:
-                user_id = request.user.id if request and request.user else 0
                 timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
                 file_extension = media_file.name.split('.')[-1].lower()
                 media_file.name = (
-                    f"{user_id}_{timestamp}_{str(uuid.uuid4())[:8]}.{file_extension}")
+                    f"{actor_id}_{timestamp}_{str(uuid.uuid4())[:8]}.{file_extension}")
 
+    def create(self, validated_data):
+        """创建创作：媒体与缩略图强制真实解码重编码（见 ``_prepare_media``）。"""
+        request = self.context.get('request')
+        if request and request.user:
+            validated_data['author'] = request.user
+        validated_data['status'] = 'draft' if validated_data.get('status') == 'draft' else 'published'
+        self._prepare_media(
+            validated_data,
+            creation_type=validated_data.get('type', 'article'),
+            actor_id=request.user.id if request and request.user else 0,
+        )
         return UserCreation.objects.create(**validated_data)
 
     def update(self, instance, validated_data):
-        """更新创作"""
-        # 更新基本字段
+        """更新创作：媒体字段与 create 同一校验/重编码口径。
+
+        被替换或置空的旧文件在保存成功后按引用检查清理，不产生孤儿文件。
+        """
+        self._prepare_media(
+            validated_data,
+            creation_type=validated_data.get('type', instance.type),
+            actor_id=instance.author_id or 0,
+        )
+        replaced_names = []
+        for field in ('media_file', 'thumbnail'):
+            if field not in validated_data:
+                continue
+            old = getattr(instance, field, None)
+            old_name = getattr(old, 'name', '') if old else ''
+            if old_name and old_name != getattr(validated_data[field], 'name', None):
+                replaced_names.append(old_name)
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-
+        if replaced_names:
+            delete_media_names_if_unreferenced(replaced_names, exclude_pk=instance.pk)
         return instance
 
 

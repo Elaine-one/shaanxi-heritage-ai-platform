@@ -19,6 +19,9 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_AVATAR_PIXELS = 4096 * 4096
 MAX_IMAGE_PIXELS = 4096 * 4096
 MAX_ANIMATION_FRAMES = 200
+# 动图所有帧转 RGBA 后全部驻留内存：单帧受 max_pixels 限制，累计像素
+# 再按 max_pixels 的倍数收紧，防止多帧大尺寸 GIF 放大认证用户的内存占用。
+MAX_ANIMATION_TOTAL_PIXELS_RATIO = 4
 
 
 def reencode_image_upload(
@@ -70,8 +73,10 @@ def reencode_image_upload(
                         raise ValueError("动图帧数过多")
                     frame.load()
                     fw, fh = frame.size
+                    if fw <= 0 or fh <= 0 or fw * fh > max_pixels:
+                        raise ValueError("图片像素尺寸超限")
                     total_pixels += fw * fh
-                    if total_pixels > max_pixels * MAX_ANIMATION_FRAMES:
+                    if total_pixels > max_pixels * MAX_ANIMATION_TOTAL_PIXELS_RATIO:
                         raise ValueError("图片像素尺寸超限")
                     frames.append(frame.convert("RGBA"))
                     durations.append(int(image.info.get("duration", 100) or 100))
