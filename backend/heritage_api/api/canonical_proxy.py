@@ -80,12 +80,20 @@ def _safe_headers(request) -> dict[str, str]:
 
 
 def _unavailable_response() -> JsonResponse:
-    """避免把连接地址、异常或 canonical 内部状态暴露给浏览器。"""
+    """避免把连接地址、异常或 canonical 内部状态暴露给浏览器。
+
+    错误结构对齐 Agent 产品契约（{code,message,retryable,details,run_id,
+    correlation_id}），code 取 ErrorCode 白名单内的 MODEL_PROVIDER_UNAVAILABLE
+    语义（上游不可达/未就绪），机器侧可按 retryable 统一退避。
+    """
     return JsonResponse(
         {
-            "code": "CANONICAL_SERVICE_UNAVAILABLE",
+            "code": "MODEL_PROVIDER_UNAVAILABLE",
             "message": "新版对话服务暂不可用，请稍后重试",
             "retryable": True,
+            "details": None,
+            "run_id": None,
+            "correlation_id": None,
         },
         status=503,
     )

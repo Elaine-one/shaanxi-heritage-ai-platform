@@ -31,9 +31,12 @@ class CanonicalProxyTests(TestCase):
         self.assertEqual(
             response.json(),
             {
-                "code": "CANONICAL_SERVICE_UNAVAILABLE",
+                "code": "MODEL_PROVIDER_UNAVAILABLE",
                 "message": "新版对话服务暂不可用，请稍后重试",
                 "retryable": True,
+                "details": None,
+                "run_id": None,
+                "correlation_id": None,
             },
         )
 
