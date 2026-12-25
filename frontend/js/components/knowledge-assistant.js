@@ -5,7 +5,7 @@
     const host = document.createElement('knowledge-assistant');
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
-        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261212">
+        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261225">
         <button class="launcher" type="button" aria-label="非遗问答" title="非遗问答"
                 aria-expanded="false" aria-controls="assistant-panel">
             <span class="character" aria-hidden="true"><span class="character-art"></span></span>
@@ -196,6 +196,13 @@
         characterStage.style.removeProperty('--tilt');
     });
 
+    function dependencyReady(name) {
+        if (name === 'marked') return typeof window.marked?.parse === 'function';
+        if (name === 'Sanitizer') return typeof window.Sanitizer?.sanitizeRichHTML === 'function';
+        if (name === 'AssistantMarkdown') return typeof window.AssistantMarkdown?.paint === 'function';
+        return Boolean(window[name]);
+    }
+
     async function loadMarkdown() {
         const dependencies = [
             ['marked', '/lib/vendor/marked.min.js'],
@@ -203,7 +210,9 @@
             ['AssistantMarkdown', '/lib/assistant-markdown.js?v=20261212'],
         ];
         for (const [name, url] of dependencies) {
-            if (window[name]) continue;
+            // 新版浏览器自带原生 window.Sanitizer（无 sanitizeRichHTML），不能只按
+            // 全局名判断已加载，否则项目 sanitizer 被跳过、问答退化为纯文本。
+            if (dependencyReady(name)) continue;
             await new Promise((resolve, reject) => {
                 const script = document.createElement('script');
                 script.src = url;

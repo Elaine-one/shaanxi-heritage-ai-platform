@@ -216,6 +216,35 @@ class TestWebsiteKnowledgeAnswer:
         assert payload["evidence"][0]["text"] == "华州皮影使用碗碗腔。"
         assert not model.requests[0].allowed_tools
 
+    def test_streamed_deltas_match_final_answer_with_blank_line_and_markdown(self):
+        class StreamingModel(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                request.stream_sink("answered\n\n")
+                request.stream_sink("## 一、分类\n\n")
+                request.stream_sink("- **路鼓**：行进表演 [1]。\n")
+                return ModelResponse(
+                    content="answered\n\n## 一、分类\n\n- **路鼓**：行进表演 [1]。\n",
+                    done=True, streamed=True,
+                )
+
+        retriever = FixedKnowledgeRetrieval(evidence=(KnowledgeEvidence(
+            source_type="vector", heritage_id="heritage-1", content="路鼓：行进表演。",
+            provenance={"title": "安塞腰鼓", "chunk_id": "c-1", "scope": "public"}, score=0.9,
+        ),))
+        app, _, _, _ = _build(knowledge_retrieval=retriever, model=StreamingModel())
+        with TestClient(app) as client:
+            answer = client.post("/api/v1/knowledge/answer", headers={"Accept": "text/event-stream"},
+                                 json={"question": "安塞腰鼓的表演形式", "previous_turns": []})
+
+        frames = [frame.splitlines() for frame in answer.text.strip().split("\n\n")]
+        deltas = "".join(
+            json.loads(lines[1][6:])["delta"]
+            for lines in frames if lines[0] == "event: content_delta"
+        )
+        done = json.loads(next(lines for lines in frames if lines[0] == "event: done")[1][6:])
+        assert deltas == done["answer"] == "## 一、分类\n\n- **路鼓**：行进表演 [1]。"
+
     def test_new_topic_does_not_reuse_previous_question_for_retrieval(self):
         """新主题问题只按当前问题检索，不把上一轮问题拼入造成证据被旧主题占据。"""
         retriever = FixedKnowledgeRetrieval(evidence=())
