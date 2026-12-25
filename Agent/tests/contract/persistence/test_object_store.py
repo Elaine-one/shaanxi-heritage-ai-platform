@@ -70,6 +70,16 @@ def fake_minio(monkeypatch):
 
 
 class TestBuildReportObjectStore:
+    def test_composition_dev_optin_inmemory_and_fail_closed(self):
+        """组合根 dev 替身：inmemory 显式放行，其余取值 fail-closed。"""
+        from Agent.bootstrap.composition import _build_report_objects
+
+        assert _build_report_objects({}) is None
+        store = _build_report_objects({"AGENT_DEV_REPORT_OBJECT_STORE": "inmemory"})
+        assert isinstance(store, InMemoryReportObjectStore)
+        with pytest.raises(ValueError):
+            _build_report_objects({"AGENT_DEV_REPORT_OBJECT_STORE": "minio"})
+
     def test_all_missing_returns_none(self):
         assert build_report_object_store({}) is None
         assert build_report_object_store(None) is None

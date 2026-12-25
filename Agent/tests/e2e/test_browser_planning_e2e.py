@@ -892,12 +892,17 @@ def test_browser_interaction_suspend_resume(e2e_env):
             assert confirm.is_enabled(), "选中选项后确认键应可用"
             assert len(resume_posts()) == 0, "点选本身不得提交"
             confirm.click()
+            # 终态判定必须排除流式/交互节点：恢复正文先出现在流式气泡里，
+            # done 处理完成才会定稿为普通 assistant 消息。
             page.wait_for_function(
                 """() => {
                     const msgs = document.querySelectorAll(
-                        '#transcript .message.is-assistant .message-content');
+                        '#transcript .message.is-assistant');
                     const last = msgs[msgs.length - 1];
-                    return last && last.textContent.includes('西安市');
+                    return last
+                        && !last.classList.contains('is-streaming')
+                        && !last.classList.contains('is-question')
+                        && last.textContent.includes('西安市');
                 }""",
                 timeout=30000,
             )
@@ -1729,7 +1734,7 @@ def test_browser_forum_post_key_interactions(e2e_env):
     from concurrent.futures import ThreadPoolExecutor
     from django.contrib.auth.models import User
     from django.db import connections
-    from heritage_api.forum_models import ForumPost, ForumReport
+    from heritage_api.models.forum import ForumPost, ForumReport
 
     def db_run(action):
         """Playwright 同步事件循环同线程下，ORM 调用放到独立线程执行。"""

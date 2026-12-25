@@ -371,6 +371,24 @@ class CanonicalComposition:
             raise first_error
 
 
+def _build_report_objects(env: dict[str, str]):
+    """报告存储装配：生产按 ``MINIO_*``；dev/浏览器 E2E 可显式 opt-in 替身。
+
+    ``AGENT_DEV_REPORT_OBJECT_STORE=inmemory`` 使用进程内对象表（报告正文
+    不落盘，进程退出即失），仅用于本地开发与浏览器 E2E；其余取值
+    fail-closed 拒绝启动，不静默降级。生产 compose 不设置该键。
+    """
+    mode = (env.get("AGENT_DEV_REPORT_OBJECT_STORE") or "").strip()
+    if not mode:
+        return build_report_object_store(env)
+    if mode != "inmemory":
+        raise ValueError(
+            "AGENT_DEV_REPORT_OBJECT_STORE 仅支持 inmemory；生产请留空并"
+            "配置 MINIO_ENDPOINT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY")
+    from Agent.infrastructure.object_store import InMemoryReportObjectStore
+    return InMemoryReportObjectStore()
+
+
 def build_canonical_deps_from_env(
     env: dict[str, str] | None = None,
     *,
@@ -406,7 +424,7 @@ def build_canonical_deps_from_env(
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations,
-        report_objects=build_report_object_store(env),
+        report_objects=_build_report_objects(env),
     )
     deps = CanonicalDeps(
         harness=harness,
@@ -556,7 +574,7 @@ def build_canonical_persistent_composition(
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations,
-        report_objects=build_report_object_store(env),
+        report_objects=_build_report_objects(env),
     )
     closeables: tuple[Callable[[], None], ...] = ()
     model_aclose = getattr(model, "aclose", None)

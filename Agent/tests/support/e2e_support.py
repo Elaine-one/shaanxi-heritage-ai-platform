@@ -41,7 +41,9 @@ LIVE_PORT = 8977
 # 于是本机跑着开发 agent 时，E2E 会连上那个 agent 走完整个旅程，而它按
 # 8010 之外的 verify 地址校验身份，表现为满屏 401 而非端口冲突。E2E 必须
 # 独占自己的端口，才能与开发 agent 并存。
-CANONICAL_PORT = 8011
+# 可经环境变量覆盖：默认 8011 与真实栈 compose 的 agent 宿主映射冲突时
+# （真实栈运行期间跑 E2E），用 AGENT_E2E_CANONICAL_PORT 换隔离端口。
+CANONICAL_PORT = int(os.environ.get('AGENT_E2E_CANONICAL_PORT', '8011'))
 TEST_USERNAME = "e2e-browser-user"
 TEST_PASSWORD = "e2e-only-password-1"
 _TEST_USER_ID_FLOOR = 1_500_000_000
@@ -385,7 +387,10 @@ def build_fake_model():
                     interaction_options=["西安市", "宝鸡市"],
                     token_usage=1,
                 )
-            if text == _ASK_ANSWER:
+            # 单题交互 resume 的模型输入是「题干 + 换行 + 回答：答案」
+            # （interaction 批量通道的确定性格式）；裸答案仅在没有题目
+            # 定义时出现。
+            if text == _ASK_ANSWER or text.endswith(f"回答：{_ASK_ANSWER}"):
                 return ModelResponse(
                     content="好的，已按西安市为你准备行程介绍。",
                     done=True,
@@ -445,7 +450,7 @@ def setup_django_and_fixtures(db_path: Path, *, user_id: int | None = None) -> d
         password=TEST_PASSWORD,
     )
     # profile 页面读取 user.profile；临时库不走真实注册流程，显式补齐夹具。
-    from heritage_api.user_models import UserProfile
+    from heritage_api.models.user import UserProfile
     UserProfile.objects.get_or_create(user=user)
     heritages = [
         Heritage.objects.create(
@@ -676,6 +681,9 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
                 "AGENT_DEV_KNOWLEDGE_MODEL_PATH"):
         env[key] = ""
     env["AGENT_DEV_PORT"] = str(canonical_port)
+    # 报告发布需要对象存储；浏览器 E2E 无 MinIO，显式 opt-in 进程内替身
+    # （组合根只认 inmemory，其余取值 fail-closed）。
+    env["AGENT_DEV_REPORT_OBJECT_STORE"] = "inmemory"
     env["AGENT_DEV_IDENTITY_VERIFY_URL"] = (
         f"http://127.0.0.1:{live_port}/api/agent-auth/verify/"
     )

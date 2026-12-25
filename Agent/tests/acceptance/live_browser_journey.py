@@ -111,7 +111,7 @@ def _create_fixture_user() -> dict:
     from django.http import HttpRequest
 
     from heritage_api.models import Heritage, UserFavorite
-    from heritage_api.user_models import UserProfile
+    from heritage_api.models.user import UserProfile
 
     heritages = list(Heritage.objects.order_by("id")[:2])
     if len(heritages) < 2:
@@ -146,7 +146,7 @@ def _cleanup_user(fixture: dict) -> dict:
     from django.contrib.sessions.models import Session
 
     from heritage_api.models import UserFavorite
-    from heritage_api.user_models import UserProfile
+    from heritage_api.models.user import UserProfile
 
     removed = {}
     removed["favorites"] = UserFavorite.objects.filter(
