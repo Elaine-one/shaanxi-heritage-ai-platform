@@ -156,14 +156,17 @@ class TestScheduler:
 class TestStoreQuery:
     """SQL 层语义（不连库：以语句文本断言筛选条件）。"""
 
-    def test_query_filters_terminal_and_age(self):
+    def test_query_filters_completed_unleased_and_age(self):
         import inspect
 
         from Agent.infrastructure.persistence.run_store import MySqlRunStore
 
         source = inspect.getsource(MySqlRunStore.list_retireable_runs)
-        assert "status IN (%s, %s, %s)" in source
+        assert "status = %s" in source
+        assert "execution_token IS NULL" in source
+        assert "pending_interaction IS NULL" in source
         assert "updated_at < %s" in source
         assert "LIMIT %s" in source
-        # 不含 waiting（合法停放不自动退休）
+        # 不自动回收 failed/cancelled 或 waiting（不能仅按年龄回收）
+        assert "FAILED" not in source and "CANCELLED" not in source
         assert "WAITING" not in source

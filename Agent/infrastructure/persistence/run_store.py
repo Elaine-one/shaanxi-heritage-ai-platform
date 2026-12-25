@@ -445,10 +445,13 @@ class MySqlRunStore:
             return cur.rowcount > 0
 
     def list_retireable_runs(self, *, cutoff, limit: int) -> list[PersistedRun]:
-        """**只读**列候选自动退休 Run：terminal 且 updated_at < cutoff。
+        """**只读**列候选自动退休 Run：仅 completed 且无租约/无待答交互。
 
-        不触碰 waiting_for_user（合法停放可恢复）与在途 Run；按 updated_at
-        升序取前 ``limit`` 条（最老的先退休）。
+        不触碰 waiting_for_user（合法停放可恢复）、在途 Run、失败/取消
+        （不能仅按年龄自动回收，须显式人工退休）以及仍持有执行租约或
+        未结算交互的 Run。按 ``updated_at`` 升序取前 ``limit`` 条：Run
+        进入终态时同一事务更新 ``updated_at``，之后终态行不再被业务推进
+        修改（租约清理也不改它），因此该时间即终态起算点的持久近似。
         """
         if limit < 1:
             return []
@@ -456,10 +459,10 @@ class MySqlRunStore:
         with self._pool.transaction() as cur:
             cur.execute(
                 f"SELECT {_COLUMNS} FROM runs "
-                "WHERE status IN (%s, %s, %s) AND updated_at < %s "
+                "WHERE status = %s AND execution_token IS NULL "
+                "AND pending_interaction IS NULL AND updated_at < %s "
                 "ORDER BY updated_at, run_id LIMIT %s",
-                (RunStatus.COMPLETED.value, RunStatus.FAILED.value,
-                 RunStatus.CANCELLED.value, stamp, int(limit)),
+                (RunStatus.COMPLETED.value, stamp, int(limit)),
             )
             return [_row_to_run(row) for row in cur.fetchall()]
 

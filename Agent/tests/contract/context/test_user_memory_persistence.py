@@ -83,6 +83,23 @@ class TestManagedSqliteStore:
 
         asyncio.run(run())
 
+    def test_more_than_500_facts_are_not_truncated_before_sorting(self, tmp_path):
+        async def run():
+            store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
+            mem = BaseStoreUserMemory(store)
+            for i in range(505):
+                await mem.put_fact(_fact(
+                    f"f{i:04d}", "u1", f"偏好：v{i}", "th-1"))
+            facts = await mem.get_facts("u1")
+            assert len(facts) == 505
+            ids = [fact.fact_id for fact in facts]
+            assert "f0504" in ids and "f0000" in ids
+            # 新写入的偏好不能被 store 侧 500 条截断遗漏
+            assert facts[-1].content == "偏好：v504"
+            await store.aclose()
+
+        asyncio.run(run())
+
     def test_cross_loop_reuse_fails_explicitly(self, tmp_path):
         store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))
         mem = BaseStoreUserMemory(store)

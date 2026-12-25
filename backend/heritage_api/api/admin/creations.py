@@ -105,7 +105,10 @@ def admin_creation_detail(request, pk):
         return Response({'message': '更新成功'})
 
     if request.method == 'DELETE':
+        from ...services.media_cleanup import delete_creation_media_if_unreferenced
         title = creation.title
+        creation_id = creation.id
+        delete_creation_media_if_unreferenced(creation)
         creation.delete()
-        log_admin_operation(request, 'delete', 'creation', creation.id, title)
+        log_admin_operation(request, 'delete', 'creation', creation_id, title)
         return Response({'message': '删除成功'})

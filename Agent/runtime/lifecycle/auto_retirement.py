@@ -8,14 +8,15 @@
 参数：
 
 - ``AGENT_AUTO_RETIREMENT_ENABLED``：默认 0（关；关时零对象零后台任务）
-- ``AGENT_AUTO_RETIREMENT_MAX_AGE_DAYS``：默认 30（``updated_at`` 早于
-  now - N 天的 terminal Run 才进候选）
+- ``AGENT_AUTO_RETIREMENT_MAX_AGE_DAYS``：默认 30（仅 completed 且
+  ``updated_at`` 早于 now - N 天、无执行租约/无待答交互的 Run 进候选）
 - ``AGENT_AUTO_RETIREMENT_SCAN_INTERVAL_HOURS``：默认 24（后台扫描间隔）
 - ``AGENT_AUTO_RETIREMENT_BATCH_LIMIT``：默认 64（单轮最多退休数）
 
 安全边界：
 
-- 只挑 **terminal**（completed/failed/cancelled）且**不在等待**的 Run；
+- 自动退休只挑 **completed** 且**不在等待、无租约、无待答交互**的 Run；
+  failed/cancelled 不能仅按年龄自动回收（需显式人工退休并走证明路径）；
 - 每个 Run 走 ``harness.retire_run``（owner 显式授权路径的原语）——资格、
   证明、标记、台账全部复用既有实现；单条失败不阻断整批（继续下一条），
   失败原因汇总返回（可审计）；

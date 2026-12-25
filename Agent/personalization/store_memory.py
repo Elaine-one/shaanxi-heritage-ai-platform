@@ -43,10 +43,20 @@ class BaseStoreUserMemory(UserMemory):
 
     async def get_facts(self, user_id: str) -> list[UserMemoryFact]:
         try:
-            # limit 放宽到 500 以降低截断概率。注意：>500 条时 store 侧仍是
-            # 按插入序截断**之后**才在这里按 created_at 排序——本适配器不
-            # 宣称"全局最新 500 条"，只保证返回集合内部有序。
-            items = await self._store.asearch(self._namespace(user_id), limit=500)
+            # 分页读取全部事实后再按 created_at 排序：旧实现先 limit=500 再
+            # 排序，超过 500 条时新写入的偏好会被 store 截断而永久读不到。
+            namespace = self._namespace(user_id)
+            items: list[Any] = []
+            offset = 0
+            page = 500
+            while True:
+                batch = await self._store.asearch(namespace, limit=page, offset=offset)
+                if not batch:
+                    break
+                items.extend(batch)
+                if len(batch) < page:
+                    break
+                offset += page
         except Exception:  # noqa: BLE001 — store 不可用等于"没有可加载记忆"
             # 记忆是增强项：读取失败不得让 Run 失败（与既有 retrieval 降级
             # 语义一致），但**必须留痕**——否则后端配错会永久静默。

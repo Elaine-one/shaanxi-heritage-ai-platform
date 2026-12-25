@@ -107,6 +107,18 @@ def on_forum_post_deleted(author):
     _decrement_stats(author, 'post_count')
 
 
+def on_forum_post_status_changed(post, old_status, new_status):
+    """管理端状态变更同步作者发帖数：仅 deleted 与未删除之间迁移调整。"""
+    if old_status == new_status:
+        return
+    if new_status == 'deleted':
+        _decrement_stats(post.author, 'post_count')
+    elif old_status == 'deleted':
+        stats, _ = ForumUserStats.objects.get_or_create(user=post.author)
+        ForumUserStats.objects.filter(pk=stats.pk).update(
+            post_count=F('post_count') + 1)
+
+
 # ---------------------------------------------------------------------------
 # 评论创建/删除（供序列化器与删除视图在事务内调用）
 # ---------------------------------------------------------------------------

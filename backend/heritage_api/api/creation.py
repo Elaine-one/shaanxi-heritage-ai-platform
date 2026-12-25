@@ -153,7 +153,12 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         self._authorize_owner_or_staff(instance)
+        from ..services.media_cleanup import delete_creation_media_if_unreferenced
+        deletion = delete_creation_media_if_unreferenced(instance)
+        pk = instance.pk
         instance.delete()
+        if deletion:
+            logger.info("创作删除并清理媒体文件 id=%s files=%s", pk, deletion)
 
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):

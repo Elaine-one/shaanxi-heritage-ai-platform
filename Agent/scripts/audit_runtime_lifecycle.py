@@ -52,6 +52,115 @@ def classify_checkpoint_references(checkpoint_threads, runs):
     }
 
 
+def _mib(value):
+    return round(float(value) / (1024 * 1024), 3)
+
+
+def _db_file_layout(path):
+    path = Path(path)
+    files = {}
+    for suffix, label in (("", "main"), ("-wal", "wal"), ("-shm", "shm")):
+        candidate = Path(str(path) + suffix)
+        files[label] = candidate.stat().st_size if candidate.is_file() else 0
+    files["total_bytes"] = sum(files.values())
+    files["total_mib"] = _mib(files["total_bytes"])
+    return files
+
+
+def _dbstat_tables(con):
+    try:
+        cur = con.execute(
+            "SELECT name, SUM(pgsize) AS bytes FROM dbstat "
+            "WHERE name NOT LIKE 'sqlite_%' GROUP BY name ORDER BY bytes DESC"
+        )
+        rows = cur.fetchall()
+        return {
+            "available": True,
+            "tables": {str(name): int(size or 0) for name, size in rows},
+        }
+    except Exception:  # noqa: BLE001 — SQLite 未编译 dbstat 时如实标注
+        return {"available": False, "tables": {}}
+
+
+def _sqlite_metrics(path, *, tables, include_dbstat=True):
+    """只读统计主文件/WAL/SHM、有效页、空闲页、表占用与表行数。"""
+    path = Path(path)
+    layout = _db_file_layout(path)
+    if not path.is_file():
+        return {"exists": False, "files": layout, **layout}
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        cur = con.cursor()
+        cur.execute("PRAGMA integrity_check")
+        integrity = cur.fetchone()[0]
+        cur.execute("PRAGMA page_count")
+        page_count = int(cur.fetchone()[0])
+        cur.execute("PRAGMA page_size")
+        page_size = int(cur.fetchone()[0])
+        cur.execute("PRAGMA freelist_count")
+        freelist = int(cur.fetchone()[0])
+        counts = {}
+        for table in tables:
+            try:
+                cur.execute(f"SELECT COUNT(*) FROM {table}")
+                counts[table] = int(cur.fetchone()[0])
+            except sqlite3.Error:
+                counts[table] = None
+        dbstat = _dbstat_tables(con) if include_dbstat else {
+            "available": False, "tables": {}}
+    finally:
+        con.close()
+    return {
+        "exists": True,
+        "path": str(path),
+        "files": layout,
+        **layout,
+        "integrity_check": integrity,
+        "page_count": page_count,
+        "page_size": page_size,
+        "active_bytes": page_count * page_size,
+        "active_mib": _mib(page_count * page_size),
+        "freelist_pages": freelist,
+        "reclaimable_bytes": freelist * page_size,
+        "reclaimable_mib": _mib(freelist * page_size),
+        "table_usage": dbstat,
+        "row_counts": counts,
+    }
+
+
+def _representative_run_metrics(cp_path, runs_meta):
+    """按 Run 统计检查点/写入/回执行数与序列化字节（代表任务增量）。"""
+    cp_path = Path(cp_path)
+    if not cp_path.is_file() or not runs_meta:
+        return {"available": False}
+    con = sqlite3.connect(f"file:{cp_path}?mode=ro", uri=True)
+    try:
+        result = []
+        for run_id in runs_meta[:3]:
+            thread_key = "ckpt:" + run_id
+            row = {}
+            for label, sql, params in (
+                ("checkpoints", "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(checkpoint AS BLOB))),0) "
+                                "FROM checkpoints WHERE thread_id=?", (thread_key,)),
+                ("writes", "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(value AS BLOB))),0) "
+                           "FROM writes WHERE thread_id=?", (thread_key,)),
+                ("tool_receipts", "SELECT COUNT(*), 0 FROM heritage_tool_receipts WHERE run_id=?",
+                 (run_id,)),
+                ("stage_receipts", "SELECT COUNT(*), 0 FROM heritage_stage_receipts WHERE run_id=?",
+                 (run_id,)),
+            ):
+                try:
+                    cur = con.execute(sql, params)
+                    count, size = cur.fetchone()
+                    row[label] = {"rows": int(count or 0), "bytes": int(size or 0)}
+                except sqlite3.Error:
+                    row[label] = {"rows": None, "bytes": None}
+            result.append({"run_id": run_id, **row})
+        return {"available": True, "runs": result}
+    finally:
+        con.close()
+
+
 def _mysql_metrics(pool):
     with pool.transaction() as cur:
         def scalar(sql):
@@ -92,6 +201,9 @@ def _mysql_metrics(pool):
             "open_operations": scalar(
                 "SELECT COUNT(*) FROM report_operations WHERE status='open'"
             ),
+            "active_execution_leases": scalar(
+                "SELECT COUNT(*) FROM runs WHERE execution_token IS NOT NULL"
+            ),
             "retained_reports_without_thread": scalar(
                 "SELECT COUNT(*) FROM plans p "
                 "LEFT JOIN threads t ON t.thread_id=p.thread_id "
@@ -114,30 +226,25 @@ def _mysql_metrics(pool):
         }
         cur.execute("SELECT run_id, status FROM runs")
         runs = {str(row[0]): str(row[1]) for row in cur.fetchall()}
+        cur.execute(
+            "SELECT run_id FROM runs WHERE status IN ('completed','failed','cancelled') "
+            "ORDER BY updated_at DESC, run_id DESC LIMIT 3"
+        )
+        out["recent_terminal_runs"] = [str(row[0]) for row in cur.fetchall()]
     return out, runs
 
 
 def _checkpoint_metrics(path, runs):
-    path = Path(path)
-    if not path.is_file():
-        return {"exists": False}
+    tables = ("checkpoints", "writes", "heritage_stage_receipts", "heritage_tool_receipts")
+    metrics = _sqlite_metrics(path, tables=tables)
+    if not metrics.get("exists"):
+        return metrics
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         cur = con.cursor()
-        cur.execute("PRAGMA integrity_check")
-        integrity = cur.fetchone()[0]
-        cur.execute("PRAGMA page_count")
-        page_count = int(cur.fetchone()[0])
-        cur.execute("PRAGMA page_size")
-        page_size = int(cur.fetchone()[0])
-        cur.execute("PRAGMA freelist_count")
-        freelist = int(cur.fetchone()[0])
-        counts = {}
-        for table in ("checkpoints", "writes", "heritage_stage_receipts", "heritage_tool_receipts"):
-            cur.execute(f"SELECT COUNT(*) FROM {table}")
-            counts[table] = int(cur.fetchone()[0])
         cur.execute("SELECT DISTINCT thread_id FROM checkpoints")
         checkpoint_threads = [row[0] for row in cur.fetchall()]
+        counts = {key: int(value or 0) for key, value in metrics["row_counts"].items()}
         for table in ("heritage_stage_receipts", "heritage_tool_receipts"):
             cur.execute(f"SELECT DISTINCT run_id FROM {table}")
             receipt_runs = {row[0] for row in cur.fetchall()}
@@ -145,17 +252,64 @@ def _checkpoint_metrics(path, runs):
     finally:
         con.close()
     return {
-        "exists": True,
-        "path": str(path),
-        "bytes": path.stat().st_size,
-        "integrity_check": integrity,
-        "page_count": page_count,
-        "page_size": page_size,
-        "freelist_pages": freelist,
-        "reclaimable_bytes": freelist * page_size,
+        **metrics,
+        "bytes": metrics["main"],
         "checkpoint_counts": counts,
         **classify_checkpoint_references(checkpoint_threads, runs),
     }
+
+
+def _memory_metrics(environment, checkpoint_path):
+    from Agent.personalization.sqlite_store import default_user_memory_db
+    path = default_user_memory_db(environment)
+    if not path or not Path(path).is_file():
+        return {
+            "exists": False,
+            "path": str(path or ""),
+            "files": _db_file_layout(path) if path else {},
+        }
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        tables = [
+            row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+    finally:
+        con.close()
+    metrics = _sqlite_metrics(path, tables=tables)
+    if checkpoint_path:
+        metrics["same_directory_as_checkpoint"] = (
+            Path(path).parent.resolve() == Path(checkpoint_path).parent.resolve()
+        )
+    return metrics
+
+
+def _lock_metrics(checkpoint_path, mysql):
+    directory = Path(str(checkpoint_path) + ".run-locks")
+    lock_files = []
+    if directory.is_dir():
+        lock_files = [p for p in directory.iterdir() if p.is_file()]
+    active_leases = int(mysql.get("active_execution_leases", 0))
+    return {
+        "directory": str(directory),
+        "lock_file_count": len(lock_files),
+        "lock_file_bytes": sum(p.stat().st_size for p in lock_files),
+        "active_execution_leases": active_leases,
+        "note": "lock 文件按设计永不删除（OS inode 安全）；active_execution_leases 来自 MySQL runs.execution_token",
+    }
+
+
+def _attach_common_metrics(metrics):
+    """补充 MiB 口径，避免主文件/字节口径混用。"""
+    if not isinstance(metrics, dict):
+        return metrics
+    if "total_bytes" in metrics:
+        metrics.setdefault("total_mib", _mib(metrics["total_bytes"]))
+    if "main" in metrics:
+        metrics.setdefault("main_mib", _mib(metrics["main"]))
+    return metrics
 
 
 def audit(env=None, checkpoint_path=None):
@@ -168,6 +322,12 @@ def audit(env=None, checkpoint_path=None):
         pool.close()
     cp = checkpoint_path or environment.get("AGENT_CHECKPOINT_DB") or DEFAULT_CHECKPOINT_DB
     checkpoint = _checkpoint_metrics(cp, runs)
+    memory = _memory_metrics(environment, cp)
+    _attach_common_metrics(checkpoint)
+    _attach_common_metrics(memory)
+    representative_runs = _representative_run_metrics(
+        cp, mysql.get("recent_terminal_runs") or [])
+    locks = _lock_metrics(cp, mysql)
     anomaly_keys = (
         "orphan_runs", "orphan_plans", "orphan_revisions", "orphan_artifacts",
         "artifacts_without_plan", "artifacts_without_source_revision",
@@ -188,15 +348,23 @@ def audit(env=None, checkpoint_path=None):
                 anomalies[f"checkpoint.{key}"] = checkpoint["checkpoint_counts"][key]
         if checkpoint["integrity_check"] != "ok":
             anomalies["checkpoint.integrity_check"] = checkpoint["integrity_check"]
+    if memory.get("exists") and memory.get("integrity_check") != "ok":
+        anomalies["memory.integrity_check"] = memory["integrity_check"]
     return {
         "status": "attention" if anomalies else "ok",
         "mysql": mysql,
         "checkpoint": checkpoint,
+        "memory": memory,
+        "locks": locks,
+        "representative_runs": representative_runs,
         "anomalies": anomalies,
         "normal_policy": normal_policy,
         "reclaimable": {
             "terminal_runs_with_checkpoint": checkpoint.get("terminal_runs_with_checkpoint", 0),
             "checkpoint_freelist_bytes": checkpoint.get("reclaimable_bytes", 0),
+            "checkpoint_freelist_mib": checkpoint.get("reclaimable_mib", 0),
+            "memory_freelist_bytes": memory.get("reclaimable_bytes", 0),
+            "memory_freelist_mib": memory.get("reclaimable_mib", 0),
         },
     }
 

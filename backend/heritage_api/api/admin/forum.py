@@ -11,6 +11,7 @@ from ...models.forum import (
     ForumPost, ForumTag, ForumReport,
     ForumAnnouncement, ForumRule
 )
+from ...services import counters
 from .common import AdminUserPagination, log_admin_operation
 
 
@@ -361,6 +362,7 @@ def admin_forum_post_detail(request, pk):
     if request.method == 'PATCH':
         allowed_fields = ['status', 'is_pinned', 'is_featured', 'is_locked']
         changed = {}
+        old_status = post.status
         for field in allowed_fields:
             if field in request.data:
                 old_val = getattr(post, field)
@@ -369,6 +371,8 @@ def admin_forum_post_detail(request, pk):
                     changed[field] = {'old': old_val, 'new': new_val}
                 setattr(post, field, new_val)
         post.save()
+        if post.status != old_status:
+            counters.on_forum_post_status_changed(post, old_status, post.status)
         if changed:
             log_admin_operation(
                 request, 'update', 'post', post.id, post.title,
@@ -378,7 +382,9 @@ def admin_forum_post_detail(request, pk):
 
     if request.method == 'DELETE':
         title = post.title
+        old_status = post.status
         post.status = 'deleted'
         post.save()
+        counters.on_forum_post_status_changed(post, old_status, post.status)
         log_admin_operation(request, 'delete', 'post', post.id, title)
         return Response({'message': '删除成功'})
