@@ -46,3 +46,37 @@ class ForumPostAdminStatusSyncTests(TestCase):
         self._save_with_status('published')
         self.stats.refresh_from_db()
         self.assertEqual(self.stats.post_count, 1)
+
+    def test_admin_created_post_increments_count(self):
+        post = ForumPost(
+            author=self.author, title='后台直建的帖子', content='后台帖子正文足够长',
+            status='published')
+        self.admin_view.save_model(self.request, post, form=None, change=False)
+        self.stats.refresh_from_db()
+        self.assertEqual(self.stats.post_count, 2)
+
+    def test_admin_hard_delete_decrements_count(self):
+        self.admin_view.delete_model(self.request, self.post)
+        self.stats.refresh_from_db()
+        self.assertEqual(self.stats.post_count, 0)
+        self.assertFalse(ForumPost.objects.filter(pk=self.post.pk).exists())
+
+    def test_author_change_transfers_count(self):
+        other_author = User.objects.create_user('forum-sync-other', password='test-only-pass')
+        self.post.author = other_author
+        self.admin_view.save_model(self.request, self.post, form=None, change=True)
+        self.stats.refresh_from_db()
+        self.assertEqual(self.stats.post_count, 0)
+        other_stats = ForumUserStats.objects.get(user=other_author)
+        self.assertEqual(other_stats.post_count, 1)
+
+    def test_deleted_post_author_change_does_not_overcount(self):
+        self._save_with_status('deleted')
+        other_author = User.objects.create_user('forum-sync-del', password='test-only-pass')
+        self.post.author = other_author
+        self.admin_view.save_model(self.request, self.post, form=None, change=True)
+        self.stats.refresh_from_db()
+        self.assertEqual(self.stats.post_count, 0)
+        # deleted 状态转移不给新作者建统计行/计数（delta=0）
+        other_stats = ForumUserStats.objects.filter(user=other_author).first()
+        self.assertTrue(other_stats is None or other_stats.post_count == 0)

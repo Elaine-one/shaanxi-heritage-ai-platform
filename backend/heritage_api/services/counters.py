@@ -119,6 +119,22 @@ def on_forum_post_status_changed(post, old_status, new_status):
             post_count=F('post_count') + 1)
 
 
+def adjust_post_count(author, delta):
+    """按符号增减作者发帖数；供 Django admin 新增/删除/改作者等无事件
+    语义的路径使用（API 路径仍走 created/deleted/status_changed）。
+
+    正数时统计行不存在则创建；负数仅在当前计数足够时扣减（防下溢）。
+    """
+    if delta > 0:
+        stats, _ = ForumUserStats.objects.get_or_create(user=author)
+        ForumUserStats.objects.filter(pk=stats.pk).update(
+            post_count=F('post_count') + delta)
+    elif delta < 0:
+        ForumUserStats.objects.filter(
+            user=author, post_count__gte=-delta).update(
+            post_count=F('post_count') + delta)
+
+
 # ---------------------------------------------------------------------------
 # 评论创建/删除（供序列化器与删除视图在事务内调用）
 # ---------------------------------------------------------------------------

@@ -346,15 +346,36 @@ class ForumPostAdmin(admin.ModelAdmin):
     readonly_fields = ('view_count', 'like_count', 'comment_count', 'favorite_count', 'created_at', 'updated_at', 'last_reply_at')
 
     def save_model(self, request, obj, form, change):
-        """状态编辑（含 changelist 的 list_editable）与管理 API 同口径：
-        deleted 边界变化时同步作者发帖计数，避免后台直改造成统计漂移。"""
-        old_status = (
-            ForumPost.objects.filter(pk=obj.pk).values_list('status', flat=True).first()
-            if change else None
-        )
-        super().save_model(request, obj, form, change)
+        """后台直改（详情页与 changelist list_editable）与 API 同口径：
+        同步作者发帖计数（新增/删除边界、作者变更、状态编辑）。"""
         if change:
-            counters.on_forum_post_status_changed(obj, old_status, obj.status)
+            old_row = ForumPost.objects.filter(pk=obj.pk).values_list(
+                'status', 'author_id').first()
+            old_status = old_row[0] if old_row else None
+            old_author_id = old_row[1] if old_row else None
+        else:
+            old_status = 'deleted'  # 新增等价于从 deleted 边界进入
+            old_author_id = None
+        super().save_model(request, obj, form, change)
+
+        def _visible(status_value):
+            return 1 if status_value != 'deleted' else 0
+
+        delta = _visible(obj.status) - _visible(old_status)
+        if old_author_id is not None and old_author_id != obj.author_id:
+            # 改作者：旧作者按旧可见性回收，新作者按新可见性计入
+            old_author = User.objects.filter(pk=old_author_id).first()
+            if old_author is not None:
+                counters.adjust_post_count(old_author, -_visible(old_status))
+            counters.adjust_post_count(obj.author, _visible(obj.status))
+        elif delta:
+            counters.adjust_post_count(obj.author, delta)
+
+    def delete_model(self, request, obj):
+        """后台硬删除与管理端软删同口径：未删状态先扣作者发帖数。"""
+        if obj.status != 'deleted':
+            counters.adjust_post_count(obj.author, -1)
+        super().delete_model(request, obj)
 
 
 @admin.register(ForumTag)

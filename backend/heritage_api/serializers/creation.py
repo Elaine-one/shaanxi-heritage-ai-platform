@@ -34,6 +34,8 @@ CREATION_MEDIA_EXTENSIONS = {
     'photo': ['jpg', 'jpeg', 'png', 'gif'],
     'music': ['mp3', 'wav'],
 }
+# 图片扩展名：无论创作类型为何，上传时一律强制真实解码重编码。
+CREATION_IMAGE_EXTENSIONS = frozenset({'jpg', 'jpeg', 'png', 'gif'})
 
 
 class MultipartBooleanField(serializers.BooleanField):
@@ -54,8 +56,10 @@ class UserCreationSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(source='author', read_only=True)
     tags = serializers.JSONField()
 
-    # 可写布尔显式声明为 MultipartBooleanField：multipart 创建缺省时不落 False
-    is_featured = MultipartBooleanField(required=False)
+    # 可写布尔显式声明为 MultipartBooleanField：multipart 创建缺省时不落 False。
+    # is_featured 只读：精选/取消精选是管理员动作（feature/unfeature），
+    # 作者不得经 create/PATCH 自设（此前可越权自荐精选）。
+    is_featured = MultipartBooleanField(required=False, read_only=True)
     is_public = MultipartBooleanField(required=False)
 
     # 统计字段
@@ -161,14 +165,16 @@ class UserCreationSerializer(serializers.ModelSerializer):
         if media_file:
             if hasattr(media_file, 'size') and media_file.size > 50 * 1024 * 1024:
                 raise serializers.ValidationError('文件大小不能超过50MB')
+            file_extension = media_file.name.split('.')[-1].lower()
             if creation_type in CREATION_MEDIA_EXTENSIONS:
-                file_extension = media_file.name.split('.')[-1].lower()
                 if file_extension not in CREATION_MEDIA_EXTENSIONS[creation_type]:
                     raise serializers.ValidationError(
                         f'不支持的文件格式。{creation_type}类型支持: '
                         f'{", ".join(CREATION_MEDIA_EXTENSIONS[creation_type])}'
                     )
-            if creation_type == 'photo':
+            if file_extension in CREATION_IMAGE_EXTENSIONS:
+                # 图片扩展名一律真实解码重编码，与创作类型无关：防止把 type
+                # 改成 article/video 绕过图片校验落盘任意内容（假图冒充 .jpg）。
                 try:
                     data, ext = reencode_image_upload(
                         media_file,
@@ -185,7 +191,6 @@ class UserCreationSerializer(serializers.ModelSerializer):
                     data, name=f"{uuid.uuid4().hex}.{ext}")
             else:
                 timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
-                file_extension = media_file.name.split('.')[-1].lower()
                 media_file.name = (
                     f"{actor_id}_{timestamp}_{str(uuid.uuid4())[:8]}.{file_extension}")
 
@@ -202,11 +207,22 @@ class UserCreationSerializer(serializers.ModelSerializer):
         )
         return UserCreation.objects.create(**validated_data)
 
+    # 作者可自行迁移的发布状态；reviewing/rejected/archived 属审核/管理语义，
+    # 仅管理员路径（管理 API、Django admin、feature 类动作）可设置。
+    AUTHOR_STATUS_TRANSITIONS = frozenset({'draft', 'published'})
+
     def update(self, instance, validated_data):
         """更新创作：媒体字段与 create 同一校验/重编码口径。
 
         被替换或置空的旧文件在保存成功后按引用检查清理，不产生孤儿文件。
         """
+        requested_status = validated_data.get('status')
+        if requested_status is not None and requested_status != instance.status:
+            request = self.context.get('request')
+            is_staff = bool(request and getattr(request.user, 'is_staff', False))
+            if not is_staff and requested_status not in self.AUTHOR_STATUS_TRANSITIONS:
+                raise serializers.ValidationError(
+                    {'status': '仅管理员可设置该状态'})
         self._prepare_media(
             validated_data,
             creation_type=validated_data.get('type', instance.type),
