@@ -106,7 +106,9 @@ class UserAnalyticsView(APIView):
                 days = 7
             days = max(1, min(days, 365))
 
-            today = timezone.now().date()
+            # created_at__date 查找按当前时区（Asia/Shanghai）截断；today 若取 UTC 日期，
+            # 每日 16:00 前后两窗口相差一天。统一用本地时区的"今天"。
+            today = timezone.localtime().date()
             start_date = today - timedelta(days=days)
             user_creations = UserCreation.objects.filter(
                 author=user, created_at__date__gte=start_date)
@@ -277,7 +279,7 @@ class UserDataExportView(APIView):
             response = HttpResponse(zip_buffer.read(), content_type='application/zip')
             response['Content-Disposition'] = (
                 f'attachment; filename="user_data_{user.username}_'
-                f'{timezone.now().strftime("%Y%m%d")}.zip"')
+                f'{timezone.localtime().strftime("%Y%m%d")}.zip"')
             return response
         except Exception:
             logger.exception("导出用户数据失败")

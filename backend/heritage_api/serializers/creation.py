@@ -190,7 +190,7 @@ class UserCreationSerializer(serializers.ModelSerializer):
                 validated_data['media_file'] = ContentFile(
                     data, name=f"{uuid.uuid4().hex}.{ext}")
             else:
-                timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+                timestamp = timezone.localtime().strftime('%Y%m%d_%H%M%S')
                 media_file.name = (
                     f"{actor_id}_{timestamp}_{str(uuid.uuid4())[:8]}.{file_extension}")
 

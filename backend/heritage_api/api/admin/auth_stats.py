@@ -113,7 +113,9 @@ def admin_login(request):
 def admin_stats(request):
     from ...models import Heritage, News
 
-    today = timezone.now().date()
+    # created_at__date 查找按当前时区（Asia/Shanghai）截断；today 若取 UTC 日期，
+    # 每日 16:00 前后两窗口相差一天。统一用本地时区的"今天"。
+    today = timezone.localtime().date()
     week_ago = today - timezone.timedelta(days=7)
 
     return Response({

@@ -286,7 +286,9 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             total_creations = UserCreation.objects.filter(status='published', is_public=True, author__is_active=True).count()
 
             # 今日创作数量
-            today = timezone.now().date()
+            # created_at__date 查找按当前时区（Asia/Shanghai）截断；today 若取 UTC 日期，
+            # 每日 16:00 前后两窗口相差一天。统一用本地时区的"今天"。
+            today = timezone.localtime().date()
             today_creations = UserCreation.objects.filter(
                 status='published',
                 is_public=True,
