@@ -194,11 +194,12 @@ class UploadSecurityTests(TestCase):
 
         new_file = SimpleUploadedFile(
             "two.png", png_bytes((1, 2, 3)), content_type="image/png")
-        response = self.client.patch(
-            f"/api/creations/{creation.pk}/",
-            {"media_file": new_file},
-            format="multipart",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.patch(
+                f"/api/creations/{creation.pk}/",
+                {"media_file": new_file},
+                format="multipart",
+            )
         self.assertEqual(response.status_code, 200, response.content[:300])
 
         creation.refresh_from_db()
@@ -256,7 +257,8 @@ class UploadSecurityTests(TestCase):
             with Image.open(io.BytesIO(handle.read())) as image:
                 self.assertEqual(image.format, "PNG")
 
-        cleared = self.client.patch(
+        with self.captureOnCommitCallbacks(execute=True):
+            cleared = self.client.patch(
             f"/api/creations/{creation.pk}/",
             {"thumbnail": None},
             format="json",
