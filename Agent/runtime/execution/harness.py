@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, AsyncIterator, Mapping, Protocol, runtime_checkable
@@ -75,6 +76,8 @@ from Agent.runtime.execution.types import (
 )
 
 __all__ = ["HeritageHarness", "InMemoryHeritageHarness", "RunRecord"]
+
+_LOG = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -732,7 +735,11 @@ class InMemoryHeritageHarness:
                 outcome = callback()
                 if inspect.isawaitable(outcome):
                     outcome = await outcome
-            except Exception:  # noqa: BLE001 — 准入后写失败不得阻断恢复/永久占用
+            except Exception as exc:  # noqa: BLE001 — 准入后写失败不得阻断恢复/永久占用
+                _LOG.warning(
+                    "准入后草稿写入失败（已降级，不阻断恢复）：run=%s err=%s",
+                    run.run_id, type(exc).__name__,
+                )
                 outcome = None
             if isinstance(outcome, Mapping) and outcome.get("status"):
                 execution_context["interaction_working_plan_sync"] = dict(outcome)
