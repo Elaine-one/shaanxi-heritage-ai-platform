@@ -1,8 +1,11 @@
 """
 通用工具函数模块
 """
+import datetime
 import logging
 import re
+
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +57,26 @@ def parse_positive_int_id(value):
 def format_datetime(dt, format_str='%Y-%m-%d %H:%M'):
     """
     统一的日期时间格式化方法
-    
+
+    时区约定：ORM 的 aware datetime 以 UTC 返回；DRF ``DateTimeField``
+    输出按 ``TIME_ZONE``（Asia/Shanghai）本地化。本函数同样先转换到
+    当前时区再格式化，保证 ``*_formatted`` 字段与 ``created_at`` 等原生
+    序列化字段展示同一墙钟时间（此前 formatted 直接 strftime 输出 UTC，
+    与 ISO 字段相差 8 小时）。naive datetime 与 ``date`` 对象原样格式化
+    （如政策的日期字段本身无时区语义）。
+
     Args:
-        dt: datetime对象
+        dt: datetime/date 对象
         format_str: 格式化字符串，默认 '%Y-%m-%d %H:%M'
-    
+
     Returns:
         格式化后的日期时间字符串，如果dt为None则返回None
     """
-    return dt.strftime(format_str) if dt else None
+    if not dt:
+        return None
+    if isinstance(dt, datetime.datetime) and timezone.is_aware(dt):
+        dt = timezone.localtime(dt)
+    return dt.strftime(format_str)
 
 
 def get_client_ip(request):

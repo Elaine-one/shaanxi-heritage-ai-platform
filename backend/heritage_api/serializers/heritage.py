@@ -86,8 +86,8 @@ class NewsSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at']
 
     def get_publish_date_formatted(self, obj):
-        """返回格式化的发布时间"""
-        return obj.publish_date.strftime('%Y-%m-%d %H:%M')
+        """返回格式化的发布时间（经 format_datetime 统一时区口径）"""
+        return format_datetime(obj.publish_date)
 
     def get_tag_list(self, obj):
         """返回标签列表"""
