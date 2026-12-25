@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -85,6 +87,28 @@ health_router = APIRouter(prefix="/api/v1")
 _REMOVED_ACTOR_HEADER = "x-actor-user-id"
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _AdmittedSinkHarness:
+    """向 sink 暴露“已准入后的当前 Run + 挂起交互快照”的只读视图。
+
+    准入成功后 Run 的 pending_interaction 已被清除；sink 仍需读取刚被
+    消费的题目定义（field/thread_id）才能解析答案。状态等其余字段仍委托
+    真实 harness，保证 sink 看到 RUNNING 与真实租约状态。
+    """
+
+    def __init__(self, harness, interaction):
+        self._harness = harness
+        self._interaction = interaction
+
+    async def get_run(self, run_id):
+        current = await self._harness.get_run(run_id)
+        if getattr(current, 'interaction', None) is None and self._interaction is not None:
+            try:
+                return replace(current, interaction=self._interaction)
+            except TypeError:
+                return current
+        return current
 
 
 def _deps(request: Request) -> CanonicalDeps:
@@ -683,30 +707,22 @@ async def resume_interaction(
                 "交互答案校验跳过（校验器故障，不阻断 resume）：run=%s err=%s",
                 run_id, type(exc).__name__,
             )
-    sink_outcome = None
+    execution_context = await planning_execution_context(deps, request, actor)
+    after_admission = None
     if current_interaction and deps.interaction_answer_sink is not None:
-        try:
+        sink_harness = _AdmittedSinkHarness(deps.harness, snapshot.interaction)
+
+        async def after_admission():
             # 单题形态保持三参旧契约（既有 sink 实现/替身不受影响）；
             # 批量形态才传 answers 关键字（组合根装配的 sink 支持）。
             if answers_payload is None:
-                sink_outcome = await deps.interaction_answer_sink(
-                    deps.harness, run_id, body.answer, actor,
+                return await deps.interaction_answer_sink(
+                    sink_harness, run_id, body.answer, actor,
                 )
-            else:
-                sink_outcome = await deps.interaction_answer_sink(
-                    deps.harness, run_id, None, actor,
-                    answers=answers_payload,
-                )
-        except Exception as exc:  # noqa: BLE001 - 降级：草稿未写入不阻断 resume
-            _LOGGER.warning(
-                "交互答案落库失败（已降级，不阻断 resume）：run=%s err=%s",
-                run_id, type(exc).__name__,
+            return await deps.interaction_answer_sink(
+                sink_harness, run_id, None, actor,
+                answers=answers_payload,
             )
-    execution_context = await planning_execution_context(deps, request, actor)
-    if isinstance(sink_outcome, Mapping) and sink_outcome.get("status"):
-        # 答案回写后的工作稿核对结论带入恢复执行上下文，由内核写入
-        # working_receipts（结构性变更时参与收尾前核对提醒）。
-        execution_context["interaction_working_plan_sync"] = dict(sink_outcome)
     handle = await deps.harness.resume_interaction(ResumeInteractionCommand(
         interaction_id=interaction_id,
         answer=body.answer,
@@ -714,6 +730,7 @@ async def resume_interaction(
         actor_user_id=actor,
         execution_context=execution_context,
         run_id=run_id,  # harness 校验 interaction 所属 Run 与路径一致
+        after_admission=after_admission,
     ))
     return RunResponse(
         run_id=handle.run_id, thread_id=handle.thread_id, status=handle.status,
@@ -991,11 +1008,17 @@ async def get_artifact_content(
     ``allow-same-origin``，保持文档源不透明。
     """
     validate_id("artifact_id", artifact_id)
-    artifact = _artifact_svc(deps).get(artifact_id, actor)
-    _require_thread_owner(deps, artifact.thread_id, actor)
-    content_format, content = _artifact_svc(deps).get_content(
-        artifact_id, actor,
-    )
+    service = _artifact_svc(deps)
+
+    def _load_content():
+        # 同步 MySQL + MinIO 读取移出事件循环，避免慢依赖阻塞其它用户
+        # 的 SSE 心跳/请求；连接池按线程借用独立连接。
+        artifact = service.get(artifact_id, actor)
+        _require_thread_owner(deps, artifact.thread_id, actor)
+        content_format, content = service.get_content(artifact_id, actor)
+        return artifact, content_format, content
+
+    artifact, content_format, content = await asyncio.to_thread(_load_content)
     disposition = "inline"
     if download:
         # ?download=1 为下载。中文标题按 RFC 5987 编码，ASCII 兜底文件名

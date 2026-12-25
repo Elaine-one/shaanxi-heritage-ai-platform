@@ -478,9 +478,9 @@ class TestResumeAnswerSinkWiring:
             assert r.status_code == 200
         assert calls == [(run_id, "西安市", "u1")]
 
-    def test_sink_runs_before_resume(self):
-        """顺序断言用 Run 状态取证：写入时 Run 必须**仍处挂起态**。若端点
- 先 resume 再写，此刻状态已推进（running/completed），断言即失败。"""
+    def test_sink_runs_after_admission_before_loop_consumes(self):
+        """只有准入成功的请求才写草稿：回调时 Run 已转 RUNNING（持新租约），
+        但执行循环尚未启动（后续模型步骤/草稿读取尚未发生）。"""
         observed = []
 
         async def sink(harness, run_id, answer, actor):
@@ -497,7 +497,7 @@ class TestResumeAnswerSinkWiring:
                 json={"answer": "西安市"}, headers=headers,
             )
             assert r.status_code == 200
-        assert observed == [RunStatus.WAITING_FOR_USER]
+        assert observed == [RunStatus.RUNNING]
 
     def test_invalid_single_choice_does_not_write_or_consume_question(self):
         writes = []

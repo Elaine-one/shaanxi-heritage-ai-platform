@@ -1349,6 +1349,23 @@ class PersistentHeritageHarness:
             # 执行循环未启动：显式释放租约（finalize 只推进业务状态）。
             self._release_execution_lease(run.run_id, execution_token)
             raise
+        # 准入已成功（Run 已转 RUNNING 且持有新执行租约）：此时才允许把答案
+        # 落规划草稿；恢复循环尚未启动，保证答案/转录/草稿先于模型消费一致。
+        execution_context = dict(command.execution_context)
+        callback = getattr(command, "after_admission", None)
+        if callable(callback):
+            try:
+                outcome = callback()
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+            except Exception as exc:  # noqa: BLE001 — 准入后写失败不得阻断/永久占用
+                _LOG.warning(
+                    "准入后草稿写入失败（已降级，不阻断恢复）：run=%s err=%s",
+                    run.run_id, type(exc).__name__,
+                )
+                outcome = None
+            if isinstance(outcome, Mapping) and outcome.get("status"):
+                execution_context["interaction_working_plan_sync"] = dict(outcome)
         try:
             questions = question_specs(run.interaction)
         except Exception:  # noqa: BLE001 — 无题干旧现场按原答案渲染
@@ -1358,7 +1375,7 @@ class PersistentHeritageHarness:
             self._resume_loop(
                 run.run_id, format_answers_for_model(answer_pairs, questions=questions),
                 execution_token=execution_token,
-                execution_context=command.execution_context,
+                execution_context=execution_context,
                 # 单题/批量统一传原始答案对，供 loop 生成结构化证据；
                 # 渲染文本只作下一模型步输入，绝不写入证据记录。
                 answers=tuple({"id": question_id, "answer": text}

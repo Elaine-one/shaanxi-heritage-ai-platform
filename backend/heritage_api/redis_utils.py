@@ -3,6 +3,8 @@ import logging
 from django.conf import settings
 from typing import Optional, Dict, Any
 from datetime import datetime
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +24,13 @@ class RedisClient:
                 'password': getattr(settings, 'REDIS_PASSWORD', None),
                 'db': getattr(settings, 'REDIS_DB', 0),
                 'decode_responses': True,
-                # Redis 不可达时不能阻塞登录/验证码请求；调用方已有降级语义。
-                'socket_connect_timeout': 2,
-                'socket_timeout': 2,
+                # redis-py 8 默认 Retry=10 次指数退避会把一次不可达放大到
+                # 十余秒；这里显式禁用重试并限制单次连接/读取预算，使认证
+                # 端点保持 fail-closed 且快速返回 503（恢复后仍自动重连）。
+                'socket_connect_timeout': 1.5,
+                'socket_timeout': 1.5,
                 'retry_on_timeout': False,
+                'retry': Retry(NoBackoff(), 0),
             }
             
             self.redis_client = redis.Redis(**redis_config)

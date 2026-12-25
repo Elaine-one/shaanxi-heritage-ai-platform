@@ -121,3 +121,27 @@ def test_object_read_checks_digest(payload):
     else:
         with pytest.raises(HarnessRuntimeError):
             store.get_content("a", "u")
+
+
+def test_object_store_unavailable_is_retryable_and_missing_is_not_found():
+    from Agent.core.contracts import ErrorCode
+    from Agent.infrastructure.object_store import ObjectNotFound, ObjectStoreError
+    original = b"<html>ok</html>"
+    storage = dict(backend="minio", key="key", size=len(original),
+                   sha256=hashlib.sha256(original).hexdigest())
+    objects = Mock()
+    objects.get.side_effect = ObjectStoreError("down")
+    store = reader(objects, metadata={"body_storage": storage})
+    with pytest.raises(HarnessRuntimeError) as exc:
+        store.get_content("a", "u")
+    assert exc.value.code is ErrorCode.TOOL_ERROR
+    assert exc.value.retryable is True
+    assert "稍后重试" in exc.value.error.message
+
+    objects2 = Mock()
+    objects2.get.side_effect = ObjectNotFound("missing")
+    store2 = reader(objects2, metadata={"body_storage": storage})
+    with pytest.raises(HarnessRuntimeError) as exc2:
+        store2.get_content("a", "u")
+    assert exc2.value.code is ErrorCode.PLAN_REVISION_NOT_FOUND
+    assert exc2.value.retryable is False

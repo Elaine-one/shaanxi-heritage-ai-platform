@@ -19,6 +19,7 @@ interaction 挂起现场落注入的 checkpointer。
 from __future__ import annotations
 
 import asyncio
+import inspect
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, AsyncIterator, Mapping, Protocol, runtime_checkable
@@ -721,13 +722,27 @@ class InMemoryHeritageHarness:
         }
         run.machine.transition(RunStatus.RUNNING)
         run.updated_at = utc_now().isoformat()
+        # 准入已成功：此时才允许回调把答案落规划草稿；循环尚未启动，
+        # 保证答案/转录/草稿先于模型消费一致。回调失败降级不阻断恢复。
+        execution_context = dict(command.execution_context)
+        callback = getattr(command, "after_admission", None)
+        if callable(callback):
+            outcome = None
+            try:
+                outcome = callback()
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+            except Exception:  # noqa: BLE001 — 准入后写失败不得阻断恢复/永久占用
+                outcome = None
+            if isinstance(outcome, Mapping) and outcome.get("status"):
+                execution_context["interaction_working_plan_sync"] = dict(outcome)
         try:
             questions = question_specs(pending_interaction)
         except Exception:  # noqa: BLE001 — 无题干旧现场按原答案渲染
             questions = ()
         task = asyncio.create_task(self._resume_loop(
             run.run_id, format_answers_for_model(answer_pairs, questions=questions),
-            command.execution_context,
+            execution_context,
             # 单题/批量统一传原始答案对，供 loop 生成结构化证据；
             # 渲染文本只作下一模型步输入，绝不写入证据记录。
             answers=tuple({"id": question_id, "answer": text}

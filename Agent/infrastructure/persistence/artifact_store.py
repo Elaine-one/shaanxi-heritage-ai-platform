@@ -32,8 +32,8 @@ _COLUMNS = (
 )
 
 
-def _err(code: ErrorCode, message: str) -> HarnessRuntimeError:
-    return HarnessRuntimeError.from_error(code=code, message=message)
+def _err(code: ErrorCode, message: str, *, retryable: bool = False) -> HarnessRuntimeError:
+    return HarnessRuntimeError.from_error(code=code, message=message, retryable=retryable)
 
 
 def _dump(value) -> str:
@@ -264,15 +264,27 @@ class MySqlArtifactStore:
         if not storage:
             raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "报告内容不存在")
         import hashlib
+        from Agent.infrastructure.object_store import ObjectNotFound, ObjectStoreError
+        if storage.get("backend") != "minio" or self._objects is None:
+            raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试",
+                       retryable=True)
         try:
-            if storage["backend"] != "minio" or self._objects is None:
-                raise ValueError("object storage unavailable")
             data = self._objects.get(storage["key"])
-            if len(data) != storage["size"] or hashlib.sha256(data).hexdigest() != storage["sha256"]:
-                raise ValueError("object integrity mismatch")
+        except ObjectNotFound as exc:
+            # 对象确实缺失：与无正文占位同语义（不可重试）。
+            raise _err(ErrorCode.PLAN_REVISION_NOT_FOUND, "报告内容不存在") from exc
+        except ObjectStoreError as exc:
+            # MinIO 暂不可用/超时：明确可重试，前端可提示重试。
+            raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试",
+                       retryable=True) from exc
+        if len(data) != storage.get("size") or hashlib.sha256(data).hexdigest() != storage.get("sha256"):
+            raise _err(ErrorCode.TOOL_ERROR, "报告文件校验失败，请联系管理员",
+                       retryable=False)
+        try:
             content = data.decode("utf-8")
-        except Exception as exc:
-            raise _err(ErrorCode.TOOL_ERROR, "报告文件暂不可读取，请稍后重试") from exc
+        except UnicodeDecodeError as exc:
+            raise _err(ErrorCode.TOOL_ERROR, "报告文件校验失败，请联系管理员",
+                       retryable=False) from exc
         return format_, content
 
     def mark_generating(self, artifact_id: str, actor_user_id: str) -> Artifact:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from contextlib import contextmanager
 from types import TracebackType
 from typing import Iterator
@@ -43,10 +44,15 @@ class PersistenceConnectionPool:
             pool.close()
     """
 
+    _ACQUIRE_TIMEOUT_SECONDS = 30.0
+
     def __init__(self, config: PersistenceConfig) -> None:
         self._config = config
-        self._queue: queue.Queue = queue.Queue(maxsize=config.pool_size)
+        self._max_total = max(1, int(config.pool_size))
+        self._queue: queue.Queue = queue.Queue(maxsize=self._max_total)
         self._lock = threading.Lock()
+        self._condition = threading.Condition(self._lock)
+        self._active = 0
         self._closed = False
 
     # ---- 内部 ----------------------------------------------------------
@@ -73,48 +79,63 @@ class PersistenceConnectionPool:
             ) from exc
 
     def _acquire(self):
-        if self._closed:
-            raise PersistenceConnectionError("连接池已关闭")
+        deadline = time.monotonic() + self._ACQUIRE_TIMEOUT_SECONDS
+        conn = None
+        with self._condition:
+            while True:
+                if self._closed:
+                    raise PersistenceConnectionError("连接池已关闭")
+                try:
+                    conn = self._queue.get_nowait()
+                except queue.Empty:
+                    if self._active >= self._max_total:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise PersistenceConnectionError("连接池繁忙，获取连接超时")
+                        self._condition.wait(remaining)
+                        continue
+                    self._active += 1
+                    break
+                self._active += 1
+                break
         try:
-            conn = self._queue.get_nowait()
-        except queue.Empty:
-            with self._lock:
-                # 懒建连：并发场景允许按需超出初始空池，上限由使用者约束
-                conn = self._connect()
-            return conn
-        try:
-            conn.ping(reconnect=True)
+            if conn is not None:
+                try:
+                    conn.ping(reconnect=True)
+                    return conn
+                except Exception:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+            return self._connect()
         except Exception:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            conn = self._connect()
-        return conn
+            with self._condition:
+                self._active = max(0, self._active - 1)
+                self._condition.notify()
+            raise
 
     def _release(self, conn) -> None:
-        if self._closed:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            return
-        # 归还前确保事务状态干净（回滚悬挂事务，防止跨使用者污染）
+        queued = False
         try:
-            conn.rollback()
-        except Exception:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            return
-        try:
-            self._queue.put_nowait(conn)
-        except queue.Full:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            if not self._closed:
+                # 归还前确保事务状态干净（回滚悬挂事务，防止跨使用者污染）
+                try:
+                    conn.rollback()
+                    self._queue.put_nowait(conn)
+                    queued = True
+                except Exception:
+                    pass
+        finally:
+            if not queued:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            with self._condition:
+                self._active = max(0, self._active - 1)
+                self._condition.notify()
 
     # ---- 公开接口 -------------------------------------------------------
 
@@ -166,7 +187,9 @@ class PersistenceConnectionPool:
 
     def close(self) -> None:
         """关闭池并断开全部空闲连接（显式生命周期）。"""
-        self._closed = True
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
         while True:
             try:
                 conn = self._queue.get_nowait()
@@ -180,6 +203,15 @@ class PersistenceConnectionPool:
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def active(self) -> int:
+        with self._condition:
+            return self._active
+
+    @property
+    def max_total(self) -> int:
+        return self._max_total
 
     @property
     def database(self) -> str:

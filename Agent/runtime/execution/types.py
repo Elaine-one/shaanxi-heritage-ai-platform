@@ -69,6 +69,10 @@ class ResumeInteractionCommand:
     execution_context: Mapping[str, Any] = field(default_factory=dict)
     #: 批量答案（与 ``answer`` 互斥）；元素形如 ``{"id": ..., "answer": ...}``。
     answers: tuple[Mapping[str, Any], ...] | None = None
+    #: 仅在 ``acquire_resume`` 原子准入成功之后、执行循环启动之前调用的
+    #: 可选异步回调（用于把已准入的答案落规划草稿）。返回值可带
+    #: ``status`` 以合并到恢复执行上下文。失败由 harness 降级记录，不阻断恢复。
+    after_admission: Any = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.execution_context, Mapping):
