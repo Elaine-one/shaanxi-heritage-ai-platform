@@ -29,7 +29,7 @@ def admin_login(request):
     # 与公共登录同一口径：JSON 真布尔，multipart 接受 "true"/"false"
     # 字符串；非法值与 "false" 一样按短会话处理（parse_strict_bool
     # 对非法值返回 None）。
-    from ..utils import parse_strict_bool
+    from ...utils import parse_strict_bool
     remember_me = parse_strict_bool(
         request.data.get('remember_me'), accept_string=True) or False
 
