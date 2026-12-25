@@ -237,8 +237,8 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 # CSRF_COOKIE_SECURE = False
 
 REST_FRAMEWORK = {
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
-    'PAGE_SIZE': 12,
+    # 全仓默认分页器支持客户端 page_size（上限 50）；见 heritage_project/pagination.py
+    'DEFAULT_PAGINATION_CLASS': 'heritage_project.pagination.BoundedPageNumberPagination',
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.SessionAuthentication',
     ],
