@@ -474,10 +474,17 @@ class NewsPage {
             if (updated.id !== news.id || !Number.isInteger(updated.view_count) || updated.view_count < 0) {
                 throw new Error('详情接口计数无效');
             }
-            // 详情接口已为纯读，浏览计数由 POST view/ 显式记录；失败保持既有值。
-            const freshCount = await window.API.recordContentView(`/api/news/${news.id}/view/`);
-            if (freshCount !== null) updated.view_count = freshCount;
+            // 详情接口已为纯读：先以详情返回值同步显示（关闭态卡片也更新），
+            // POST view/ 的最新计数返回后覆盖；失败保持详情值，且不阻塞弹窗。
             this.syncViewCount(updated);
+            news.view_count = updated.view_count;
+            window.API.recordContentView(`/api/news/${news.id}/view/`).then(freshCount => {
+                if (freshCount !== null) {
+                    updated.view_count = freshCount;
+                    news.view_count = updated.view_count;
+                    this.syncViewCount(updated);
+                }
+            });
             news.view_count = updated.view_count;
             // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。
             if (version !== this.detailVersion) return;

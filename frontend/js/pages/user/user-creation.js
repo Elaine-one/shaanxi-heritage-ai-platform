@@ -58,8 +58,16 @@ class UserCreation {
             }
             this.creations = [work, ...this.creations.filter(item => String(item.id) !== id)];
             this.renderCreations();
-            // 打开作品即算一次浏览：计数接口失败时静默，不影响作品展示。
-            window.API.recordContentView(`/api/creations/${encodeURIComponent(id)}/view/`);
+            // 打开作品即算一次浏览：计数接口失败时静默保持既有展示；
+            // 成功则用返回的最新计数刷新本页浏览量显示。
+            window.API.recordContentView(`/api/creations/${encodeURIComponent(id)}/view/`)
+                .then(freshCount => {
+                    if (freshCount === null) return;
+                    const work = this.creations.find(item => String(item.id) === String(id));
+                    if (work) work.view_count = freshCount;
+                    const views = document.getElementById('workViews');
+                    if (views) views.textContent = `浏览 ${freshCount}`;
+                });
         } catch (error) { this.showError(error.message); }
     }
 
@@ -1600,7 +1608,9 @@ class UserCreation {
             }
             
             const csrfToken = await this.getCSRFToken();
-            const response = await fetch(`/api/forum/users/${userId}/follow/`, {
+            // POST /follow/ 已改为幂等建立；显式切换（关注⇄取关）走 /toggle/，
+            // 与 profile/forum 等调用方保持同一语义。
+            const response = await fetch(`/api/forum/users/${userId}/follow/toggle/`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
