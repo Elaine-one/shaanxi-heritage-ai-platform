@@ -319,6 +319,7 @@ class KnowledgeAnswerService:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
                 message="暂时无法完成回答，请稍后重试。",
+                retryable=True,
                 details={"reason": "degraded"},
             )
         if not response.done:

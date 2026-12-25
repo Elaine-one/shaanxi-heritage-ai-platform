@@ -125,6 +125,7 @@ def _knowledge_error() -> HarnessRuntimeError:
     return HarnessRuntimeError.from_error(
         code=ErrorCode.KNOWLEDGE_DEGRADED,
         message=_KNOWLEDGE_FAILURE_MESSAGE,
+        retryable=True,
     )
 
 

@@ -1712,6 +1712,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE,
                 message="主模型服务不可用，降级响应未作为正常结果，Run 已停止",
+                retryable=True,
                 run_id=ctx.run_id,
                 details={"degraded_error_code": str(degraded_code)})
         usage = int(response_view["response_metadata"].get("heritage_token_usage") or 0)
