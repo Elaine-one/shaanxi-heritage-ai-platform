@@ -128,10 +128,16 @@ def report_comment(request, comment_id):
 @api_view(['POST'])
 @permission_classes([permissions.IsAdminUser])
 def toggle_post_pin(request, post_id):
-    """切换帖子置顶状态（管理员功能）"""
+    """设置/切换帖子置顶（管理员功能）。
+
+    请求体携带合法布尔 ``pinned`` 时为幂等设置（调用方表达目标状态，
+    传 false 不会被反向切换）；否则保持既有 toggle 语义。
+    """
     post = get_object_or_404(ForumPost, id=post_id)
 
-    post.is_pinned = not post.is_pinned
+    from ...utils import parse_strict_bool
+    requested = parse_strict_bool(request.data.get('pinned')) if isinstance(request.data, dict) else None
+    post.is_pinned = requested if requested is not None else (not post.is_pinned)
     post.save(update_fields=['is_pinned'])
 
     return Response({
@@ -143,10 +149,15 @@ def toggle_post_pin(request, post_id):
 @api_view(['POST'])
 @permission_classes([permissions.IsAdminUser])
 def toggle_post_feature(request, post_id):
-    """切换帖子精华状态（管理员功能）"""
+    """设置/切换帖子精华（管理员功能）。
+
+    请求体携带合法布尔 ``featured`` 时为幂等设置；否则保持 toggle 语义。
+    """
     post = get_object_or_404(ForumPost, id=post_id)
 
-    post.is_featured = not post.is_featured
+    from ...utils import parse_strict_bool
+    requested = parse_strict_bool(request.data.get('featured')) if isinstance(request.data, dict) else None
+    post.is_featured = requested if requested is not None else (not post.is_featured)
     post.save(update_fields=['is_featured'])
 
     return Response({

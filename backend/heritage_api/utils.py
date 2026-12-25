@@ -328,3 +328,64 @@ def generate_captcha(length=4, width=390, height=45):
     except Exception as e:
         logger.error(f"生成验证码失败: {e}")
         return None, None
+
+
+def parse_strict_bool(value, *, accept_string=False):
+    """管理端写入口的严格布尔解析。
+
+    只接受真实 JSON bool；``accept_string=True``（multipart 表单）额外接受
+    ``"true"/"false"``（不区分大小写）。其余一律返回 None，由调用方返回 400。
+    该口径与 ``PATCH /api/admin/users/{id}/`` 的 is_active 校验一致，替换
+    各管理端点"直接取 request.data"的宽松写法（``"false"`` 字符串为真值、
+    非法值落库或 500）。
+    """
+    if isinstance(value, bool):
+        return value
+    if accept_string and isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered == 'true':
+            return True
+        if lowered == 'false':
+            return False
+    return None
+
+
+class QueryParamError(ValueError):
+    """查询参数非法（列表端点应转 400，而非静默回落默认值）。"""
+
+
+def parse_query_bool(value, *, param='bool'):
+    """查询串布尔解析：仅接受 true/false/1/0，其余抛 QueryParamError。
+
+    替换三套并存口径（仅认 true/1/yes、``x.lower()=='true'``、('true','1')
+    其余当 False）——此前 ``?is_featured=false`` 会静默返回全量。
+    """
+    if value is None:
+        return None
+    lowered = str(value).strip().lower()
+    if lowered in ('true', '1'):
+        return True
+    if lowered in ('false', '0'):
+        return False
+    raise QueryParamError(f'{param} 仅接受 true/false/1/0')
+
+
+def parse_id_list(value, *, param='ids'):
+    """逗号分隔正整数 ID 列表解析；任何非法项抛 QueryParamError。
+
+    替换"ValueError 时 pass 返回全量"的写法（``?ids=1,abc`` 触发全量名录
+    查询）。空串返回空列表；全部拒绝由调用方决定（空列表=空集）。
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return []
+    parsed = []
+    for item in text.split(','):
+        item = item.strip()
+        parsed_id = parse_positive_int_id(item)
+        if parsed_id is None:
+            raise QueryParamError(f'{param} 含非法 ID: {item!r}')
+        parsed.append(parsed_id)
+    return parsed

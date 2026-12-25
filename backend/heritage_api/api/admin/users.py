@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from .common import AdminUserPagination, log_admin_operation
 from ...services.accounts import revoke_user_sessions
+from ...utils import parse_strict_bool
 
 
 @api_view(['GET'])
@@ -71,12 +72,20 @@ def admin_user_create(request):
     if request.data.get('is_staff', False) and not request.user.is_superuser:
         return Response({'message': '仅超级管理员可创建管理员账号'}, status=status.HTTP_403_FORBIDDEN)
 
+    # 布尔严格化（与 PATCH 同口径）：multipart 的 "false" 字符串此前为真值，
+    # 会静默创建启用账号。
+    is_active = parse_strict_bool(request.data.get('is_active', True))
+    is_staff = parse_strict_bool(request.data.get('is_staff', False))
+    if is_active is None or is_staff is None:
+        return Response({'message': 'is_active/is_staff 必须为布尔值'},
+                        status=status.HTTP_400_BAD_REQUEST)
+
     user = User.objects.create_user(
         username=username,
         password=password,
         email=email,
-        is_active=request.data.get('is_active', True),
-        is_staff=request.data.get('is_staff', False),
+        is_active=is_active,
+        is_staff=is_staff,
     )
 
     log_admin_operation(request, 'create', 'user', user.id, username)

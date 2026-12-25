@@ -160,7 +160,14 @@ def login_user(request):
             return _rate_limit_response(rate_limit_status)
     email = request.data.get('email')
     password = request.data.get('password')
-    remember_me = request.data.get('remember_me', False)
+    # remember_me 严格布尔：multipart/误传字符串 "false" 此前为真值，
+    # 会意外签发 30 天持久会话。
+    from ...utils import parse_strict_bool
+    remember_me = parse_strict_bool(request.data.get('remember_me', False),
+                                    accept_string=True)
+    if remember_me is None:
+        return Response({'message': 'remember_me 必须为布尔值'},
+                        status=status.HTTP_400_BAD_REQUEST)
     captcha_key = request.data.get('captcha_key')
     captcha_value = request.data.get('captcha_value')
 

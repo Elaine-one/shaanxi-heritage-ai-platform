@@ -1,17 +1,22 @@
 """非遗主域视图：项目/资讯/政策公开查询与用户收藏管理。"""
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Q, Count
 import logging
+
+from ..utils import (
+    QueryParamError, handle_view_count_increase, parse_id_list, parse_query_bool,
+)
 
 from ..models import Heritage, UserFavorite, News, Policy
 from ..serializers.heritage import (
     HeritageSerializer, UserFavoriteSerializer,
     NewsSerializer, PolicySerializer
 )
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from ..permissions import IsPublicReadOnly
 from ..services.search import SearchService
 from ..utils import parse_positive_int_id
@@ -71,15 +76,14 @@ class HeritageViewSet(viewsets.ModelViewSet):
             # 只匹配名字，不匹配描述、历史和地区
             queryset = queryset.filter(Q(name__icontains=search_term))
             
-        # 支持通过ID列表过滤 (格式: ?ids=1,2,3)
+        # 支持通过ID列表过滤 (格式: ?ids=1,2,3)；任何非法项 400，不静默全量
         ids = self.request.query_params.get('ids')
-        if ids:
+        if ids is not None:
             try:
-                id_list = [int(i) for i in ids.split(',') if i.strip()]
-                if id_list:
-                    queryset = queryset.filter(id__in=id_list)
-            except ValueError:
-                pass
+                id_list = parse_id_list(ids)
+            except QueryParamError as exc:
+                raise DRFValidationError(str(exc)) from None
+            queryset = queryset.filter(id__in=id_list)
             
         return queryset
     
@@ -265,11 +269,14 @@ class NewsViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = News.objects.filter(is_active=True)
         
-        # 精选筛选
-        is_featured = self.request.query_params.get('is_featured')
+        # 精选筛选（严格布尔：false/0 真正过滤非精选，非法值 400）
+        try:
+            is_featured = parse_query_bool(
+                self.request.query_params.get('is_featured'), param='is_featured')
+        except QueryParamError as exc:
+            raise DRFValidationError(str(exc)) from None
         if is_featured is not None:
-            if is_featured.lower() in ['true', '1', 'yes']:
-                queryset = queryset.filter(is_featured=True)
+            queryset = queryset.filter(is_featured=is_featured)
         
         # 搜索功能
         search = self.request.query_params.get('search')
@@ -307,16 +314,23 @@ class NewsViewSet(viewsets.ModelViewSet):
         return response
 
     def retrieve(self, request, *args, **kwargs):
-        """获取单个资讯详情时增加浏览次数"""
+        """资讯详情（纯读：浏览计数改由 POST view/ 显式记录）。"""
         instance = self.get_object()
-        
-        # 使用通用函数处理浏览量增加
-        from ..utils import handle_view_count_increase
-        if request.method == 'GET':
-            handle_view_count_increase(instance, 'news')
-        
         serializer = self.get_serializer(instance)
         return Response(serializer.data, headers={'Cache-Control': 'no-store'})
+
+    def get_permissions(self):
+        # 浏览计数是匿名可用的写动作，需对公共只读权限开例外。
+        if self.action == 'view':
+            return [AllowAny()]
+        return super().get_permissions()
+
+    @action(detail=True, methods=['post'])
+    def view(self, request, pk=None):
+        """记录一次资讯浏览，返回最新浏览量。"""
+        instance = self.get_object()
+        count = handle_view_count_increase(instance, 'news')
+        return Response({'view_count': count})
     
     @action(detail=False, methods=['get'])
     def sources(self, request):
@@ -426,16 +440,22 @@ class PolicyViewSet(viewsets.ModelViewSet):
         return response
 
     def retrieve(self, request, *args, **kwargs):
-        """获取单个政策详情时增加浏览次数"""
+        """政策详情（纯读：浏览计数改由 POST view/ 显式记录）。"""
         instance = self.get_object()
-        
-        # 使用通用函数处理浏览量增加
-        from ..utils import handle_view_count_increase
-        if request.method == 'GET':
-            handle_view_count_increase(instance, 'policy')
-        
         serializer = self.get_serializer(instance)
         return Response(serializer.data, headers={'Cache-Control': 'no-store'})
+
+    def get_permissions(self):
+        if self.action == 'view':
+            return [AllowAny()]
+        return super().get_permissions()
+
+    @action(detail=True, methods=['post'])
+    def view(self, request, pk=None):
+        """记录一次政策浏览，返回最新浏览量。"""
+        instance = self.get_object()
+        count = handle_view_count_increase(instance, 'policy')
+        return Response({'view_count': count})
     
     @action(detail=False, methods=['get'])
     def policy_types(self, request):

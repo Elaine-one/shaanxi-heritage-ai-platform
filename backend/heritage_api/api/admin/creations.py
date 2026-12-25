@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from ...models.creation import UserCreation
+from ...utils import parse_strict_bool
 from .common import AdminUserPagination, log_admin_operation
 
 
@@ -88,6 +89,13 @@ def admin_creation_detail(request, pk):
 
     if request.method == 'PATCH':
         allowed_fields = ['status', 'is_featured', 'is_public']
+        for field in ('is_featured', 'is_public'):
+            if field in request.data:
+                parsed = parse_strict_bool(request.data[field])
+                if parsed is None:
+                    return Response({'message': f'{field} 必须为布尔值'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                request.data[field] = parsed
         changed = {}
         for field in allowed_fields:
             if field in request.data:

@@ -12,6 +12,7 @@ from ...models.forum import (
     ForumAnnouncement, ForumRule
 )
 from ...services import counters
+from ...utils import parse_strict_bool
 from .common import AdminUserPagination, log_admin_operation
 
 
@@ -110,11 +111,16 @@ def admin_forum_announcement_list(request):
         return Response(data)
 
     if request.method == 'POST':
+        # 布尔严格化（multipart "false" 字符串此前为真值，公告被静默激活/置顶）
+        bools = {f: parse_strict_bool(request.data.get(f)) for f in ('is_active', 'is_pinned')}
+        if any(v is None for v in bools.values()):
+            return Response({'message': '布尔字段必须为 true/false'},
+                            status=status.HTTP_400_BAD_REQUEST)
         announcement = ForumAnnouncement.objects.create(
             title=request.data.get('title', ''),
             content=request.data.get('content', ''),
-            is_active=request.data.get('is_active', True),
-            is_pinned=request.data.get('is_pinned', False),
+            is_active=bools['is_active'],
+            is_pinned=bools['is_pinned'],
             order=request.data.get('order', 0),
         )
         log_admin_operation(request, 'create', 'announcement', announcement.id, announcement.title)
@@ -144,6 +150,13 @@ def admin_forum_announcement_detail(request, pk):
         })
 
     if request.method in ('PUT', 'PATCH'):
+        for field in ('is_active', 'is_pinned'):
+            if field in request.data:
+                parsed = parse_strict_bool(request.data[field])
+                if parsed is None:
+                    return Response({'message': f'{field} 必须为布尔值'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                request.data[field] = parsed
         for field in ['title', 'content', 'is_active', 'is_pinned', 'order']:
             if field in request.data:
                 setattr(announcement, field, request.data[field])
@@ -176,9 +189,13 @@ def admin_forum_rule_list(request):
         return Response(data)
 
     if request.method == 'POST':
+        rule_is_active = parse_strict_bool(request.data.get('is_active', True))
+        if rule_is_active is None:
+            return Response({'message': 'is_active 必须为布尔值'},
+                            status=status.HTTP_400_BAD_REQUEST)
         rule = ForumRule.objects.create(
             content=request.data.get('content', ''),
-            is_active=request.data.get('is_active', True),
+            is_active=rule_is_active,
             order=request.data.get('order', 0),
         )
         log_admin_operation(request, 'create', 'rule', rule.id, rule.content[:50])
@@ -361,6 +378,13 @@ def admin_forum_post_detail(request, pk):
 
     if request.method == 'PATCH':
         allowed_fields = ['status', 'is_pinned', 'is_featured', 'is_locked']
+        for field in ('is_pinned', 'is_featured', 'is_locked'):
+            if field in request.data:
+                parsed = parse_strict_bool(request.data[field])
+                if parsed is None:
+                    return Response({'message': f'{field} 必须为布尔值'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                request.data[field] = parsed
         changed = {}
         old_status = post.status
         for field in allowed_fields:
