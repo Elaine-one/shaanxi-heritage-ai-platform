@@ -69,7 +69,7 @@ def _browser_origin_verified(request) -> bool:
 def verify_agent_identity(request):
     """最小身份验证视图：GET/POST；CSRF token 与 Origin 由中间件真实校验。"""
     user = request.user  # SessionMiddleware + AuthenticationMiddleware 注入
-    if not user.is_authenticated:
+    if not user.is_authenticated or not user.is_active:
         return JsonResponse({"error": "unauthenticated"}, status=401)
     if request.method == "POST" and not _browser_origin_verified(request):
         # 补齐 secure 语义（安全修正）：Origin 与 Referer 均缺失，或
@@ -111,7 +111,7 @@ def agent_favorites_allowlist(request):
     if request.method != "GET":
         return JsonResponse({"error": "method_not_allowed"}, status=405)
     user = request.user
-    if not user.is_authenticated:
+    if not user.is_authenticated or not user.is_active:
         return JsonResponse({"error": "unauthenticated"}, status=401)
     from heritage_api.models import UserFavorite
 

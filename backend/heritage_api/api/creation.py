@@ -270,7 +270,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         """获取创作统计数据"""
         try:
             # 总创作数量
-            total_creations = UserCreation.objects.filter(status='published', is_public=True).count()
+            total_creations = UserCreation.objects.filter(status='published', is_public=True, author__is_active=True).count()
 
             # 今日创作数量
             today = timezone.now().date()
@@ -297,7 +297,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             ).count()
 
             # 各类型创作数量
-            type_stats = UserCreation.objects.filter(status='published', is_public=True).values('type').annotate(
+            type_stats = UserCreation.objects.filter(status='published', is_public=True, author__is_active=True).values('type').annotate(
                 count=Count('id')
             ).order_by('-count')
 
@@ -323,7 +323,8 @@ class UserCreationViewSet(viewsets.ModelViewSet):
             creations = UserCreation.objects.filter(
                 created_at__gte=thirty_days_ago,
                 status='published',
-                is_public=True
+                is_public=True,
+                author__is_active=True,
             ).values_list('tags', flat=True)
 
             tag_counts = {}
@@ -356,7 +357,8 @@ class UserCreationViewSet(viewsets.ModelViewSet):
 
             # 获取用户的创作浏览历史
             view_history = CreationViewHistory.objects.filter(
-                user=user
+                user=user,
+                creation__in=_visible_creations(user),
             ).select_related('creation').order_by('-viewed_at')
 
             # 序列化数据
@@ -389,8 +391,11 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        # 只返回当前登录用户的点赞，并按创建时间降序排序
-        return CreationLike.objects.filter(user=self.request.user).order_by('-created_at')
+        # 只返回当前登录用户的点赞；隐藏被禁用作者的创作
+        return CreationLike.objects.filter(
+            user=self.request.user,
+            creation__in=_visible_creations(self.request.user),
+        ).order_by('-created_at')
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -467,7 +472,10 @@ class CreationLikeViewSet(viewsets.ModelViewSet):
         creation_id = parse_positive_int_id(request.query_params.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
-        is_liked = CreationLike.objects.filter(user=request.user, creation_id=creation_id).exists()
+        is_liked = (
+            _visible_creations(request.user).filter(id=creation_id).exists()
+            and CreationLike.objects.filter(user=request.user, creation_id=creation_id).exists()
+        )
         return Response({'liked': is_liked})
 
 
@@ -509,8 +517,12 @@ class CreationCommentViewSet(viewsets.ModelViewSet):
                 return queryset.none()
             queryset = queryset.filter(user_id=user_id)
 
-        # 只显示活跃评论，且作品本身对当前用户可见
-        queryset = queryset.filter(is_active=True, creation__in=_visible_creations(self.request.user))
+        # 只显示活跃评论；评论作者被禁用或作品不可见时均不对外返回
+        queryset = queryset.filter(
+            is_active=True,
+            user__is_active=True,
+            creation__in=_visible_creations(self.request.user),
+        )
 
         return queryset.order_by('-created_at')
 
@@ -601,8 +613,11 @@ class CreationViewHistoryViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        # 只返回当前登录用户的浏览历史
-        return CreationViewHistory.objects.filter(user=self.request.user)
+        # 只返回当前登录用户且作者仍活跃的可见作品浏览历史
+        return CreationViewHistory.objects.filter(
+            user=self.request.user,
+            creation__in=_visible_creations(self.request.user),
+        )
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -659,7 +674,8 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         # 只返回当前登录用户的收藏，并按创建时间降序排序
         # 使用select_related优化查询，避免N+1问题
         return CreationFavorite.objects.filter(
-            user=self.request.user
+            user=self.request.user,
+            creation__in=_visible_creations(self.request.user),
         ).select_related(
             'creation',
             'creation__author'
@@ -724,6 +740,9 @@ class CreationFavoriteViewSet(viewsets.ModelViewSet):
         creation_id = parse_positive_int_id(request.query_params.get('creation_id'))
         if creation_id is None:
             return Response({'error': '缺少creation_id参数'}, status=status.HTTP_400_BAD_REQUEST)
-        is_favorited = CreationFavorite.objects.filter(
-            user=request.user, creation_id=creation_id).exists()
+        is_favorited = (
+            _visible_creations(request.user).filter(id=creation_id).exists()
+            and CreationFavorite.objects.filter(
+                user=request.user, creation_id=creation_id).exists()
+        )
         return Response({'favorited': is_favorited})

@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from .common import AdminUserPagination, log_admin_operation
+from ...services.accounts import revoke_user_sessions
 
 
 @api_view(['GET'])
@@ -113,6 +114,10 @@ def admin_user_detail(request, pk):
         })
 
     if request.method == 'PATCH':
+        for field in ('is_active', 'is_staff'):
+            if field in request.data and not isinstance(request.data[field], bool):
+                return Response({'message': f'{field} 必须为布尔值'},
+                                status=status.HTTP_400_BAD_REQUEST)
         if user.pk == request.user.pk and request.data.get('is_active') is False:
             return Response({'message': '不能禁用当前登录账号'}, status=status.HTTP_400_BAD_REQUEST)
         if user.is_staff and user.pk != request.user.pk and not request.user.is_superuser:
@@ -122,22 +127,33 @@ def admin_user_detail(request, pk):
             return Response({'message': '仅超级管理员可修改员工状态'}, status=status.HTTP_403_FORBIDDEN)
 
         changed_fields = {}
+        became_inactive = False
         for field in allowed_fields:
             if field in request.data:
                 old_val = getattr(user, field)
                 new_val = request.data[field]
                 if old_val != new_val:
                     changed_fields[field] = {'old': old_val, 'new': new_val}
+                if field == 'is_active' and old_val is True and new_val is False:
+                    became_inactive = True
                 setattr(user, field, new_val)
         user.save()
+        revoked_sessions = revoke_user_sessions(user.pk) if became_inactive else 0
 
         if changed_fields:
             log_admin_operation(
                 request, 'update', 'user', user.id, user.username,
-                detail={'changed_fields': changed_fields}
+                detail={'changed_fields': changed_fields,
+                        'revoked_sessions': revoked_sessions}
             )
 
-        return Response({'message': '更新成功'})
+        return Response({
+            'message': '更新成功',
+            'id': user.id,
+            'is_active': user.is_active,
+            'is_staff': user.is_staff,
+            'revoked_sessions': revoked_sessions,
+        })
 
 
 @api_view(['POST'])

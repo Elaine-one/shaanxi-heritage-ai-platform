@@ -17,6 +17,7 @@ from .api.user import (
 )
 from .api.history import UserHistoryViewSet
 from .api.agent_auth import agent_favorites_allowlist, verify_agent_identity
+from .api.media_access import media_access
 from .api.canonical_proxy import proxy_canonical_request
 from .api.admin.auth_stats import admin_login, admin_stats
 from .api.admin.users import (
@@ -144,6 +145,9 @@ urlpatterns = [
     path('auth/captcha/generate/', generate_captcha_view, name='generate-captcha'),
     path('auth/captcha/verify/', verify_captcha, name='verify-captcha'),
     
+    # 媒体访问闸门（Nginx auth_request 子请求；不返回文件字节）
+    path('media/auth/', media_access, name='media-auth'),
+
     # 用户相关：每条路径只接受其语义对应的方法
     path('analytics/', UserAnalyticsView.as_view(), name='user-analytics'),
     path('export-data/', UserDataExportView.as_view(), name='export-user-data'),

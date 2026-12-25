@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 @permission_classes([permissions.IsAuthenticated])
 def check_user_follow_status(request, user_id):
     """检查用户关注状态"""
-    target_user = get_object_or_404(User, id=user_id)
+    target_user = get_object_or_404(User, id=user_id, is_active=True)
 
     if target_user == request.user:
         return Response({
@@ -44,7 +44,7 @@ def check_user_follow_status(request, user_id):
 @permission_classes([permissions.IsAuthenticated])
 def toggle_user_follow(request, user_id):
     """切换用户关注状态"""
-    target_user = get_object_or_404(User, id=user_id)
+    target_user = get_object_or_404(User, id=user_id, is_active=True)
 
     if target_user == request.user:
         return Response(
@@ -73,7 +73,8 @@ def search_users(request):
         return Response([])
 
     users = User.objects.filter(
-        username__icontains=query
+        username__icontains=query,
+        is_active=True,
     ).select_related('profile')[:10]
 
     results = []
@@ -105,7 +106,7 @@ def active_users(request):
         time_filter = None
 
     # 构建查询
-    queryset = User.objects.select_related('profile')
+    queryset = User.objects.filter(is_active=True).select_related('profile')
 
     if time_filter:
         # 按发帖和评论活跃度排序
@@ -152,7 +153,7 @@ def active_users(request):
 @permission_classes([permissions.IsAuthenticated])
 def user_posts(request, user_id):
     """获取用户的帖子列表"""
-    user = get_object_or_404(User, id=user_id)
+    user = get_object_or_404(User, id=user_id, is_active=True)
 
     posts = ForumPost.objects.filter(
         author=user,
@@ -176,7 +177,9 @@ def user_posts(request, user_id):
 def user_favorites(request):
     """获取用户收藏的帖子列表"""
     favorites = ForumPostFavorite.objects.filter(
-        user=request.user
+        user=request.user,
+        post__status='published',
+        post__author__is_active=True,
     ).select_related('post', 'post__author').order_by('-created_at')
 
     paginator = ForumPagination()
@@ -204,7 +207,8 @@ def user_notifications(request):
 
     recent_comments = ForumComment.objects.filter(
         post__in=user_posts,
-        is_deleted=False
+        is_deleted=False,
+        author__is_active=True,
     ).exclude(
         author=request.user
     ).select_related(
@@ -229,7 +233,8 @@ def user_notifications(request):
 def user_following_list(request):
     """获取用户关注列表"""
     following = ForumUserFollow.objects.filter(
-        follower=request.user
+        follower=request.user,
+        following__is_active=True,
     ).select_related('following', 'following__profile').order_by('-created_at')
 
     paginator = ForumPagination()
@@ -267,7 +272,8 @@ def user_following_list(request):
 def user_followers_list(request):
     """获取用户粉丝列表"""
     followers = ForumUserFollow.objects.filter(
-        following=request.user
+        following=request.user,
+        follower__is_active=True,
     ).select_related('follower', 'follower__profile').order_by('-created_at')
 
     paginator = ForumPagination()

@@ -37,7 +37,7 @@ class ForumPostListView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         queryset = ForumPost.objects.filter(
-            status='published'
+            status='published', author__is_active=True,
         ).select_related('author', 'author__profile').prefetch_related('tags')
 
         # 搜索参数
@@ -86,7 +86,7 @@ class ForumPostListView(generics.ListCreateAPIView):
 
 class ForumPostDetailView(generics.RetrieveUpdateDestroyAPIView):
     """论坛帖子详情视图"""
-    queryset = ForumPost.objects.filter(status='published')
+    queryset = ForumPost.objects.filter(status='published', author__is_active=True)
     serializer_class = ForumPostDetailSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
@@ -124,7 +124,10 @@ class ForumCommentListCreateView(generics.ListCreateAPIView):
         queryset = ForumComment.objects.filter(
             post_id=post_id,
             parent=None,  # 只返回顶级评论
-            is_deleted=False
+            is_deleted=False,
+            author__is_active=True,
+            post__status='published',
+            post__author__is_active=True,
         ).select_related('author', 'author__profile')
 
         if sort_by == 'time_desc':
@@ -138,7 +141,8 @@ class ForumCommentListCreateView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         post_id = self.kwargs['post_id']
-        post = get_object_or_404(ForumPost, id=post_id, status='published')
+        post = get_object_or_404(
+            ForumPost, id=post_id, status='published', author__is_active=True)
 
         if post.is_locked and not self.request.user.is_staff:
             raise permissions.PermissionDenied("此帖子已锁定，无法评论")
@@ -169,7 +173,8 @@ class ForumUserStatsListView(generics.ListAPIView):
         # 返回本周最活跃的用户
         week_ago = timezone.now() - timezone.timedelta(days=7)
         return ForumUserStats.objects.filter(
-            last_active_at__gte=week_ago
+            user__is_active=True,
+            last_active_at__gte=week_ago,
         ).order_by('-experience')[:10]
 
 

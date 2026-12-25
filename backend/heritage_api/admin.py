@@ -140,6 +140,20 @@ class UserAdmin(BaseUserAdmin):
         ('重要日期', {'fields': ('last_login', 'date_joined')}),
     )
 
+    def has_delete_permission(self, request, obj=None):
+        # 管理后台不提供物理删号；禁用/启用保留全部内部数据并可恢复。
+        return False
+
+    def save_model(self, request, obj, form, change):
+        was_active = None
+        if change and obj.pk:
+            was_active = User.objects.filter(pk=obj.pk).values_list(
+                'is_active', flat=True).first()
+        super().save_model(request, obj, form, change)
+        if was_active is True and obj.is_active is False:
+            from .services.accounts import revoke_user_sessions
+            revoke_user_sessions(obj.pk)
+
 
 # 非遗管理
 

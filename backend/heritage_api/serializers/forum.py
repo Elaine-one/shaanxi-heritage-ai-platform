@@ -78,7 +78,7 @@ class ForumCommentSerializer(serializers.ModelSerializer):
     def get_replies(self, obj):
         if obj.replies.exists():
             return ForumCommentSerializer(
-                obj.replies.filter(is_deleted=False),
+                obj.replies.filter(is_deleted=False, author__is_active=True),
                 many=True,
                 context=self.context
             ).data
@@ -145,7 +145,7 @@ class ForumPostListSerializer(serializers.ModelSerializer):
         return False
 
     def get_last_reply_info(self, obj):
-        last_comment = obj.comments.filter(is_deleted=False).order_by('-created_at').first()
+        last_comment = obj.comments.filter(is_deleted=False, author__is_active=True).order_by('-created_at').first()
         if last_comment:
             return {
                 'user': last_comment.author.username,
@@ -221,7 +221,7 @@ class ForumPostDetailSerializer(serializers.ModelSerializer):
 
     def get_comments(self, obj):
         top_level_comments = obj.comments.filter(
-            parent=None, is_deleted=False
+            parent=None, is_deleted=False, author__is_active=True
         ).order_by('created_at')
         return ForumCommentSerializer(
             top_level_comments,

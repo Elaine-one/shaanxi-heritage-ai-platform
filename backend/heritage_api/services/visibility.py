@@ -11,11 +11,16 @@ from ..models.creation import UserCreation
 
 
 def visible_creations(user):
-    """返回 ``user`` 可见的创作 queryset（匿名用户仅公开作品）。"""
-    queryset = UserCreation.objects.all()
+    """返回 ``user`` 可见的创作 queryset（匿名用户仅公开作品）。
+
+    被禁用账号（``User.is_active=False``）的创作对外隐藏；staff/superuser
+    仍可在管理/审核视角查看全部。禁用不改写作品自身发布/审核状态，因此
+    恢复账号后原已下架/草稿作品不会重新变为公开。
+    """
     authenticated = bool(getattr(user, "is_authenticated", False))
     if authenticated and (getattr(user, "is_staff", False) or getattr(user, "is_superuser", False)):
-        return queryset
+        return UserCreation.objects.all()
+    queryset = UserCreation.objects.filter(author__is_active=True)
     if authenticated:
         return queryset.filter(Q(status="published", is_public=True) | Q(author=user))
     return queryset.filter(status="published", is_public=True)

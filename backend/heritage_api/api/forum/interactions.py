@@ -18,7 +18,7 @@ from ...services import counters
 @permission_classes([permissions.IsAuthenticated])
 def toggle_post_like(request, post_id):
     """切换帖子点赞状态"""
-    post = get_object_or_404(ForumPost, id=post_id, status='published')
+    post = get_object_or_404(ForumPost, id=post_id, status='published', author__is_active=True)
     is_liked, like_count = counters.toggle_post_like(request.user, post)
     return Response({
         'is_liked': is_liked,
@@ -30,7 +30,7 @@ def toggle_post_like(request, post_id):
 @permission_classes([permissions.IsAuthenticated])
 def toggle_comment_like(request, comment_id):
     """切换评论点赞状态"""
-    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False)
+    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False, author__is_active=True, post__status='published', post__author__is_active=True)
     is_liked, like_count = counters.toggle_comment_like(request.user, comment)
     return Response({
         'is_liked': is_liked,
@@ -42,7 +42,7 @@ def toggle_comment_like(request, comment_id):
 @permission_classes([permissions.IsAuthenticated])
 def delete_comment(request, comment_id):
     """删除评论"""
-    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False)
+    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False, author__is_active=True, post__status='published', post__author__is_active=True)
 
     # 权限检查：评论者本人、帖子作者、管理员可删除
     if not (comment.author == request.user or
@@ -70,7 +70,7 @@ def delete_comment(request, comment_id):
 @permission_classes([permissions.IsAuthenticated])
 def toggle_post_favorite(request, post_id):
     """切换帖子收藏状态"""
-    post = get_object_or_404(ForumPost, id=post_id, status='published')
+    post = get_object_or_404(ForumPost, id=post_id, status='published', author__is_active=True)
     is_favorited, favorite_count = counters.toggle_post_favorite(request.user, post)
     return Response({
         'is_favorited': is_favorited,
@@ -82,7 +82,7 @@ def toggle_post_favorite(request, post_id):
 @permission_classes([permissions.AllowAny])  # 允许匿名用户增加浏览量
 def increment_post_view(request, post_id):
     """增加帖子浏览量"""
-    post = get_object_or_404(ForumPost, id=post_id, status='published')
+    post = get_object_or_404(ForumPost, id=post_id, status='published', author__is_active=True)
 
     # 每次访问都增加浏览量（与帖子详情 GET 共用同一计数实现）
     view_count = counters.increment_post_view(post)
@@ -97,7 +97,7 @@ def increment_post_view(request, post_id):
 @permission_classes([permissions.IsAuthenticated])
 def report_post(request, post_id):
     """举报帖子"""
-    post = get_object_or_404(ForumPost, id=post_id, status='published')
+    post = get_object_or_404(ForumPost, id=post_id, status='published', author__is_active=True)
 
     serializer = ForumReportSerializer(data=request.data, context={'request': request})
     if serializer.is_valid():
@@ -113,7 +113,7 @@ def report_post(request, post_id):
 @permission_classes([permissions.IsAuthenticated])
 def report_comment(request, comment_id):
     """举报评论"""
-    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False)
+    comment = get_object_or_404(ForumComment, id=comment_id, is_deleted=False, author__is_active=True, post__status='published', post__author__is_active=True)
 
     serializer = ForumReportSerializer(data=request.data, context={'request': request})
     if serializer.is_valid():

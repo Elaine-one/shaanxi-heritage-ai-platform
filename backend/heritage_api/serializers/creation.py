@@ -251,7 +251,8 @@ class CreationCommentSerializer(serializers.ModelSerializer):
 
     def get_reply_to_user(self, obj):
         parent = getattr(obj, 'parent', None)
-        if parent is not None and parent.user_id:
+        if (parent is not None and parent.user_id
+                and getattr(parent.user, 'is_active', False)):
             return PublicUserSerializer(parent.user, context=self.context).data
         return None
 
