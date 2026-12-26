@@ -30,25 +30,7 @@
 
 ### 项目资料与知识资产
 
-```mermaid
-flowchart TB
-    accTitle: 业务名录、公开语料与知识图谱的数据来源
-    accDescr: 管理后台通过 Django 业务接口写入 MySQL 业务库，业务库同时支撑名录与详情展示。语料与图谱由独立维护命令从业务库同步到 Chroma 索引与 Neo4j；已发布语料供站点问答与智能规划引用，图谱与外部在线查询供智能规划使用。
-    editor["管理后台"] --> django["Django 业务接口"]
-    django --> db[("MySQL 业务库")]
-    db --> site["名录与项目详情"]
-    db --> corpus["人工同步语料<br/>选取字段 · 切块 · 建索引"]
-    db --> graphsync["人工同步关系<br/>项目 · 地区 · 传承关系"]
-    corpus --> idx[("Chroma 索引")]
-    corpus --> rev[("语料版本与发布记录")]
-    graphsync --> neo[("Neo4j 图谱")]
-    idx --> read["已发布语料检索"]
-    rev --> read
-    read --> qa["站点问答"]
-    read --> plan["智能规划"]
-    neo --> plan
-    online["在线查询<br/>时刻 · 交通 · 预约条件"] --> plan
-```
+![非遗知识库构建与发布流程图](../Agent/docs/assets/diagrams/knowledge/publication.svg)
 
 更新名录时，通过后台表单修改业务字段，保存后页面按业务数据展示。语料和图谱由独立维护命令同步，网站保存操作不会触发整库重建。语料发布与下架在下一次 Agent 装配（重启）后生效；索引重建期间在线检索可能短暂不可用，维护前先看[知识能力说明](../Agent/docs/features/knowledge.md#语料维护与发布)。
 
@@ -67,7 +49,7 @@ flowchart TB
 
 ## 变更与验证
 
-下面是建议的开发顺序。图中展示四个测试任务；当前 GitHub Actions 还会单独检查 Compose 配置和镜像输入。
+下图展示从本地复测到集成验证的顺序。GitHub Actions 还会检查 Compose 配置和镜像输入。
 
 ```mermaid
 flowchart TB

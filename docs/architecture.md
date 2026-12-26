@@ -20,32 +20,7 @@
 
 Docker Compose 把共享定义（`docker/compose.yaml`）、开发叠加（`docker/compose.dev.yaml`）与部署叠加（`docker/compose.deploy.yaml`）分开。开发叠加复用镜像并挂载源码；部署叠加只使用镜像、不暴露内部端口。完整说明见 [Docker 环境说明](../docker/README.md)。
 
-```mermaid
-flowchart TB
-    accTitle: Docker Compose 容器拓扑与数据卷
-    accDescr: Nginx 是唯一对外入口，监听 80 并跳转到 443，提供访客网站与管理端静态文件，把 /api/、/api/admin/、/admin/ 与 /health 转发给后端容器，把 /api/v1/ 转发给 Agent 容器。后端连接 MySQL 与 Redis；Agent 连接同一 MySQL 实例中的独立库、Neo4j 与 MinIO，并调用后端身份接口。MySQL、Neo4j、MinIO 分别使用命名卷或宿主目录持久化。
-    browser["浏览器<br/>https://localhost"]
-    subgraph compose["Docker Compose · 项目 shaanxi-heritage"]
-        nginx["nginx:1.27-alpine<br/>80 → 301 → 443 · TLS 1.2/1.3"]
-        web["backend<br/>Django + gunicorn（部署）"]
-        agent["agent<br/>FastAPI + uvicorn"]
-        mysql[("mysql:8.0<br/>heritage_db · heritage_agent_v1")]
-        redis["redis:7-alpine<br/>缓存 · 验证码 · 限流（无持久卷）"]
-        neo4j[("neo4j:5")]
-        minio[("minio<br/>bucket heritage-reports")]
-    end
-    assets["静态资源<br/>frontend/ · admin_static<br/>开发逐项挂载 / 部署烘入镜像"]
-    browser -->|HTTPS| nginx
-    nginx -->|静态站点 /vue-admin/| assets
-    nginx -->|/api/ · /api/admin/ · /admin/ · /health| web
-    nginx -->|/api/v1/（SSE 不缓冲）| agent
-    web --> mysql
-    web --> redis
-    agent -->|heritage_agent_v1| mysql
-    agent --> neo4j
-    agent --> minio
-    agent -->|/api/agent-auth/ 校验| web
-```
+![系统部署拓扑图](assets/diagrams/deployment/compose.svg)
 
 | 服务 | 镜像 | 开发叠加端口（仅 127.0.0.1） | 数据与持久化 | 健康检查 |
 | --- | --- | --- | --- | --- |
@@ -85,32 +60,7 @@ flowchart TB
 
 访客网站与管理后台的登录态保存在 Django 会话 Cookie 中。Agent 的规划接口要求登录；匿名知识问答与 `/api/v1/health/live`、`/ready` 探针不需要会话。
 
-```mermaid
-sequenceDiagram
-    accTitle: 登录态在业务服务与规划服务之间的传递
-    accDescr: 用户在 Django 完成登录并获得会话 Cookie。访问规划接口时，Agent 收到 Cookie 后先调用 Django 验证接口判定会话，非安全方法再经 Django 校验 CSRF，随后按用户校验 Thread、Run 与资源归属。校验失败返回错误且不启动执行。
-    participant B as 浏览器
-    participant N as Nginx
-    participant D as Django
-    participant A as Agent
-    B->>N: 登录（POST /api/auth/login/）
-    N->>D: 业务认证
-    D-->>B: 返回会话 Cookie
-    B->>N: 规划请求（/api/v1/...，携带 Cookie）
-    N->>A: 转发 Cookie 与 CSRF 相关请求头
-    A->>D: GET /api/agent-auth/verify/
-    D-->>A: 返回 user_id 或 401
-    opt 非安全方法
-        A->>D: POST /api/agent-auth/verify/（校验 CSRF）
-        D-->>A: 通过或 403
-    end
-    A->>A: 校验 Thread、Run、计划与报告归属
-    alt 身份与资源有效
-        A-->>B: 返回结果或 SSE 事件流
-    else 未登录、校验失败或无权访问
-        A-->>B: 返回 401 / 403 / 404，不启动执行
-    end
-```
+![跨服务身份认证时序图](assets/diagrams/architecture/identity.svg)
 
 - **身份桥**：Django 的 [agent_auth.py](../backend/heritage_api/api/agent_auth.py) 返回最小用户标识 `user_id` 与仅供展示的自身 `username`（Agent 侧读取为 `display_name`，不参与鉴权）；`GET` 只判定会话，`POST` 经 Django 真实 CSRF 校验。Agent 侧 [auth.py](../Agent/api_v1/auth.py) 只转发 `cookie`、`x-csrftoken`、`origin`、`referer` 白名单请求头，并拒绝客户端自报的 `X-Actor-User-Id`。
 - **收藏桥**：`GET /api/agent-auth/favorites/` 顶层返回 `user_id` 与 `favorites` 数组；收藏项仅含 allow-list 字段（项目标识、名称、类别、地区、图片与公开状态），不返回完整账号或业务行。
@@ -119,11 +69,13 @@ sequenceDiagram
 
 ## 数据归属与边界
 
+业务内容的浏览量由 Django 在独立的浏览记录接口中通过数据库原子更新。读取详情不会增加计数。管理端禁用账号时保留业务数据，删除规划对话则会撤销访问并清理相关执行数据。
+
 | 存储 | 归属与内容 | 必需性 | 备份与恢复 |
 | --- | --- | --- | --- |
 | MySQL `heritage_db` | Django：非遗项目、用户与档案、收藏、浏览历史、资讯、政策、创作、论坛、举报、操作日志 | 必需 | 业务数据自行准备与备份 |
 | MySQL `heritage_agent_v1` | Agent：Thread、转录、Run、事件、计划与修订、报告元数据、研究记录、语料发布元数据、生命周期台账 | 必需 | 与 SQLite 检查点同时备份；见 [Agent 持久化](../Agent/docs/architecture/persistence.md) |
-| Redis | Django：验证码、登录限流与锁定、缓存、浏览量计数 | 认证相关接口必需 | 可清空重建；不可用时认证与限流接口按 fail-closed 返回 503 |
+| Redis | Django：验证码、登录限流与锁定、缓存 | 认证相关接口必需 | 可清空重建；不可用时认证与限流接口按 fail-closed 返回 503 |
 | SQLite 检查点库 | Agent：LangGraph 执行现场、工具与阶段回执、执行文件锁 | 执行恢复必需 | 停写后一致性备份；由 `AGENT_CHECKPOINT_DB` 指定 |
 | SQLite 用户记忆 | Agent：按用户保存的偏好与事实 | 可选 | 随 `Agent/data` 绑定目录备份（检查点库所在目录）；丢失只影响个性化 |
 | Chroma | Agent：已发布语料的切块与向量，按 revision 命名集合 | 知识问答必需 | 可由业务库语料重建并发布新 revision |
@@ -132,6 +84,8 @@ sequenceDiagram
 | 本地文件 | 上传媒体 `backend/media/`、静态文件卷、Agent spill/logs、Nginx 日志 | 媒体与运行必需 | 媒体需备份 |
 
 所有存储的地址与凭据来自根 `.env` 与各服务 `.env`，模板见 [.env.example](../.env.example)、[backend/.env.example](../backend/.env.example)、[Agent/.env.example](../Agent/.env.example)。数据库迁移只建立表结构；项目名录、知识语料、向量索引、图谱内容和账号需自行准备。
+
+![账号与规划对话数据生命周期图](assets/diagrams/data/lifecycle.svg)
 
 ## 接口与协议文档
 

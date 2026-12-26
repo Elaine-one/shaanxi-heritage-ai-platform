@@ -4,6 +4,8 @@
 
 本文按访客与管理员的使用路径介绍平台页面和智能助手。截图来自本地运行环境，使用本地开发数据。
 
+![系统功能模块图](assets/diagrams/architecture/features.svg)
+
 ## 平台首页
 
 ![平台首页，展示非遗项目卡片与顶部导航](assets/screenshots/home.jpg)

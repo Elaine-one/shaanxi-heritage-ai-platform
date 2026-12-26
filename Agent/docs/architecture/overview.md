@@ -2,7 +2,7 @@
 
 [Agent 说明](../../README.md) · [执行与恢复](runtime.md) · [上下文与模型](context-and-models.md) · [持久化与状态](persistence.md) · [智能规划](../features/planning.md) · [知识能力](../features/knowledge.md)
 
-Agent 是平台的智能问答与旅行规划服务。它以单个 FastAPI 进程提供两类接口：匿名知识问答在[一次请求](http://127.0.0.1:8010/api/v1/docs)内完成检索与作答；智能规划通过对话会话（Thread）和执行（Run）驱动多步工具调用，支持追问、中断恢复与攻略交付。
+Agent 是平台的智能问答与旅行规划服务。它以单个 FastAPI 进程提供两类接口：匿名知识问答在一次请求内完成检索与作答；智能规划通过对话会话（Thread）和执行（Run）驱动多步工具调用，支持追问、中断恢复与攻略交付。
 
 本文记录当前源码的分层、装配和依赖边界。具体机制分别见执行、上下文、持久化、规划与知识文档。
 
@@ -25,36 +25,9 @@ Agent 是平台的智能问答与旅行规划服务。它以单个 FastAPI 进�
 
 进程入口是 `python -m Agent.bootstrap.dev_server`（[dev_server.py](../../bootstrap/dev_server.py)）。启动过程读取环境变量与 `Agent/.env`，校验模型、身份验证地址、检查点路径和 MySQL 连接，按配置装配技能目录、工具目录、旅行与图谱能力，然后交给 [composition.py](../../bootstrap/composition.py) 构造持久化运行时（`PersistentHeritageHarness`）与 FastAPI 依赖。
 
-```mermaid
-flowchart TB
-    accTitle: Agent 服务分层与主要依赖方向
-    accDescr: 接入层把请求交给站点问答编排、规划编排或执行管理。执行管理驱动执行循环，循环使用上下文、模型与工具调用领域规则与知识能力。数据落在 Agent MySQL、SQLite、Chroma、Neo4j 与 MinIO，身份验证经由 Django HTTP 接口完成。
-    routes["接入层 · api_v1<br/>路由与请求模型 · 身份与资源归属 · SSE 编码"]
-    qa["站点问答编排<br/>KnowledgeAnswerService<br/>限流 · 时限 · 证据筛选"]
-    planning["规划与报告编排<br/>Ask 校验与草稿同步 · 需求核对 · 报告交付"]
-    harness["运行时 · 执行管理<br/>PersistentHeritageHarness<br/>Run 生命周期 · 并发与租约 · 事件与转录"]
-    engine["执行循环与内核<br/>ControlledLoop · agent_kernel<br/>上下文装配 · 模型适配 · 工具批规划 · 检查点与回执"]
-    capability["领域、工具与外部能力<br/>规划/行程/报告规则 · 工作稿与研究记录<br/>语料检索 · 图谱查询 · 地图/路线/网页"]
-    stores["持久化与外部服务<br/>MySQL heritage_agent_v1 · SQLite · Chroma · Neo4j · MinIO"]
-    django["Django 业务服务<br/>会话验证与收藏桥"]
-    llm["模型接口"]
-    routes --> qa
-    routes --> planning
-    routes --> harness
-    routes -->|身份校验| django
-    qa --> capability
-    qa --> llm
-    planning --> capability
-    planning --> stores
-    planning --> harness
-    harness --> engine
-    harness --> stores
-    engine --> capability
-    engine --> llm
-    capability --> stores
-```
+![Agent 总体架构图](../assets/diagrams/architecture/overview.svg)
 
-图中的实现模块与协议边界一一对应：`api_v1` 只依赖编排与运行时对外接口；工具通过组合根注入的依赖访问知识、外部服务与存储；领域规则不依赖 HTTP 或框架；`infrastructure` 承担具体数据库、对象存储和外部协议。框架能力方面，`create_agent` 只负责构造 LangGraph 执行图（[agent_kernel/\_\_init\_\_.py](../../runtime/loop/agent_kernel/__init__.py)），循环控制、工具调度、预算和中断语义由本项目代码维护。
+`api_v1` 只依赖编排与运行时对外接口；工具通过组合根注入的依赖访问知识、外部服务与存储；领域规则不依赖 HTTP 或框架；`infrastructure` 承担具体数据库、对象存储和外部协议。框架能力方面，`create_agent` 只负责构造 LangGraph 执行图（[agent_kernel/\_\_init\_\_.py](../../runtime/loop/agent_kernel/__init__.py)），循环控制、工具调度、预算和中断语义由本项目代码维护。
 
 ### 请求入口分组
 
@@ -64,7 +37,7 @@ flowchart TB
 | --- | --- | --- |
 | 站点知识问答 | `POST /api/v1/knowledge/answer` | 匿名；支持 JSON 与 SSE，不创建规划会话 |
 | 规划会话与执行 | `/api/v1/threads`、`/api/v1/threads/{thread_id}/runs` | 需要 Django 会话；同一 Thread 同时只允许一个活动 Run |
-| 交互与运行控制 | `/runs/{run_id}/interactions/{interaction_id}/resume`、`/runs/{run_id}/cancel`、`/runs/{run_id}/recover` | 恢复挂起、取消执行、按状态约束接管持久工具边界 |
+| 交互与运行控制 | `/runs/{run_id}/interactions/{interaction_id}/resume`、`/runs/{run_id}/cancel`、`/runs/{run_id}/recover` | 恢复挂起、取消执行、按状态和检查点条件接管执行 |
 | 事件流 | `GET /api/v1/runs/{run_id}/events` | SSE，支持 `Last-Event-ID` 或 `after_event_id` 续传 |
 | 计划与报告 | `/api/v1/plans`、`/plans/{plan_id}/reports`、`/revisions/{revision_id}/artifacts`、`/artifacts/{artifact_id}/content` | 读取保存的攻略版本与 HTML 正文 |
 | 健康检查 | `GET /api/v1/health/live`、`/api/v1/health/ready`、`/api/v1/health/diagnostics` | 前两项匿名；诊断需登录 |
@@ -89,7 +62,7 @@ flowchart TB
 - **数据库归属**。会话、Run、事件、转录、计划与报告元数据存于 Agent 专用 MySQL `heritage_agent_v1`；业务数据与用户身份归 Django 的 MySQL 业务库，Agent 在线服务不读取业务 MySQL（语料与图谱维护命令另以只读账号从业务库同步）。
 - **跨服务身份**。Agent 通过 HTTP 调用 Django 的 `/api/agent-auth/verify/` 与收藏接口（[auth.py](../../api_v1/auth.py)），不信任客户端自报的用户标识头；同一 Thread、Run、计划、报告均按 `user_id` 校验归属。
 - **执行现场与持久状态分离**。LangGraph 检查点、工具回执与阶段回执落在 `AGENT_CHECKPOINT_DB` 指向的 SQLite；进程重启不会自动续跑执行中的 Run，由 Startup Reconcile 按配置报告或收敛为终态。
-- **报告正文唯一来源**。报告 HTML 保存在 MinIO，MySQL `artifacts` 只保存版本、请求参数、内容哈希与对象位置；未配置 MinIO 时不能发布新报告。
+- **报告正文唯一来源**。报告 HTML 保存在 MinIO，MySQL 保存结构化编辑内容与版本信息，`artifacts` 记录内容哈希与对象位置；未配置 MinIO 时不能发布新报告。
 - **知识与图谱的只读边界**。图谱查询只读 Neo4j，排除 `delisted` 节点；语料查询只使用已发布 revision 且 `scope=public` 的片段。语料与图谱的同步由独立维护命令执行，服务运行与对话不触发导入。
 
 ## 阅读路径

@@ -8,24 +8,7 @@
 
 ## 整体流程
 
-```mermaid
-flowchart TB
-    accTitle: 从需求到攻略版本的规划流程
-    accDescr: 用户消息或 Ask 回答形成结构化证据，需求校验与工作稿工具更新草稿并要求用户明确关键条件。满足就绪条件后形成工作稿版本，研究工具回执落库供引用。交付条件检查通过后，报告任务请求生成并保存 HTML 报告版本到对象存储，供用户查看与下载。
-    user["用户消息 / Ask 回答"] --> evidence["结构化证据<br/>user_evidence"]
-    evidence --> req["需求校验与草稿<br/>planning_drafts"]
-    req -->|缺关键条件| ask["Ask 追问或提示补充"]
-    ask --> user
-    req -->|关键条件齐备| draft["工作稿修订<br/>plan_revisions"]
-    research["研究工具回执<br/>thread_research_records"] -->|供引用与校验| draft
-    draft -->|调用研究工具| research
-    draft --> check{"交付与就绪检查<br/>delivery_status"}
-    check -->|条件不足| fix["反馈缺口或询问用户"]
-    fix --> draft
-    check -->|满足生成条件| reportTask["报告任务<br/>report_operations"]
-    reportTask --> save["保存报告<br/>artifacts + MinIO"]
-    save --> versions["报告版本与下载<br/>plans.latest_report_id"]
-```
+![智能旅行规划业务流程图](../assets/diagrams/planning/journey.svg)
 
 ## 需求收集与结构化交互
 
@@ -56,7 +39,11 @@ flowchart TB
 - **路线与耗时**。[route_timing.py](../../domain/itinerary/route_timing.py) 检查填写的耗时是否绑定同一条已测量路线、是否跨午夜、是否与下一项开始时间冲突；班次证据必须包含车次、日期与端点。
 - **交付检查**。[working_plan.py](../../domain/itinerary/working_plan.py) 的 `delivery_status` 是服务端唯一交付判定：综合工作稿是否存在、行程是否为空、需求版本是否变化、必填交通与住宿是否覆盖、地点与时间校验结果，给出 `blocked`、`needs_decision`、`partial` 或 `complete`，并附带缺口与提示列表。模型不能把 `blocked` 宣称为可交付。
 
+![工作稿与规划版本管理图](../assets/diagrams/planning/versions.svg)
+
 ## 报告生成与版本
+
+报告任务冻结需求版本与工作稿修订。修改行程后，已有报告继续指向原版本。只改解说时，可以沿用同一份工作稿生成新报告。完整 HTML 存入 MinIO，MySQL 保存任务、版本、对象信息和结构化解说快照。
 
 1. **生成请求**。模型调用 `begin_report_task` 创建报告操作（`purpose` 必填；可执行用途要求非空 `core_requirements`），由 [report_delivery.py](../../orchestration/report/report_delivery.py) 激活：校验工作稿与需求版本、确认没有未消解的编辑失败，再固定目标版本与样式（`professional-handbook` 或 `travel-magazine`）。
 2. **报告阶段约束**。报告任务拥有独立 TaskContract 预算与工具白名单（[report_task_policy.py](../../orchestration/report/report_task_policy.py)）；报告阶段不能修改工作稿或改变目标版本，失败可重试但受操作标识约束。
@@ -65,18 +52,7 @@ flowchart TB
 
 ![攻略报告局部，展示行程概览、日期信息与每日路线](../../../docs/assets/screenshots/planning-report.jpg)
 
-```mermaid
-flowchart TB
-    accTitle: 工作稿修订与报告版本的引用关系
-    accDescr: 需求草稿记录条件与版本。计划聚合只保存当前工作稿指针和最新报告指针，每次修改追加不可变的工作稿修订。报告操作绑定工作稿修订与需求版本，保存后生成报告版本与对象存储中的 HTML 正文；历史版本仍可读取。
-    draft["planning_drafts<br/>requirements_version"] -->|保存条件| rev["plan_revisions（不可变）<br/>working revision"]
-    rev --> plan["plans<br/>working_revision_id · latest_report_id"]
-    plan -->|begin_report_task 固定版本| op["report_operations<br/>operation_id · 目标 revision"]
-    op -->|save_travel_report 发布| artifact["artifacts<br/>report_version · SHA-256 · object key"]
-    artifact --> body["MinIO 对象<br/>HTML 正文"]
-    artifact --> plan
-    plan -->|历史版本| old["旧 artifacts 仍可读取"]
-```
+![旅行报告生成与交付流程图](../assets/diagrams/planning/report.svg)
 
 ### 查询与下载入口
 

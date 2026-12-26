@@ -24,6 +24,12 @@ API 鉴权使用 Django 会话与 CSRF；DRF 仅配置 `SessionAuthentication` �
 
 整站部署时，[Nginx](../docker/nginx/locations.conf) 将 `/api/v1/` 直接交给 Agent。独立开发时，[同源代理](heritage_api/api/canonical_proxy.py)通过 `CANONICAL_AGENT_SERVICE_URL` 连接 Agent。代理返回 503 时，先检查上游地址和 Agent 就绪状态。
 
+## 业务数据关系
+
+![核心业务数据库实体关系图](../docs/assets/diagrams/data/business-entities.svg)
+
+图中分别展示名录与用户互动、论坛与创作的主要关系。智能规划的会话、行程和报告使用独立的 [Agent 数据库](../Agent/docs/architecture/persistence.md)。
+
 ## 本地开发
 
 首次运行整站请按[根目录说明](../README.md#快速开始)操作。以下步骤用于单独调试 Django，需要 Python 3.11、uv、MySQL 和 Redis。Linux 环境构建 mysqlclient 还需要 MySQL 客户端开发库和 pkg-config。

@@ -4,6 +4,8 @@
 
 Agent 提供两条服务路径：站点问答在一次请求内完成公开语料检索与作答；智能规划围绕用户会话运行，调用工具、发起结构化提问、支持中断恢复并交付攻略报告。本文件说明入口、本地运行、配置与维护；内部机制见下列文档。
 
+![Agent 总体架构图](docs/assets/diagrams/architecture/overview.svg)
+
 ## 文档导航
 
 | 主题 | 文档 |
@@ -24,7 +26,7 @@ Agent 提供两条服务路径：站点问答在一次请求内完成公开语�
 | --- | --- | --- | --- |
 | 悬浮知识问答 | `POST /api/v1/knowledge/answer`（匿名） | 检索 → 证据筛选 → 模型作答 | [knowledge_answer.py](orchestration/knowledge_answer.py) |
 | 智能规划 | `/api/v1/threads`、`/threads/{id}/runs` | Run 生命周期 → 执行循环 → 工具与研究 → 工作稿与报告 | [routes.py](api_v1/routes.py)、[persistent_harness.py](runtime/execution/persistent_harness.py) |
-| 运行控制 | `/runs/{id}/events`、`/cancel`、`/recover`、`/interactions/{id}/resume` | SSE 事件、取消、持久工具边界接管、回答恢复 | [routes.py](api_v1/routes.py)、[runtime.md](docs/architecture/runtime.md) |
+| 运行控制 | `/runs/{id}/events`、`/cancel`、`/recover`、`/interactions/{id}/resume` | SSE 事件、取消、执行现场接管、回答恢复 | [routes.py](api_v1/routes.py)、[runtime.md](docs/architecture/runtime.md) |
 | 工作稿与报告 | `/threads/{id}/working-plan`、`/plans`、`/artifacts/{id}` | 读取当前工作稿、报告版本与 HTML 正文 | [planning.md](docs/features/planning.md) |
 | 健康检查 | `/api/v1/health/live`、`/api/v1/health/ready`、`/api/v1/health/diagnostics` | 存活、就绪与受保护诊断（均在 `/api/v1` 前缀下） | [health.py](api_v1/health.py) |
 
@@ -42,7 +44,7 @@ Agent 提供两条服务路径：站点问答在一次请求内完成公开语�
 | 限流与错误 | 并发或频率受限返回 429；检索或模型不可用返回明确错误，不按“没有资料”处理 |
 
 - 检索只使用已发布 revision 且 `scope=public` 的片段；追问仅在存在指代或缺少主体时把上一轮问题拼入检索词（[knowledge_answer.py](orchestration/knowledge_answer.py)）。
-- 服务单次任务上限 90 秒，时限链为 `Agent 90s < Django 代理 100s < gunicorn 120s < Nginx 300s`；断开 SSE 会取消匿名问答任务。
+- 服务单次任务上限 90 秒，整站由 Nginx 直接转发到 Agent，代理超时为 300 秒。独立开发时 Django 代理的非流式请求读取超时为 100 秒；断开 SSE 会取消匿名问答任务。
 - 非流式请求示例（本地独立服务且已启用知识检索；可能产生模型费用）：
 
 ```bash

@@ -2,36 +2,15 @@
 
 [架构总览](overview.md) · [执行循环](runtime.md) · [持久化与状态](persistence.md) · [Agent 说明](../../README.md)
 
-模型每一步看到的内容不是把全部历史直接拼接，而是由「执行段静态绑定 → 优先级装配 → 每步动态投影 → 供应方最终格式」四层组成。本文按这条链路说明各层职责、可配置项与模型调用的错误边界。
+每次进入执行循环时，Agent 装配本段可用的上下文和工具白名单。每个模型步再按最新状态生成请求，模型适配层负责转换为供应方格式。
 
 ## 装配链路
 
-```mermaid
-flowchart TB
-    accTitle: 模型请求的四层上下文装配
-    accDescr: 每次进入执行循环（首次执行、resume 或 recover）时重新装配最近转录、技能目录、用户记忆、知识检索证据与计划指针，经规划感知包装与优先级装配器裁剪；每个模型步再依次经规划状态、会话压缩、Run 内历史与技能资产、供应方格式四层投影，最终形成一次模型请求。
-    subgraph bind["1. 执行段静态绑定 · 首次执行/恢复时重建"]
-        direction LR
-        transcript["最近的转录消息引用"]
-        skills1["技能目录（L1）"]
-        memory["用户长期记忆"]
-        knowledge["知识检索证据<br/>策略可选开启"]
-        planref["计划与版本引用"]
-    end
-    subgraph assemble["2. 优先级装配 · context"]
-        guidance["PlanningAwareContextAssembler<br/>包装内层并注入规划引导"]
-        priority["PriorityContextAssembler<br/>按优先级裁剪与预算降级"]
-    end
-    subgraph step["3. 每步动态投影 · 模型包装链"]
-        direction LR
-        planning["PlanningStateModel<br/>步骤上下文 · 历史投影"] --> conversation["ConversationContextModel<br/>会话摘要与历史压缩"] --> runctx["RunContextManager<br/>Run 内摘要 · 技能资产"] --> provider["ProviderRuntimeModel<br/>system 分段 · 临时注记 · 工具 schema"]
-    end
-    bind --> guidance -->|调用内层| priority --> step --> request["单次模型请求"]
-```
+![上下文构建与管理图](../assets/diagrams/context/assembly.svg)
 
 ### 1. 执行段静态绑定
 
-[context_binding.py](../../runtime/session/context_binding.py) 在每次进入执行循环（首次执行、resume、recover）时重新准备绑定信息；同一步内保持不变：
+[context_binding.py](../../runtime/session/context_binding.py) 在每次进入执行循环（首次执行、resume、recover）时重新准备绑定信息；同一执行段内复用：
 
 - **最近转录**：取最近 8 条消息的引用（`CONTEXT_WINDOW_MESSAGES=8`），正文在装配时按消息标识从转录读取，由 [OwnerBoundTranscriptResolver](../../context/transcript_resolver.py) 校验归属；跨用户或伪造引用直接失败。
 - **技能目录**：只放入各技能 frontmatter 的 `name` 与 `description`（Level 1），完整正文由 `load_skill` 按需读取。
@@ -40,6 +19,8 @@ flowchart TB
 - **优先级装配**：[PriorityContextAssembler](../../context/v1_context.py) 按 `system > user_input > skill_catalogue > recovery > user_memory > knowledge > transcript_window` 固定优先级放入初始上下文块；每个来源有独立截断上限，超出总预算时先丢弃低优先级来源并记录 `trimmed/dropped`。
 - **规划引导**：组合根提供引导内容（需求缺口、工作稿状态、报告就绪情况），由 [PlanningAwareContextAssembler](../../context/planning_aware.py) 包装 `PriorityContextAssembler`，在其装配结果头部插入系统指令块。
 
+基础装配器的系统指令默认为空，规划装配器可在头部补入引导。静态核心指令由规划状态投影在模型步注入。恢复段使用计划与修订引用，后续投影可补入 Run 摘要或归档提示。对话恢复记录中的协调信息用于选择规划预算。
+
 ### 2. 每步动态投影
 
 每一步模型调用前，[ControlledLoop](../../runtime/loop/loop.py) 把已装配的上下文交给模型包装链，依次经过：
@@ -47,9 +28,9 @@ flowchart TB
 | 层 | 实现 | 作用 |
 | --- | --- | --- |
 | 规划状态层 | [planning_model.py](../../runtime/session/planning_model.py)、[step_context.py](../../context/step_context.py) | 用 `assemble_step` 组织稳定的核心指令、日期与规划提醒、执行历史投影；报告任务不重复注入规划引导 |
-| 会话上下文层 | [conversation_context.py](../../runtime/session/conversation_context.py) | 以转录为历史真相源替换上下文中的转录块；超过窗口阈值时调用辅助模型生成会话摘要；校验摘要摘要值，不一致报 `CHECKPOINT_FAILURE` |
+| 会话上下文层 | [conversation_context.py](../../runtime/session/conversation_context.py) | 以转录为历史真相源替换上下文中的转录块；超过窗口阈值时调用辅助模型生成会话摘要；校验摘要哈希，不一致报 `CHECKPOINT_FAILURE` |
 | Run 上下文层 | [run_context.py](../../runtime/execution/run_context.py) | 压缩 Run 内历史（决策、事实、失败、待办、用户约束）；维护技能资产区（默认预算 8000 tokens）；注入执行归档指针注记 |
-| 供应方层 | [runtime_model.py](../../runtime/model_provider/runtime_model.py) | 把核心 system 放在首个系统消息，临时注记单独成消息，`user_input` 进入用户消息；工具 schema 只取自工具目录与当前允许集合的交集 |
+| 供应方层 | [runtime_model.py](../../runtime/model_provider/runtime_model.py) | 把核心 system 放在首个系统消息，临时注记单独成消息，`user_input` 进入用户消息；工具 schema 按当前权限筛选，未发现的延迟工具不会进入模型请求 |
 
 **历史投影与省略**。[step_context.py](../../context/step_context.py) 在 `model_history` 超过预算（默认 24000 字符）时保留最近 2 个工具轮、钉住当前活跃技能正文、研究事实工作集（≤12000 字符）与最近一次完整 `read_working_draft` 视图；较早工具轮折叠为省略注，并给出 `read_thread_research(record_ids=...)` 等回读方式，省略注过多时合并为一条。
 
@@ -59,6 +40,8 @@ flowchart TB
 
 ### 3. 技能加载与工具晋升
 
+装配时建立工具目录，地图 MCP 工具可在后台补充。工具搜索返回匹配工具的说明与参数结构，技能加载返回技能正文、资源和声明的工具名。两条路径都可触发晋升，实际调用仍要通过权限检查。
+
 [skill_loader.py](../../prompts/skill_loader.py) 按三级读取 `Agent/skills/`（说明见 [skills/README.md](../../skills/README.md)）：
 
 1. **Level 1**：frontmatter 的 `name`、`description` 常驻目录，供模型选择技能。
@@ -66,6 +49,8 @@ flowchart TB
 3. **Level 3**：`references/`、`assets/` 中已登记资源按相对路径读取，路径不在清单内返回空，防止越界。
 
 `allowed-tools` 只是技能元数据，不是权限闸门；真正的权限来自工具契约与当前允许集合。延迟披露的工具需先经 `search_tools` 或 `load_skill` 成功结果晋升，晋升记录随检查点持久化，工具目录变化（`catalog_hash`）时整体失效（[tool_promotion.py](../../runtime/middlewares/tool_promotion.py)）。
+
+![工具管理与执行机制图](../assets/diagrams/tools/tool-execution.svg)
 
 ## 模型调用
 
