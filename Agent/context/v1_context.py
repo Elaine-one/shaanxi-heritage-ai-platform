@@ -87,7 +87,7 @@ class PriorityContextAssembler:
     - transcript_window 经显式注入的 :class:`TranscriptContextResolver`
       只读解析同 Thread 已授权消息正文：resolver 为构造期必填依赖，缺失
       即构造失败（无静默降级）；解析/一致性失败统一抛
-      :class:`TranscriptResolutionError`，由运行层统一收口为 Run 安全终止；
+      :class:`TranscriptResolutionError`，由运行层统一处理为 Run 安全终止；
     - 不承载 HTTP/auth/service client/raw SSE/完整缓存等敏感对象。
     """
 

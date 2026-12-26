@@ -2,7 +2,7 @@
 """Transcript 内容解析边界实现。
 
 :class:`OwnerBoundTranscriptResolver` 是 :class:`TranscriptContextResolver`
-协议的 canonical 实现：根据已验证的 thread_id、actor_user_id 与显式
+协议的服务实现：根据已验证的 thread_id、actor_user_id 与显式
 ``MessageReference`` 列表，从 Transcript owner（``TranscriptRepository``）
 只读取得允许进入本次模型上下文的消息正文投影。
 
@@ -127,7 +127,7 @@ class OwnerBoundTranscriptResolver:
                     "transcript 窗口引用无法解析为已授权消息，已拒绝"
                 )
             if message.content is None:
-                # canonical Harness 只写入带正文的 user/assistant 消息；
+                # Harness 只写入带正文的 user/assistant 消息；
                 # 无正文消息（仅结构化内容）没有可安全投影的文本，拒绝。
                 raise TranscriptResolutionError(
                     "transcript 窗口引用缺少可投影正文，已拒绝"

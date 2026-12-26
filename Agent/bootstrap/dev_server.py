@@ -288,7 +288,7 @@ def _load_factory(path: str, env_name: str):
 
 
 def parse_dev_port(port_text: str) -> int:
-    """端口解析与范围校验（fail-closed：非整数或越界一律拒绝）。"""
+    """端口解析与范围校验（fail-closed：非整数或越界均拒绝）。"""
     try:
         port = int(port_text)
     except ValueError:
@@ -404,7 +404,7 @@ def _load_dev_model_and_verify_url(
             + "（canonical 无默认模型路径；env 清单见 Agent/.env.example）"
         )
     # 模型侧交互工具（ask_user 提问 / update_draft 写草稿）
-    # 的描述符目录——真实 canonical 模型经它获得工具 schema；同一目录
+    # 的描述符目录——真实运行时模型经它获得工具 schema；同一目录
     # 也传给组合根（allowed_tools 解析与 executor 授权同源）。fake 工厂
     # 路径（测试）不消费目录，但传入保持装配路径单一。
     # 延迟加载：低频工具的完整 input_schema 不进每步重发的工具列表，由模型经
@@ -623,7 +623,7 @@ def _dev_tool_executor(
     )
 
 def build_dev_composition(env: dict[str, str] | None = None):
-    """按 dev 环境装配 canonical 组合根（同步入口，fail-closed）。
+    """按 dev 环境装配服务组合根（同步入口，fail-closed）。
 
     **仅用于没有运行中事件循环的上下文**（同步嵌入调用方）：
     创建任何资源之前断言当前无运行中的事件循环，否则抛
@@ -741,7 +741,7 @@ def build_dev_composition(env: dict[str, str] | None = None):
 
 
 async def build_dev_composition_async(env: dict[str, str] | None = None):
-    """按 dev 环境装配 canonical 组合根（异步入口）。
+    """按 dev 环境装配服务组合根（异步入口）。
 
     fail-closed 校验与装配顺序与 :func:`build_dev_composition` 一致；
     差异仅在资源失败路径——局部创建的 HTTP 客户端经

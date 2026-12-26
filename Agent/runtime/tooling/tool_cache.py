@@ -463,7 +463,7 @@ class CachingToolExecutor:
         # 白名单之外的未知工具按"可能写/可能落研究记录"保守处理；有描述符
         # 佐证的无副作用只读（幂等、无 mutation_scope、非任务激活、
         # recovery_safe、显式 persists_research=False）不算研究生产，避免纯
-        # 读取批误伤版本化缓存。描述符显式声明 persists_research 的工具
+        # 读取使版本化缓存失效。描述符显式声明 persists_research 的工具
         # （含白名单外 recovery_safe 的 capture 包装读取）一律算研究生产。
         unclassified = (names - VERSIONED_READ_TOOLS
                         - {"load_skill", "search_tools", "get_favorites", "ask_user"})

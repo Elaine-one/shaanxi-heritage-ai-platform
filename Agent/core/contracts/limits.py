@@ -150,7 +150,7 @@ class RuntimeLimitsConfig(BaseModel):
     tool_retry_max_delay_seconds: float = Field(
         default=60.0, gt=0, description="单次重试等待上限（秒）")
     # 循环检测阈值。同上：带界默认值，不影响安全上限（步数/预算仍在必填
-    # 字段硬收口）；阈值可按工具覆盖（AGENT_LOOP_DETECT_OVERRIDES）。
+    # 字段强制校验）；阈值可按工具覆盖（AGENT_LOOP_DETECT_OVERRIDES）。
     loop_detect_warn: int = Field(default=3, ge=1, description="同一调用集警告阈值")
     loop_detect_hard: int = Field(default=5, ge=1, description="同一调用集硬停阈值")
     loop_detect_freq_warn: int = Field(default=30, ge=1, description="同工具频率警告阈值")

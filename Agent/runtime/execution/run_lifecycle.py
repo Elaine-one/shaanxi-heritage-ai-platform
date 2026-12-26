@@ -3,7 +3,7 @@
 
 职责边界：
 - ``PersistedRun``：Run 生命周期在持久化 owner 中的唯一行内表示——只含
-  Run 元数据（canonical ID、状态词表、时间、关联 Thread/User、pending
+  Run 元数据（规范 ID、状态词表、时间、关联 Thread/User、pending
   interaction、终态错误摘要）与执行租约令牌；不承载完整 Transcript（归
   Transcript owner）、HTTP request、auth object、service client、raw SSE、
   模型/工具对象，不产生第二真相源；

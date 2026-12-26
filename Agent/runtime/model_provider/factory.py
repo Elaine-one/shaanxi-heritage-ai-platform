@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""显式生产构造入口（唯一 canonical 生产模型工厂）。
+"""显式生产构造入口（唯一生产模型工厂）。
 
 自 ``Agent/runtime/model_provider.py`` 工厂段原样迁移；langchain 限流器与
 ``runtime.middlewares.error_resilience`` 的 lazy import 形态保持不变。
@@ -42,7 +42,7 @@ def build_canonical_production_model(
     tool_catalog: ToolCatalog | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> ProviderRuntimeModel:
-    """唯一显式的 canonical 生产模型构造入口。
+    """唯一显式的生产模型构造入口。
 
     - 由显式生产装配或 dev_server 调用，统一读取 ``LLM_*``；
       import、普通组合根与 Harness 不自动创建网络 client；

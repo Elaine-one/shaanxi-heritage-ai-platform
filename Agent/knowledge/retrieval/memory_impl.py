@@ -30,11 +30,11 @@ class InMemoryKnowledgeRetrieval(KnowledgeRetrieval):
             返回 degraded 状态且剔除对应 evidence。
 
     生产可用性声明：子串匹配属测试/本地验证行为，显式标记为非生产——不得
-    经 canonical 生产组合根进入装配（``Agent.knowledge.capability`` 校验）；
+    经生产组合根进入装配（``Agent.knowledge.capability`` 校验）；
     仅限显式测试装配路径使用。
     """
 
-    #: 显式声明：非生产级知识检索（测试替身自证标记，capability 校验依据）。
+    #: 显式声明：非生产级知识检索（替身能力标记，capability 校验依据）。
     production_knowledge_retrieval = False
 
     def __init__(

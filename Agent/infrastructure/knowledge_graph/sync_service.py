@@ -632,7 +632,7 @@ class HeritageGraphSynchronizer:
 
         每条记录必须携带 ``heritage_id/dynasty/source/verified_at`` 且
         ``certainty='verified'``；裸朝代名列表（旧 ``{id: [names]}`` 形态）
-        一律拒绝。接受按 heritage_id 分组的注册表形态 ``{id: [record, ...]}``。
+        均拒绝。接受按 heritage_id 分组的注册表形态 ``{id: [record, ...]}``。
         """
         self._failures = []
         records = self._normalize_verified_origins(verified_origins)
@@ -743,7 +743,7 @@ class HeritageGraphSynchronizer:
                 f"h.source = coalesce(h.source, '{AUDIT_SOURCE}'), "
                 f"h.managed_by = coalesce(h.managed_by, '{MANAGED_BY}'), "
                 "h.certainty = coalesce(h.certainty, 'derived'), "
-                # 项目重新出现在源行即恢复在架（下架标记由对账命令显式落账）。
+                # 项目重新出现在源行即恢复在架（下架标记由对账命令显式记录）。
                 "h.delisted = false, h.delisted_at = null",
                 id=hid, **props,
             )

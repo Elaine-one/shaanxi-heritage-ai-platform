@@ -27,7 +27,7 @@
 
 生产装配边界：本工厂只接受显式声明生产级语义嵌入能力
 （``Agent.knowledge.capability`` 标记）的 provider——测试替身（hashing
-嵌入）或未标记实现一律拒绝；校验先于任何持久化副作用（不创建 Chroma
+嵌入）或未标记实现均拒绝；校验先于任何持久化副作用（不创建 Chroma
 client/collection/目录）。
 """
 

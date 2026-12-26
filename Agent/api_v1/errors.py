@@ -149,7 +149,7 @@ def error_response_from_runtime(error: HarnessRuntimeError) -> tuple[int, dict]:
 
 
 def register_error_handlers(app) -> None:
-    """为 canonical app 注册统一异常处理（不散落手写 HTTP status）。
+    """为 FastAPI 应用统一注册异常处理器。
 
     422 通道只承载**已知请求校验**的 ``ValueError``（validate_id、cursor
     解码等输入校验）；仓储存量数据反序列化错误走 ``StorageDataError``
@@ -181,7 +181,7 @@ def register_error_handlers(app) -> None:
         request: Request, exc: RequestValidationError,
     ):
         # Query/path 校验（如 list_threads 的 limit/cursor、transcript 的
-        # after/limit）与 body 校验同一 canonical 422 形状。
+        # after/limit）与 body 校验同一 API 422 形状。
         return JSONResponse(
             status_code=422,
             content=_validation_payload(exc.errors()),
@@ -197,7 +197,7 @@ def register_error_handlers(app) -> None:
     @app.exception_handler(ValueError)
     async def _value_error_handler(request: Request, exc: ValueError):
         # 收窄后的请求校验通道：只有**已知请求校验**来源的 ValueError
-        # 走到这里（validate_id 的 canonical ID 校验、thread/report/event
+        # 走到这里（validate_id 的规范 ID 校验、thread/report/event
         # cursor 解码等输入校验），统一 VALIDATION_ERROR 422。message 必须
         # 是固定文案：异常文本可能含原始 path/query/cursor/非法 ID 原文
         # （如 validate_id 与 cursor 校验的失败原因），一律不回显。

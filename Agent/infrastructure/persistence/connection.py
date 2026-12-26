@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化连接池。
+"""持久化连接池。
 
 - 基于 ``queue.Queue`` 的线程安全懒建连连接池（pymysql 同步驱动）；
 - 每条连接建连时用 ``init_command`` 固定 UTC 会话时区，时间语义不依赖

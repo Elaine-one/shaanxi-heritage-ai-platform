@@ -65,7 +65,7 @@ def _row_to_metadata(row) -> ThreadMetadata:
 
 
 class MySqlThreadStore(ThreadRepository):
-    """Thread metadata 持久化（user_id 只存稳定值，授权仍由 canonical API +
+    """Thread metadata 持久化（user_id 只存稳定值，授权仍由 Agent API +
     Django Session 完成；无跨库外键）。"""
 
     def __init__(self, pool: PersistenceConnectionPool) -> None:
@@ -99,7 +99,7 @@ class MySqlThreadStore(ThreadRepository):
     def get(self, thread_id: str) -> ThreadMetadata | None:
         """按 thread_id 读取（``ThreadRepository`` 协议形状：不做 owner 过滤）。
 
-        所有权校验由调用方完成（canonical API ``_require_thread_owner`` 与
+        所有权校验由调用方完成（Agent API ``_require_thread_owner`` 与
         Harness ``_get_thread`` 均读后比对 ``user_id``）。
         """
         with self._pool.connection() as conn:

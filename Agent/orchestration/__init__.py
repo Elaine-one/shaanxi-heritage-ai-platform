@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""产品编排层（canonical v1）。
+"""产品编排层（Agent API v1）。
 
 本包承载**单一产品 Agent 的工作流编排**：候选行程生成、攻略研究、分日安排、
 主线选择与候选裁决动作。它们组合领域规则（``Agent.domain``）、Harness 能力

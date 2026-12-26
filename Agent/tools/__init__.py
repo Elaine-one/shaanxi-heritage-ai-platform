@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""模型工具实装（canonical v1）。
+"""模型工具实装（Agent API v1）。
 
 本包只放**模型可调用的工具实现**：把领域/基础设施能力包装为
 ``Agent.runtime.tooling.tools.AsyncTool``（描述符 + 异步实现），由组合根显式装配进

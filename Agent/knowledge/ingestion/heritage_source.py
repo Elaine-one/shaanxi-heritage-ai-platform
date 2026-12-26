@@ -5,7 +5,7 @@
 
 - ``heritage_db``（Django 业务库）继续是非遗项目资料的**权威事实源**；
   本模块是只读 adapter，绝不写入、绝不执行 DDL/DML、绝不迁移数据；
-- canonical 语料 revision 元数据仍只存 ``heritage_agent_v1`` 的 ``kb_*``
+- 已发布语料 revision 元数据仍只存 ``heritage_agent_v1`` 的 ``kb_*``
   表（不复制业务库正文）；chunk 正文与 embedding 仍唯一存于独立索引；
 - 本模块输出的候选 document 是**预览与审核原料**，不是已发布语料：
   正式导入/发布必须经用户确认许可与审核后，由操作方显式调用

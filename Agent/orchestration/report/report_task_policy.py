@@ -425,7 +425,7 @@ class ReportTaskPolicy:
         if digest:
             pending_instruction += " " + digest
         return TaskContract(key="report",
-            # 融合版实测：单次生成约 5–12 步；保留余量覆盖补查与一次结构修正。
+            # 单次生成约 5–12 步；保留余量覆盖补查与一次结构修正。
             token_budget=600000, model_steps=35, tool_rounds=30,
             allowed_tools=REPORT_STAGE_TOOLS,
             wall_seconds=900,

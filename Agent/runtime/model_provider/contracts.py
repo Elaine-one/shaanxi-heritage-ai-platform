@@ -75,7 +75,7 @@ class ModelToolSpec:
 class ModelCallRequest:
     """一次模型调用的 canonical 请求（provider 前已完成全部授权校验）。
 
-    ``run_id``/``thread_id`` 是最小 correlation 标识（canonical ID 形态，
+    ``run_id``/``thread_id`` 是最小 correlation 标识（规范 ID 形态，
     由 Harness 生成）；除此之外不携带任何 actor/HTTP/会话信息。
     """
 
@@ -128,7 +128,7 @@ class ModelInteractionRequest:
     allow_free_text: bool = True
     # 本问题对应的规划字段名（模型自报，可选）。本层只做字符串
     # 透传、不做词表校验——字段合法性、答案到受控值的映射由 api_v1/domain
-    # 在写入草稿时收口（runtime 不依赖 domain）。
+    # 写入草稿时校验（runtime 不依赖 domain）。
     field: str = ""
     # 多问题批量：questions[]（空 = 单题旧形态）。每项为
     # {id, prompt, options, multi_select, allow_free_text, field}。
@@ -147,7 +147,7 @@ class ModelCallResult:
     reasoning_content: str | None = field(default=None, repr=False)
 
 
-# ── 流式协议（canonical 侧规范化事件） ──────────────────────────────────
+# ── 流式协议（Agent 服务端规范化事件） ──────────────────────────────────
 
 
 @dataclass(frozen=True)

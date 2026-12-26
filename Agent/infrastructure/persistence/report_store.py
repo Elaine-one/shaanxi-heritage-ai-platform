@@ -105,7 +105,7 @@ class MySqlReportStore:
                        "LOCK IN SHARE MODE", (thread_id,))
         row = cursor.fetchone()
         self._after_thread_lock()
-        # 显式非 active 或 owner 不符一律拒绝；Thread 行缺失时本层不拦截，
+        # 显式非 active 或 owner 不符均拒绝；Thread 行缺失时本层不拦截，
         # 其存在性依赖上层 owner 校验。
         if row is not None and (row[0] != actor or row[1] != "active"):
             raise _error(ErrorCode.THREAD_FORBIDDEN, "无权访问该会话报告")

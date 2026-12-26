@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 组合根：显式装配持久化组件与 API 依赖。
+"""服务组合根：显式装配持久化组件与 API 依赖。
 
 职责边界：
 - ``build_canonical_deps_from_env``：从 ``AGENT_DB_*`` 环境变量
@@ -8,7 +8,7 @@
  调用方显式提供（协议位注入，无默认 fake 路径）；
 - ``build_canonical_persistent_composition``：persistent-harness 装配入口
  ——用 ``PersistentHeritageHarness``（Run 生命周期持久化 owner = MySQL
- ``runs`` 表）装配完整 canonical 依赖；``model``/``executor``/
+ ``runs`` 表）装配完整服务依赖；``model``/``executor``/
  ``identity_provider`` 为必填关键字参数（无默认值），limits 经
  ``load_runtime_limits`` fail-closed 读取（``AGENT_RUN_*``）；
 - **fail-closed**：配置缺失/非法/建连失败一律抛错，绝不静默回退 InMemory
@@ -305,7 +305,7 @@ def _observe_close_task(task: asyncio.Task) -> None:
 
 @dataclass(frozen=True)
 class CanonicalComposition:
-    """canonical 组合根装配结果（依赖集合 + 持久化生命周期）。
+    """服务组合根装配结果（依赖集合 + 持久化生命周期）。
 
  ``close()`` 显式释放持久化连接池（调用方负责调用；不依赖进程退出）。
  """
@@ -405,7 +405,7 @@ def build_canonical_deps_from_env(
     apply_migrations: bool = True,
     knowledge_retrieval: Any | None = None,
 ) -> CanonicalComposition:
-    """从环境变量装配 canonical 依赖（fail-closed，无 InMemory fallback）。
+    """从环境变量装配服务依赖（fail-closed，无 InMemory fallback）。
 
  参数：
  - ``env``：环境变量字典（``None`` 读进程环境）；
@@ -496,7 +496,7 @@ def build_canonical_persistent_composition(
     favorites_provider: Any | None = None,
     travel_generation: Any | None = None,
 ) -> CanonicalComposition:
-    """装配 **persistent-harness** canonical 组合（canonical 持久化装配入口）。
+    """装配 **persistent-harness** 持久化组件。
 
  与 :func:`build_canonical_deps_from_env` 的差异：harness 不再由调用方
  预构造塞入，而是本入口用持久化组件显式构造
@@ -513,11 +513,11 @@ def build_canonical_persistent_composition(
  - ``env``：``AGENT_DB_*`` 与 ``AGENT_RUN_*`` 环境变量
  字典（``None`` 读进程环境；limits fail-closed，缺失即失败）；
  - ``context_assembler``/``tool_catalog``：Run 期模型输入组装
- 与能力筛选依赖；缺省装配 canonical 默认实现（``PriorityContextAssembler``
+ 与能力筛选依赖；使用默认实现（``PriorityContextAssembler``
  + ``OwnerBoundTranscriptResolver``——经本组合的 Thread/Transcript
  owner 仓储只读解析同 Thread 已授权窗口正文
  + ``StaticToolCatalog`` 显式空目录），显式传入覆盖。缺省不是静默
- 降级：两者均为 canonical 实现、无旧系统依赖；harness 构造期仍对
+ 降级：两者均为服务实现、无旧系统依赖；harness 构造期仍对
  ``None`` 依赖 fail-closed。
  - ``permission_provider``：目录工具 capability 判定；缺省
  None 时有 ``permission_required`` 的工具不暴露（fail-closed）。

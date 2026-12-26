@@ -13,7 +13,7 @@ links and all nodes:
 - ``--ensure-schema``      幂等约束/索引 DDL（只加不删）。
 
 除 --ensure-schema（纯增量 DDL）外，其余 --apply 均要求 ``--confirm-target``
-逐字复述 NEO4J_URI（隔离目标保护，防止误伤共享图谱），且必须先成功保存
+与 NEO4J_URI 完全一致，避免改写共享图谱，且必须先成功保存
 预览日志。Every mutation is logged.
 """
 
@@ -46,14 +46,14 @@ COMMAND = "sync-heritage-graph"
 
 
 def decide_sync(stored: str | None, fingerprint: str, *, force: bool) -> str:
-    """``skip`` 当且仅当已落账指纹与当前源指纹一致（``--force`` 时一律 ``sync``）。"""
+    """``skip`` 当且仅当已记录指纹与当前源指纹一致（``--force`` 时一律 ``sync``）。"""
     if force or stored is None:
         return "sync"
     return "skip" if stored == fingerprint else "sync"
 
 
 def ensure_confirmed_target(env: dict[str, str], confirm_target: str | None) -> None:
-    """清理写入的目标保护：必须显式逐字复述 NEO4J_URI 才允许 --apply。"""
+    """写入前校验显式确认的目标与 NEO4J_URI 完全一致。"""
     uri = (env.get("NEO4J_URI") or "").strip()
     if not uri or (confirm_target or "").strip() != uri:
         raise ValueError("清理写入需 --confirm-target 与 NEO4J_URI 完全一致（防误伤共享图谱）")
@@ -65,7 +65,7 @@ async def _read_source_rows(env: dict[str, str]) -> tuple[dict, ...]:
 
 
 def _read_state(env: dict[str, str]) -> tuple[str | None, bool]:
-    """读取图谱里已落账的源指纹；``(指纹, 是否读到)``。
+    """读取图谱里已记录的源指纹；``(指纹, 是否读到)``。
 
     元节点缺失（首次同步或图谱被重建）返回 ``(None, True)``；Neo4j 不可达
     返回 ``(None, False)``——dry-run 不得因为图谱不可达而失败。

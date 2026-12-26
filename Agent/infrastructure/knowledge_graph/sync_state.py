@@ -19,7 +19,7 @@ META_KEY = "heritage_facts"
 
 @dataclass(frozen=True)
 class SyncStateRecord:
-    """已落账的同步状态（``data_hash`` 为 None 表示未同步过）。"""
+    """已记录的同步状态（``data_hash`` 为 None 表示未同步过）。"""
 
     data_hash: str | None
     row_count: int | None
@@ -35,7 +35,7 @@ class GraphSyncState:
         self._driver = driver
 
     def read(self) -> SyncStateRecord:
-        """读取已落账指纹；节点不存在或属性缺失一律返回空记录（不抛错）。"""
+        """读取已记录指纹；节点不存在或属性缺失一律返回空记录（不抛错）。"""
         with self._driver.session() as session:
             record = session.run(
                 f"MATCH (m:{META_LABEL} {{key: $key}}) "

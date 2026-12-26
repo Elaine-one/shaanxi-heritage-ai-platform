@@ -323,7 +323,7 @@ def evaluate_loop(
 ) -> DetectionVerdict:
     """评估一批工具调用的循环结论（纯函数；状态由调用方持久化）。
 
-    **调用契约**：``window``/``tool_freq`` 是**已含本批**的落账后状态
+    **调用契约**：``window``/``tool_freq`` 是**已含本批**的记录后状态
     （内核：记录 → 评估；崩溃重入幂等）。评估为纯读——不得再对本批 +1
     （会双计，阈值整体提前一位）。
 
@@ -337,7 +337,7 @@ def evaluate_loop(
 
     编辑/报告更新类只警告不硬停（WARN_ONLY_TOOLS）——指纹层硬停仅在
     本批**不含**只警告类工具时生效（混批从严拒绝会把合法编辑迭代连带
-    停掉，混批放宽则编辑类被检索类的硬停误伤；取"含编辑类即降级为
+    停掉，混批放宽则编辑类因检索类阈值而被中止；取"含编辑类即降级为
     警告"的保守语义）。
     """
     if not calls:
@@ -358,7 +358,7 @@ def evaluate_loop(
         # 免去进程内 warned 集合，状态全部可持久化）
         return DetectionVerdict(warning=LOOP_WARN_NOTE)
 
-    # 频率层：本批各工具的落账后累计（不再 +1），按"跨越阈值"判定一次性。
+    # 频率层：本批各工具的记录后累计（不再 +1），按"跨越阈值"判定一次性。
     batch_delta: dict[str, int] = {}
     for name in names:
         batch_delta[name] = batch_delta.get(name, 0) + 1

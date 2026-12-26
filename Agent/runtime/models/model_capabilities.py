@@ -37,9 +37,7 @@ def context_reserved_output_tokens(model: Any, step_cap: int = _CONTEXT_STEP_CAP
     预算叠加模型隐藏推理预留、再受 provider 硬上限约束。窗口/能力未知的
     替身返回 ``step_cap``（保守缺省，与既有 16384 口径一致）。
 
-    composition、build_context_request、压缩策略必须都经本函数取预留，
-    避免各处重复 ``resolve_provider_output_tokens(model, 16384)`` 后口径漂移
-    （曾出现装配预算比窗口策略多 8192 的实测矛盾）。
+    服务装配、上下文构建与压缩策略共用这一预留值，保证三处可用窗口一致。
     """
     return resolve_provider_output_tokens(model, step_cap)
 

@@ -88,7 +88,7 @@ def default_transcript_resolver(
     """canonical 默认 Transcript 内容解析器（组合根缺省装配用）。
 
     ``OwnerBoundTranscriptResolver`` 经既有 Thread/Transcript owner 仓储
-    只读解析显式引用的消息正文；由本 runtime 层工厂收口，组合根无需直接
+    只读解析显式引用的消息正文；由运行时工厂统一构造，组合根无需直接
     依赖 ``Agent.context`` 包。
     """
     from Agent.context.transcript_resolver import OwnerBoundTranscriptResolver
@@ -103,7 +103,7 @@ def default_context_assembler(
 ) -> ContextAssembler:
     """canonical 默认组装器（组合根缺省装配用；调用方显式传入覆盖）。
 
-    ``PriorityContextAssembler`` 是 canonical 实现；transcript 内容解析器
+    ``PriorityContextAssembler`` 是服务实现；transcript 内容解析器
     为其构造期必填依赖（缺失即 fail-closed，无"只有 ID 也继续跑"的静默
     降级），由调用方（组合根）显式装配。
     """
@@ -222,7 +222,7 @@ def build_context_request(
                 MessageReference(thread_id=thread_id, message_id=message.message_id)
             )
         except ValidationError:
-            # 非 canonical message_id：引用不进入 Context（正文仍在 Transcript）。
+            # 非标准 message_id：引用不进入 Context（正文仍在 Transcript）。
             continue
 
     plan_id: str | None = None

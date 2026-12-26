@@ -50,7 +50,7 @@ _ID_KIND_DOC: Final[dict[str, str]] = {
 
 
 def validate_id(kind: str, value: str) -> str:
-    """校验一个 canonical ID 的形态。
+    """校验一个规范 ID 的形态。
 
     Args:
         kind: ID 种类（``thread_id``/``run_id``/...），仅用于错误信息。

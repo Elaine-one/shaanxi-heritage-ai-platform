@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 配置（fail-closed；全缺 = 能力缺席）。
+"""运行时模型 provider 配置（fail-closed；全缺 = 能力缺席）。
 
 自 ``Agent/runtime/model_provider.py`` 配置段原样迁移。
 """
@@ -31,7 +31,7 @@ __all__ = [
 
 # ── 配置（fail-closed；全缺 = 能力缺席） ────────────────────────────────
 
-#: canonical 模型配置的环境变量键 → 字段名（配置归属的唯一事实表）。
+#: 运行时模型配置的环境变量键 → 字段名（配置归属的唯一事实表）。
 CANONICAL_LLM_ENV_KEYS: dict[str, str] = {
     "LLM_PROVIDER": "provider",
     "LLM_API_KEY": "api_key",
@@ -185,12 +185,12 @@ _MODEL_NAME_MAX_CHARS = 128
 
 
 class CanonicalLlmConfigError(ValueError):
-    """canonical 模型 provider 配置缺失/非法（fail-closed，绝不静默回退）。"""
+    """运行时模型 provider 配置缺失/非法（fail-closed，绝不静默回退）。"""
 
 
 @dataclass(frozen=True)
 class CanonicalLlmConfig:
-    """canonical 模型 provider 显式配置（统一 LLM_*；运行参数有明确默认值）。"""
+    """运行时模型 provider 显式配置（统一 LLM_*；运行参数有明确默认值）。"""
 
     provider: str
     base_url: str
@@ -247,7 +247,7 @@ def load_canonical_llm_config(
 ) -> CanonicalLlmConfig | None:
     """fail-closed 解析 ``LLM_*`` 配置。
 
-    - LLM 主配置全缺 → ``None``（canonical 模型能力缺席，组合根以此判定，不构造
+    - LLM 主配置全缺 → ``None``（运行时模型能力缺席，组合根以此判定，不构造
       任何 provider/transport/client）；
     - 主配置出现 → provider/key/model 必须齐备，地址可用共享厂商默认；出现但空白、缺键、非法值均抛
       :class:`CanonicalLlmConfigError`（错误信息只含 env 键名与原因类别，

@@ -105,7 +105,7 @@ class TranscriptRepository(Protocol):
         - 不存在的 ID 静默缺席（返回结果不含它）；"请求的 ID 是否全部
           命中、结果行是否与请求一致"的 fail-closed 判定由调用方
           （transcript resolver）承担；
-        - 本方法只读，不承担 canonical message_id 形态校验（形态校验由
+        - 本方法只读，不承担标准 message_id 形态校验（形态校验由
           ``MessageReference`` 契约与调用方负责；SQL 实现一律参数化，
           ID 不拼入 SQL 文本）。
         """

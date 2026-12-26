@@ -40,7 +40,7 @@ class InMemoryRuntimeEventStore:
         self._counters: dict[str, int] = {}
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        """落账事件：分配 Run 内单调 ``event_id``（从 1 开始）；DONE 幂等。"""
+        """记录事件：分配 Run 内单调 ``event_id``（从 1 开始）；DONE 幂等。"""
         with self._lock:
             if event.type is EventType.DONE:
                 prior = next((row for row in self._by_run.get(event.run_id, ()) if row.type is EventType.DONE), None)

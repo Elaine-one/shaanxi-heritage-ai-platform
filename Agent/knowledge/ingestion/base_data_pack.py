@@ -12,7 +12,7 @@ pack 是业务库（``heritage_db.heritage_api_heritage``）与被引用媒体�
 设计边界（fail-closed）：
 
 - **字段白名单封闭**：``PACK_FIELD_WHITELIST`` 与业务表列一一对应；多余
-  或缺失键一律拒绝；``raw_snapshot`` 保留原始值，不做清洗/纠正；
+  或缺失键均拒绝；``raw_snapshot`` 保留原始值，不做清洗/纠正；
 - **稳定身份**：``heritage_id = f"heritage-{id}"``（保留业务主键）；
 - **content_hash 只由内容决定**：projects 规范化 JSON（键排序、UTF-8）+
   媒体 (path, size, sha256) 索引；排除 created_at、机器路径、导出时间等

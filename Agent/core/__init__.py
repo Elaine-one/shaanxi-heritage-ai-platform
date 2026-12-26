@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Shared contracts and configuration constants for the canonical Agent.
+"""Shared contracts and configuration constants for the Agent.
 
 This package holds transport-agnostic types only: importing it must not read
 the environment, open clients or start background resources. Runtime assembly

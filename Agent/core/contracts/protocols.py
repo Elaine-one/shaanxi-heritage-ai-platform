@@ -112,7 +112,7 @@ class RuntimeEventStore(Protocol):
     """
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        """落账并分配event_id；DONE按Run原子去重，返回原事件，不改写payload。"""
+        """写入事件并分配 event_id。每个 Run 只保存一次 DONE，重复写入时返回原事件。"""
         ...  # pragma: no cover
 
     def list_events(

@@ -380,7 +380,7 @@ class CorpusIngestionService:
         raw_manifest: bytes,
         allowed_scopes: frozenset[str] | None = None,
     ) -> RevisionRecord:
-        """draft → validated：以同一清单字节重放预检并落账计数。
+        """draft → validated：以同一清单字节重放预检并记录计数。
 
         清单 hash 与 revision 记录不一致即拒绝（防止校验的清单与导入的
         清单不同源）；已 validated 的重放为幂等返回。
@@ -463,7 +463,7 @@ class CorpusIngestionService:
                 )
             except Exception as finalization_exc:
                 # 数据库完全不可用或并发方已改写状态时，不能谎称 failed 已
-                # 落账；collection 仍无 publication 指针，但需显式人工恢复。
+                # 记录；collection 仍无 publication 指针，但需显式人工恢复。
                 raise CorpusIngestionError(
                     "知识索引最终状态未知，未确认落 failed；需人工恢复"
                 ) from finalization_exc

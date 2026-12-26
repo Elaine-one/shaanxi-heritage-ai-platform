@@ -94,7 +94,7 @@ class PlanningDraftStatus(str, Enum):
 
 
 
-# 合法状态转移表（fail-closed；未列出的转移一律拒绝）。
+# 合法状态转移表（fail-closed；未列出的转移均拒绝）。
 _ALLOWED_STATUS_TRANSITIONS: Mapping[PlanningDraftStatus,
                                      frozenset[PlanningDraftStatus]] = {
     PlanningDraftStatus.COLLECTING: frozenset({PlanningDraftStatus.READY}),
@@ -105,7 +105,7 @@ _ALLOWED_STATUS_TRANSITIONS: Mapping[PlanningDraftStatus,
 def validate_status_transition(
     current: PlanningDraftStatus, target: PlanningDraftStatus,
 ) -> None:
-    """校验草稿状态转移（fail-closed；非法转移一律拒绝，不静默纠正）。"""
+    """校验草稿状态转移（fail-closed；非法转移均拒绝，不静默纠正）。"""
     if not isinstance(current, PlanningDraftStatus) or not isinstance(
         target, PlanningDraftStatus
     ):
@@ -275,7 +275,7 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
     """按字段 spec 校验单个受控值（确定性；不清洗不猜测）。
 
     ``plan_date`` 接受 ISO ``yyyy-mm-dd``（``default`` 来源只能由服务端
-    在创建草稿时写入，客户端提交一律拒绝）。
+    在创建草稿时写入，客户端提交均拒绝）。
     """
     if field not in FIELD_LABELS:
         raise FieldSpecError(f"未知字段: {field}")
@@ -618,7 +618,7 @@ class PlanningRequirements:
 
         覆盖优先级：``user_input`` / ``choice_card`` 是用户决定，
         ``default`` / ``inferred``（系统建议/推测）永不覆盖它们——用户新
-        的明确值可覆盖推断，系统推测只能在无用户明确值处落位。
+        的明确值可覆盖推断，系统推测只能在无用户明确值时补充。
         """
         if basis is not None:
             _validate_basis(source, basis)

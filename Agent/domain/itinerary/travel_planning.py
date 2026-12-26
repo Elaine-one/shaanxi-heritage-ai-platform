@@ -146,7 +146,7 @@ class CapabilityState(str, Enum):
     - ``available``：能力可用，返回值可按其 ``InformationStatus`` 使用；
     - ``not_configured``：能力未装配（组合根未注入 provider；fail-closed）；
     - ``degraded``：能力部分可用（如仅行政区级精度、部分窗口缺失）；
-    - ``failed``：本次调用失败（超时/上游异常；调用方可重试）；
+    - ``failed``：本次调用失败（超时或上游异常；调用方可重试）；
     - ``pending_confirmation``：provider 返回了候选结果，但需用户或服务端
       确认后才可作为事实使用（与信息级 ``needs_confirmation`` 联动）。
     """
@@ -538,7 +538,7 @@ class HeritageProfileReader(Protocol):
 
 #: 单次查询返回行数上限（数据暴露硬边界）：查询面不能退化成整库导出
 #: 接口，任何条件都必须带 ``LIMIT``。**这不是面向模型的可见上限**——模型
-#: 一次能看到多少条由工具层（``heritage_tools.TOOL_ITEM_LIMIT``）另行收口；
+#: 一次能看到多少条由工具层（``heritage_tools.TOOL_ITEM_LIMIT``）单独限制；
 #: 两个数分开，是因为约束的东西不同：这里是"一次从库里取出多少行"，
 #: 那里是"一次塞进模型上下文多少条"。
 MAX_QUERY_LIMIT = 200
@@ -1105,7 +1105,7 @@ class PoiHit:
     地图检索给的是**外站图片直链**，既进不了本站 ``/media/``
     白名单，也不该由我们代为热链。
 
-    **实测约束（高德 MCP 检索面）**：它的检索结果每条只有
+    **接口约束（高德 MCP 检索面）**：它的检索结果每条只有
     ``id``/``name``/``address``/``typecode``/``photo`` 五项——**不带坐标、
     不带距离、不带行政区**。因此坐标与距离字段在本契约里是"有则填、无则
     空"，不是"必然有"：拿不到坐标的检索结果**无法参与路网测距，也无法按
@@ -1266,7 +1266,7 @@ PENDING_ITEM_KINDS: frozenset[str] = frozenset(
 class RouteProvider(Protocol):
     """路线 provider 协议：起点 → 停靠点序列的距离/时长/方式。
 
-    实现方约束：超时/上游失败抛
+    实现方约束：超时或上游失败抛
     :class:`HarnessRuntimeError`（``PLANNING_CAPABILITY_UNAVAILABLE``，
     固定文案，可重试）；返回值必须携带 provenance（``CapabilityStatus.
     provider``）与可靠性标记，不得编造数据。
@@ -1299,7 +1299,7 @@ class RouteDistanceProvider(Protocol):
     ``measurements`` 必须与 ``destinations`` 同序等长，测不出的以
     ``unavailable`` 占位而**不得省略**（见 :class:`DistanceBatch`）；距离
     口径逐条标明 ``kind`` 与 ``direction``，不得把回程距离或直线距离伪装
-    成去程路网距离；超时/上游失败抛 :func:`provider_unavailable_error`。
+    成去程路网距离；超时或上游失败抛 :func:`provider_unavailable_error`。
     """
 
     async def measure_distances(
@@ -1319,7 +1319,7 @@ class PoiSearchProvider(Protocol):
 
     实现方约束：``search_around`` 的 ``center`` 必须有精确坐标（无坐标即
     无从谈"周边"）；关键词/条数/半径经 :func:`validate_poi_keywords`/
-    :func:`validate_poi_limit`/:func:`validate_poi_radius` 收口；超时/上游
+    :func:`validate_poi_limit`/:func:`validate_poi_radius` 校验；超时或上游
     失败抛 :func:`provider_unavailable_error`。
 
     注意本协议**不暴露**"唤起地图 App 打开某 POI/发起导航"这类外向动作

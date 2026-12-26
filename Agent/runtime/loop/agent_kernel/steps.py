@@ -1334,7 +1334,7 @@ class AgentStepsMiddleware(AgentMiddleware):
         task = _lookup_task(ctx)
         if task and task.status == "blocked":
             # 权威业务停止：无需模型调用重新发现已耗尽的修复额度。语义随
-            # AIMessage checkpoint 化，after_model 据此落账（崩溃安全）。
+            # AIMessage checkpoint 化，after_model 据此记录（崩溃安全）。
             return AIMessage(
                 content=task.summary,
                 response_metadata={"heritage_done": True, "heritage_note": task.summary,
@@ -1423,7 +1423,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             ctx.stage_receipt_pending = (receipt_key, fingerprint)
         else:
             ctx.stage_receipt_pending = None
-        # 分段预算分级处置：超过 100% 在调模型之前体面落地；任务进行
+        # 分段预算分级处置：超过 100% 在调模型之前正常结束；任务进行
         # 收尾预留提示；非任务在 80% 提示收尾。
         total_tokens = int(state.get("total_tokens", 0))
         segment_used = max(0, total_tokens - int(state.get("segment_token_base", 0)))

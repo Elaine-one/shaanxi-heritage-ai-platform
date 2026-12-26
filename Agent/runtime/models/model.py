@@ -56,12 +56,8 @@ class ModelRequest:
     initial_user_input: str = ""
     pending_tool_results: list[Any] = field(default_factory=list)  # 上轮 tool result 回填
     prior_tool_calls: tuple[ToolCallRequest, ...] = ()
-    # 已完成问答的完整历史：``((prompt, answer), …)`` 时间序。
-    # **末条即当前轮**——loop 在拿到 resume 答案之后才追加，故 provider 不
-    # 再单独追加 ``user_input``（否则同一条答案出现两次）。prompt 是助手
-    # 提出的问题、answer 是用户给的回答，provider 必须按 **assistant→user**
-    # 对还原：角色写反会让模型以为「用户在问我」，仍然重复追问同一条件
-    # （实测第 3 轮重复问天数）。默认空 = 单轮行为不变。
+    # 按时间保存助手提问和用户回答。恢复时最后一对已包含本轮答案，
+    # 模型适配器不能再次追加 user_input，否则同一答案会出现两次。
     interaction_history: tuple[tuple[str, str], ...] = ()
     # 有序 Run 内消息历史：含 assistant 文本、完整工具轮、交互问答。
     # None 表示来自旧 checkpoint/直接调用，Provider 使用旧兼容投影；空 tuple
@@ -134,8 +130,7 @@ class ModelResponse:
     # ``ask_user`` 呈现元数据（默认值向后兼容既有 fake）。
     interaction_multi_select: bool = False
     interaction_allow_free_text: bool = True
-    # 模型自报的规划字段名（可选，空串=未声明）。本层不校验
-    # 合法性——由服务端写草稿时按 domain 词表收口。
+    # 空字符串表示未声明字段。服务端在写入草稿时按领域词表校验字段名。
     interaction_field: str = ""
     done: bool = False
     token_usage: int = 0  # 本轮消耗 token（供 token budget 限制测试）

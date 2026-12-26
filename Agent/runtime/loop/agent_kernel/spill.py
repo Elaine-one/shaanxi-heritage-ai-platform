@@ -3,7 +3,7 @@
 
 挂载点裁定：本内核里模型看工具结果的**唯一**路径是
 ``decode_history_messages`` 对 ``model_history`` 的语义投影（LC
-``ToolMessage`` 只是簿记载体，适配器不消费它）——因此 spill 在结算落账处
+``ToolMessage`` 只是簿记载体，适配器不消费它）——因此 spill 在结算记录处
 （``before_model`` 结算构建 ``tool_exchange_entry`` 之前）替换模型可见
 正文。``pending_tool_results``（legacy 平价键）、工具回执与 TOOL_RESULT
 事件均在执行期使用全量结果，不受影响。
@@ -38,7 +38,7 @@ __all__ = ["apply_tool_spill", "SPILL_EXEMPT_TOOLS"]
 #: 读回链路断裂（read_spill 的全文再被 spill 成新 locator）、技能正文脱离
 #: ``_skills`` 资产区（它只认 dict content）；豁免工具的体量由各自内部的
 #: 分页/预算语义自管（read_thread_research ≤12k、执行/对话历史分页 ≤11k、
-#: load_skill 正文由 RunContextPolicy.skill_tokens 统一收口）。
+#: load_skill 的正文长度受 RunContextPolicy.skill_tokens 限制）。
 SPILL_EXEMPT_TOOLS = frozenset({
     "read_spill", "read_thread_research", "read_execution_history",
     "read_conversation_history", "read_working_draft", "load_skill",

@@ -235,7 +235,7 @@ class AmapMcpClient:
         self, ready: asyncio.Future, owner: asyncio.Task | None,
         capability: str,
     ) -> bool:
-        """等待共享握手完成；超时有界收口，避免 owner 异常早退时永久挂起。"""
+        """等待共享握手完成；限制等待时间，避免 owner 异常早退时永久挂起。"""
         if ready is None:
             raise provider_unavailable_error(details={"capability": capability})
         try:
@@ -394,7 +394,7 @@ class AmapMcpClient:
         无 ``text`` 块、正文非 JSON、解析结果不是对象（数组/标量）。后者尤其
         重要——上层拿到的会是一个"看起来正常的空结构"，比直接失败难发现得多。
 
-        超时按 ``call_timeout`` 收口；``CancelledError`` 原样穿透（不重试、
+        等待时间由 ``call_timeout`` 限制；``CancelledError`` 原样穿透（不重试、
         不吞掉）。
         """
         if not isinstance(name, str) or not name.strip():

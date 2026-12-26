@@ -31,7 +31,7 @@ from Agent.runtime.execution.types import InteractionRequest
 
 _MAX_INTERACTIONS_PER_RUN = 8
 
-# 连续失败时提示模型调整策略。成功即重置，避免误伤多段路线等正常重复查询。
+# 连续失败时提示模型调整策略。成功即重置，避免将多段路线等正常重复查询误判为循环。
 _TOOL_FAILURE_NUDGE_THRESHOLD = 3
 
 # 历史压缩可能隐藏先前的查询结果。只做有限次提醒，由模型决定是否重试。
@@ -95,7 +95,7 @@ class LoopRuntimeContext:
 
 
 def _jsonable(value: Any) -> Any:
-    """递归转换为 JSON 兼容值（checkpoint 序列化边界收口）。
+    """递归转换为 JSON 兼容值（checkpoint 序列化边界）。
 
     工具实现返回的 content 形态不受运行时控制（可能含 dataclass/枚举/任意
     对象）；不能序列化的对象降级为 ``str``——工具结果对下游（模型上下文）

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical health 探针与依赖诊断。
+"""Agent 健康探针与依赖诊断。
 
 三探针分离（liveness / readiness / diagnostics）与暴露策略集中在本模块
 定义；diagnostics endpoint 的授权与依赖细节暴露策略不在 router 内临时决定。
@@ -13,7 +13,7 @@ Exposure policy：
    连接串/host/端口/内部路径/异常堆栈；无声明依赖（``readiness_probes``
    为空）时即 ready，``checks`` 如实为空列表；
 3. ``GET /api/v1/health/diagnostics``：**最小保护 = 已认证**
-   （``require_actor``；canonical v1 无角色机制，未来引入角色时收紧）。
+   （``require_actor``；Agent API v1 无角色机制，未来引入角色时收紧）。
    在 readiness 摘要之上补充依赖装配状态（各依赖位的具体类型名——架构
    装配信息，非敏感数据）。
 

@@ -3,7 +3,7 @@
 
 问题：``HashingEmbeddingProvider`` 与 ``InMemoryKnowledgeRetrieval``（子串
 匹配）都是测试替身，但生产 env 工厂与组合根必须程序化区分，避免替身进入
-canonical 生产装配。
+生产装配。
 
 规则（本模块唯一权威定义）：
 
@@ -13,10 +13,10 @@ canonical 生产装配。
     实例级 property 均可，值必须恰为 ``True``）；
   - 知识检索实现声明 ``production_knowledge_retrieval = True``。
 - **fail-closed 默认**：属性缺失、为 ``False`` 或非 ``True`` 值一律视为
-  未声明生产能力——未知/未标记实现一律拒绝进入生产装配。
-- 测试替身必须显式声明对应标记为 ``False``（自证测试专用）；测试组合根
+  未声明生产能力——未知/未标记实现均拒绝进入生产装配。
+- 测试替身必须显式声明对应标记为 ``False``（标明仅用于测试）；测试组合根
   （直接构造 ``HarnessDependencies`` / 直接构造检索器）是明显独立的测试
-  装配路径，不受本标记约束，但替身不得经生产 env 工厂或 canonical 生产
+  装配路径，不受本标记约束，但替身不得经生产 env 工厂或生产
   组合根进入装配。
 - 真实语义嵌入提供方：``LocalBgeEmbeddingProvider`` 是当前唯一声明
   ``production_semantic_embedding = True`` 的实现（仅当真实本地模型加载与
@@ -59,7 +59,7 @@ def require_production_embedding_provider(provider: Any) -> None:
 
 
 def require_production_knowledge_retrieval(retrieval: Any) -> None:
-    """校验知识检索实现可进入 canonical 生产装配（fail-closed，双重声明）。
+    """校验知识检索实现可进入生产装配（fail-closed，双重声明）。
 
     - 检索实现自身必须声明 ``production_knowledge_retrieval = True``
       （排除子串匹配等测试/本地验证替身与未标记实现）；

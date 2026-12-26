@@ -41,7 +41,7 @@ class HashingEmbeddingProvider:
     测试装配路径使用。
     """
 
-    #: 显式声明：非生产级语义嵌入（测试替身自证标记，capability 校验依据）。
+    #: 显式声明：非生产级语义嵌入（替身能力标记，capability 校验依据）。
     production_semantic_embedding = False
 
     def __init__(self, dim: int = 256) -> None:

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Canonical API app factory。
 
-独立 canonical API 边界：
+独立 Agent API 边界：
 - 只依赖 core/contracts、threads、runtime、domain、orchestration 稳定公共接口；
 - 通过显式 ``CanonicalDeps`` 注入领域服务，不使用 ContextVar 或全局可变
   conversation owner；
@@ -21,7 +21,7 @@ __all__ = ["create_app"]
 
 
 def create_app(deps: CanonicalDeps) -> FastAPI:
-    """构造 canonical FastAPI 应用（测试用 TestClient/ASGI，不绑定端口）。"""
+    """构造 FastAPI 应用（测试用 TestClient/ASGI，不绑定端口）。"""
     app = FastAPI(
         title="Heritage Agent v1 Canonical API",
         version="1.0.0",

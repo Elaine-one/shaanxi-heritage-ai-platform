@@ -122,7 +122,7 @@ async def require_actor(
     """唯一 actor 解析（Django Session + unsafe CSRF，显式 DI）。
 
     - 请求携带 ``X-Actor-User-Id`` → 422 VALIDATION_ERROR（该 header 已退出
-      canonical 生产契约，任何来源都不得作为身份）；
+      生产契约，任何来源都不得作为身份）；
     - 身份由注入 provider 判定（session 判定一律先于 CSRF）：session
       缺失/无效 → 401（缺失与无效不分，不泄露资源存在性，且不再进行任何
       CSRF/来源校验）；session 有效且方法 unsafe → 再经 Django 真实 CSRF
@@ -282,7 +282,7 @@ async def list_threads(
     ``(updated_at, thread_id)`` 倒序 + keyset 分页（过滤/排序/cursor
     条件下推仓储层，不在 API 层全量切片）；``next_cursor=None`` 表示
     已到末尾。非法 cursor 由仓储层抛 ValueError，经统一错误映射为
-    422 VALIDATION_ERROR（与 canonical ID 校验同一模式）。"""
+    422 VALIDATION_ERROR（与规范 ID 校验同一模式）。"""
     metas, next_cursor = deps.thread_repo.list_page(
         actor, limit=limit, cursor=cursor
     )

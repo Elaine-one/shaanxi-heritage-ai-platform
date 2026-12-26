@@ -5,7 +5,7 @@
 - ``UserFavoritesProvider`` / ``HeritagePreferenceProvider``：显式收藏
   读取/收窄协议。实现方（生产 = :class:`DjangoFavoritesProvider`）从
   **已认证 session 的 Django 端**获取当前用户收藏，不接受任何客户端
-  自报 ``user_id`` 或收藏列表；canonical 侧不 import Django ORM；
+  自报 ``user_id`` 或收藏列表；Agent 服务端不 import Django ORM；
 - ``DjangoFavoritesProvider``：镜像 ``DjangoSessionIdentityProvider`` 的
   转发与失败映射——仅转发 ``FORWARDABLE_HEADERS`` 四头白名单；401 →
   ``UNAUTHENTICATED``、403 → ``CSRF_FAILURE``、连接失败/超时/意外状态/
@@ -46,7 +46,7 @@ _FAVORITES_UNAVAILABLE_MESSAGE = "收藏读取失败，请稍后重试"
 class UserFavoritesSnapshot:
     """一次收藏读取的结果（bridge user_id + allow-list 投影）。
 
-    ``user_id`` 是 Django 端响应声明的当前用户（供 canonical 与 identity
+    ``user_id`` 是 Django 端响应声明的当前用户（供 Agent 与 identity
     provider 判定的 actor 做交叉断言）；断言在 :func:`load_user_favorites`
     完成。
     """
@@ -66,7 +66,7 @@ class UserFavoritesProvider(Protocol):
 class HeritagePreferenceProvider(Protocol):
     """上游收藏行 → 规划偏好 allow-list 投影的收窄协议。
 
-    canonical 不复用 Django 序列化器（其返回完整 user + heritage 对象，
+    Agent 不复用 Django 序列化器（其返回完整 user + heritage 对象，
     含邮箱等账户字段）；本协议是唯一允许进入规划域的数据收窄点。
     """
 

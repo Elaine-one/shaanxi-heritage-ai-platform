@@ -96,7 +96,7 @@ def _forwardable_headers(request: Request) -> dict[str, str]:
 
 @runtime_checkable
 class IdentityProvider(Protocol):
-    """canonical API 的身份验证能力协议（显式 DI，可替换）。
+    """Agent API 的身份验证能力协议（显式 DI，可替换）。
 
     实现契约（认证顺序）：
     - 所有请求先验证 session：session 缺失/无效 → 抛 ``UNAUTHENTICATED``

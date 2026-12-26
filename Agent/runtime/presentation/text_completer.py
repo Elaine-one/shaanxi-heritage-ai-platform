@@ -40,7 +40,7 @@ class ModelTextCompleter:
         self._provider = provider
         #: 业务可见内容预算（默认 4096）；推理预留由模型能力层叠加。
         self._content_tokens = content_tokens
-        #: correlation 标识的最小占位（canonical ID 形态；本层无 Run 上下文）
+        #: correlation 标识的最小占位（规范 ID 形态；本层无 Run 上下文）
         self._correlation = "planning-aux"
 
     @property

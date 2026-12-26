@@ -54,7 +54,7 @@ __all__ = [
     "TranscriptResolutionError",
 ]
 
-# canonical message_id 形态：
+# 标准 message_id 形态：
 # - 纯小写 UUID（new_message_id）
 # - 运行期产物：msg-<uuid>-<suffix>（当前正则只接受小写字母/数字后缀，
 #   不接受连字符）
@@ -87,7 +87,7 @@ class ContextSource(str, Enum):
 class MessageReference(BaseModel):
     """稳定、可验证的 Transcript message 引用（带 Thread owner，禁止承载正文）。
 
-    必须携带所属 ``thread_id``（owner 绑定），并接受 canonical message_id
+    必须携带所属 ``thread_id``（owner 绑定），并接受标准 message_id
     形态（纯小写 UUID，或 ``msg-<uuid>-<suffix>``）；自然语言段落/任意
     文本/跨 Thread 引用（由 ContextRequest owner 校验）被拒绝。
     """
@@ -148,7 +148,7 @@ class SummaryReference(BaseModel):
 class ResolvedTranscriptMessage(BaseModel):
     """TranscriptContextResolver 的单条解析产物（窗口正文投影 + provenance）。
 
-    仅表达一条已获授权进入本次模型上下文的消息：canonical message_id、
+    仅表达一条已获授权进入本次模型上下文的消息：标准 message_id、
     role（与 Transcript MessageRole 词表一致）、sequence 与正文 content。
     它是 ContextAssembler 渲染 TRANSCRIPT_WINDOW 段的直接输入，只存在于
     assembler 投影内——**禁止**写入 ContextRequest / Recovery State /
@@ -214,7 +214,7 @@ class ContextRequest(BaseModel):
     """一次上下文组装的输入（明确来源 owner；禁止敏感对象与 Any 绕过）。
 
     引用字段已收窄：``recent_window_refs`` 只接受 :class:`MessageReference`
-    （canonical message_id），``summary_reference`` 只接受
+    （标准 message_id），``summary_reference`` 只接受
     :class:`SummaryReference`（非正文），``plan_id``/``revision_id`` 只接受
     canonical UUID 形态（经 :func:`validate_id`）——完整 Transcript 正文、
     自然语言段落伪装引用均在构造期被拒绝。
@@ -366,7 +366,7 @@ class TranscriptResolutionError(ValueError):
     触发场景：引用与 Thread 不一致、跨 owner/跨 Thread、伪造或不存在
     message_id、重复/缺失/顺序错配、actor 缺失或无权读取、会话不存在
     或已删除、resolver 返回非法结构。错误文案固定，不泄露受保护 ID 或
-    消息正文；运行层复用 ``assemble_run_context`` 既有统一收口将其映射
+    消息正文；运行层复用 ``assemble_run_context`` 将其映射
     为 Run 安全终止。
     """
 

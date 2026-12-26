@@ -31,7 +31,7 @@ class RuntimeEvent(BaseModel):
     """Harness 语义事件的唯一 schema。
 
     ``event_id`` 由 RuntimeEventStore 在 append 时分配并在同一 Run 内单调递增；
-    构造事件时可不提供（置 0 表示"待分配"），由存储层落账。
+    构造事件时可不提供（置 0 表示"待分配"），由存储层记录。
     """
 
     model_config = ConfigDict(frozen=True)

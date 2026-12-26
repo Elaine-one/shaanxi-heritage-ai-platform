@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Heritage Agent v1.0 核心契约公共导入面。
 
-本包集中定义 canonical ID、状态枚举、Runtime Event、Harness Error、运行时
+本包集中定义规范 ID、状态枚举、Runtime Event、Harness Error、运行时
 限制配置、Context 契约、最小 capability 协议与内存测试替身。
 
 使用规则：

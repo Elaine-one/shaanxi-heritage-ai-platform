@@ -2,7 +2,7 @@
 """Canonical API request/response schema。
 
 - 全部 request/response 使用 Pydantic，``extra="forbid"``；
-- canonical ID 字段经 ``validate_id`` 校验，不接受旧 session_id 或任意文本；
+- 规范 ID 字段经 ``validate_id`` 校验，不接受旧 session_id 或任意文本；
 - 不暴露完整内部 Recovery、auth、service client 或敏感数据。
 """
 

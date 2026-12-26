@@ -257,7 +257,7 @@ class InMemoryPlanRepository:
             return revision
 
     def list_plans(self, actor_user_id: str) -> list[Plan]:
-        """列出 actor 拥有的 Plan（读取 seam，canonical API 使用）。"""
+        """列出 actor 拥有的 Plan（读取 seam，Agent API 使用）。"""
         with self._lock:
             return [
                 plan for plan in self._plans.values()
@@ -275,7 +275,7 @@ class InMemoryPlanRepository:
 
 
     def list_revisions(self, plan_id: str, actor_user_id: str) -> list[PlanRevision]:
-        """按 plan 列出 revision（owner 校验后，canonical API 使用）。"""
+        """按 plan 列出 revision（owner 校验后，Agent API 使用）。"""
         with self._lock:
             plan = self._plans.get(plan_id)
             if plan is None:

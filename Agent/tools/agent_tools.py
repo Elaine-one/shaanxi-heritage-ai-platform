@@ -13,7 +13,7 @@
   draft_id 一律 403/404 语义失败）；版本乐观并发与状态派生规则原样
   保留。
 - ``draft_id`` 由模型从规划引导文本（``render_planning_guidance``）中
-  读取——引导文本只含当前 Thread 的草稿，越权尝试在 owner 校验处收口。
+  读取——引导文本只含当前 Thread 的草稿，越权尝试在 owner 校验时拒绝。
 - ``start_planning``：模型在用户明确表达出行意愿时自发起建草稿（也支持
   用户从页面入口创建）。复用 PATCH 同一 ``create_draft`` 领域
   函数与幂等 ``create_or_get``（每 Thread 至多一份）；HTTP 认证后产生的

@@ -8,7 +8,7 @@
   或按影响范围局部调整并保存。
 
 本模块只做确定性字段分类，不替代任何行程校验（重新核对仍由
-``working_view`` / 报告门禁执行）。
+``working_view`` / 报告检查执行）。
 """
 from __future__ import annotations
 

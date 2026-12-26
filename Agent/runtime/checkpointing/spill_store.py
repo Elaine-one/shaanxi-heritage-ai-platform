@@ -200,7 +200,7 @@ def build_spill_store(root: str | Path, limits: Any) -> "SpillStore | None":
     """组合根装配口：threshold=0 = 关闭 → 返回 None。
 
     :class:`SpillStore` 构造校验拒绝 0 阈值（fail-closed 语义保留给直接
-    构造者）；"0=关闭回内联"的开关在本工厂收口，内核侧 ``apply_tool_spill``
+    构造者）；"0=关闭回内联"的开关由本工厂解析，内核侧 ``apply_tool_spill``
     对 None/0 双重短路。
     """
     threshold = int(getattr(limits, "tool_spill_threshold_chars", 0) or 0)
