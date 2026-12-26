@@ -127,7 +127,7 @@ def _attach_observers(page, console_errors, page_errors):
     """记录 JS console error 与页面异常。
 
  口径：排除静态资源加载失败（"Failed to load resource"——CDN/静态
- 依赖不可达不属于前端页面缺陷），如实落账。
+ 依赖不可达不属于前端页面缺陷），如实记录。
  """
 
     def _on_console(message):
@@ -798,9 +798,7 @@ def test_browser_interaction_suspend_resume(e2e_env):
     """ 二期主链：模型主动问 → 前端交互卡 → 挂起中刷新重建 →
  点选答 → resume 恢复流 → 终态正文。
 
- 覆盖「agent 主动问、用户点选答、现场不丢」三要素（真实模型冒烟另行
- 收口草稿实时更新）：fake 模型按输入分流（见 build_fake_model），
- 拦截层与挂起/恢复语义由 contract 层固化，此处验证浏览器端到端链路。
+ 验证浏览器提问、作答和恢复显示。测试模型按输入分流，拦截与恢复规则由契约测试覆盖。
  """
     context = e2e_env["context"]
     api_calls = e2e_env["api_calls"]

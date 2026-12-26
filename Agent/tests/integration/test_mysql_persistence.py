@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化 MySQL 集成测试。
+"""持久化 MySQL 集成测试。
 
 前置门：``AGENT_DB_*`` 齐备且库名精确为 ``heritage_agent_v1``
 （conftest.requires_mysql）；缺环境变量时整体 skip，默认回归门不依赖 MySQL。
@@ -578,14 +578,14 @@ class TestSchemaMigrationChain:
     """正式迁移链在真实授权库上的版本账目与兼容路径。
 
  兼容面：v1 保持原始语义（不含 created_at），该列由 v2 受限非破坏性
- 迁移承担；guard 覆盖"已补列旧库"情形：跳过重复加列、如实落账 v2。
+ 迁移承担；guard 覆盖"已补列旧库"情形：跳过重复加列、如实记录 v2。
  """
 
     def test_versions_recorded_forward_only(self, comps):
         applied = SchemaMigrator(comps.pool).applied_versions()
         assert applied == sorted(set(applied))
         assert 1 in applied and 2 in applied and 3 in applied
-        # v8（artifacts.content 报告正文列）已如实落账
+        # v8（artifacts.content 报告正文列）已如实记录
         assert 8 in applied
 
     def test_v8_artifacts_content_column(self, comps):
@@ -650,7 +650,7 @@ class _StubIdentity:
 
 
 class TestCanonicalCompositionRebuild:
-    """canonical 组合根持久化接线与进程重建语义（两次独立装配）。
+    """通过两次独立装配验证进程重启后的持久化行为。
 
  ``build_canonical_deps_from_env`` 显式装配（fail-closed，无 InMemory
  fallback）；进程 A 写入后关闭连接池，进程 B 以全新连接池读回——

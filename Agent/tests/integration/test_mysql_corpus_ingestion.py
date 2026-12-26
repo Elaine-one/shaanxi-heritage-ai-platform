@@ -626,7 +626,7 @@ class TestEmptyDatabaseUpgrade:
     def test_v8_guard_skips_preexisting_column(self, comps):
         """ R17（guard 分支）：账本未记 v8 而 artifacts.content
  列已存在的旧库（模拟一次性人工对齐补列）→ guard 跳过重复加列、
- 仍如实落账 v8。在临时自测库演练，不触碰授权库；guard 失效时
+ 仍记录迁移版本 v8。在临时自测库演练，不触碰授权库；guard 失效时
  ALTER 会抛 duplicate column 异常使本用例变红。"""
         import pymysql
         from Agent.infrastructure.persistence.schema import MIGRATIONS
@@ -668,7 +668,7 @@ class TestEmptyDatabaseUpgrade:
                         "DELETE FROM schema_migrations WHERE version = 8"
                     )
                 assert migrator.pending() == [8]
-                # guard 命中：跳过 ALTER、仍落账；失效则此处抛
+                # guard 命中：跳过 ALTER、仍记录；失效则此处抛
                 # duplicate column（1060）。
                 assert migrator.apply_pending() == [8]
                 assert migrator.applied_versions() == [

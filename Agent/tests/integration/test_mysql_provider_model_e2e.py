@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider × 持久化组合根端到端测试（全 Mock 零网络）。
+"""运行时模型 provider × 持久化组合根端到端测试（全 Mock 零网络）。
 
 复用 ``test_canonical_persistent_e2e`` 的组合根会话脚手架（真实 MySQL
 ``heritage_agent_v1``），模型侧为 ``ProviderRuntimeModel`` + 脚本化

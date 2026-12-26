@@ -170,14 +170,8 @@ class TestInteractionSuspendResume:
     def test_resume_preserves_prior_qa_history(self):
         """多轮条件收集时，此前问答必须随 resume 保留在模型上下文。
 
- 缺陷实证（ 真实测量，两处独立缺陷）：
- ① ``ask_user`` 节点把 resume 答案写进 ``user_input`` **覆盖**原
- 输入，而 provider 只把 ``user_input`` 拼成单条 user 消息——
- 第 2 轮起模型看不到此前答案，重复追问同一问题（实测 3 轮全在
- 问「出发城市」，最终撞 ``max_model_steps`` 失败）；
- ② 首版修复把问答对角色写反（question 标成 user、answer 标成
- assistant）且把 ``user_input`` 排在历史之前——模型以为「用户
- 在问我」，仍然重复追问（实测修复后第 3 轮重复问天数）。
+ 恢复答案可能覆盖 ``user_input``。保留原始诉求和历次问答，
+ 按时间顺序把助手问题与用户答案传给模型，避免重复提问。
 
  本条契约同时锁死两处：历史按时间序透传，且原始输入不丢。
  """
@@ -537,7 +531,7 @@ class TestRagToolSourcesProjection:
 
 
 class TestSilentDoneGuard:
-    """静默收尾护栏（真机 ×2）：悬置/零正文的 done 不再直接收尾。
+    """静默收尾护栏：悬置/零正文的 done 不再直接收尾。
 
  模型宣布完成却以冒号/破折号悬置（"先问同行的情况："）或零正文收尾时，
  用户面对的是无声卡住。护栏每 Run 注入一次系统提示让模型继续；第二次
@@ -643,11 +637,8 @@ class TestSilentDoneGuard:
 
 
 class TestSegmentBudget:
-    """分段预算：token 预算语义为「每段」——用户回答 ask_user
- 即新段授权（段基线在恢复分支重置）；>80% 注入收尾提示；>100% 体面落地
- （completed + 系统说明）而非硬杀；Run 总顶仍是硬失败兜底。
- 数据依据（temp/analyze_budget.py）：失败 run 每步增量 8K→40K 雪球，
- 历史重读占大头，一刀切轮预算让跨多次问答的长规划回合必死。"""
+    """每次回答后重置执行段预算。超过 80% 提示结束，超出段预算时返回完成说明。
+    Run 总预算仍作为不可突破的上限。"""
 
     def _limits(self, budget):
         return for_testing().model_copy(update={"model_token_budget": budget})

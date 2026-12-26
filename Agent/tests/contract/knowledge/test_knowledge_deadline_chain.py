@@ -9,7 +9,7 @@ canonical_proxy 源文件的常量；gunicorn / nginx 读各自部署配置。�
 超时而破坏严格递增关系时本测试失败。
 
 SSE 分支 read=None（长连接流式）不在本链条内，由任务级 deadline 与前端
-AbortController 收口；这里锁定的是非流式问答的 read 超时。
+AbortController 控制；这里锁定的是非流式问答的 read 超时。
 """
 from __future__ import annotations
 

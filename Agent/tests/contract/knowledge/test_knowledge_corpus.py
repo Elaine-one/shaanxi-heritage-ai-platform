@@ -17,7 +17,7 @@
 - ``AGENT_KB_*`` 配置 fail-closed：三键全缺 → None；任一出现必须
  齐备合法；backend 仅 ``chroma``；工厂缺 embedding provider 拒绝装配；
 - 生产装配边界：工厂只接受显式声明生产级语义嵌入能力的
- provider——hashing 测试替身或未标记实现一律拒绝，且拒绝时零持久化
+ provider——hashing 测试替身或未标记实现均拒绝，且拒绝时零持久化
  副作用（不创建 Chroma client/collection/目录）。
 
 全部使用内存实现与测试临时目录，不触碰旧系统 Chroma、不访问网络。
@@ -510,7 +510,7 @@ class TestProductionCapabilityMarkers:
     """生产可用性标记固化：显式声明，拒绝时零持久化副作用。"""
 
     def test_test_stubs_declared_non_production(self):
-        """测试替身显式自证非生产（capability 校验依据）。"""
+        """测试替身显式标记为非生产实现（capability 校验依据）。"""
         assert HashingEmbeddingProvider.production_semantic_embedding is False
         assert (
             InMemoryKnowledgeRetrieval.production_knowledge_retrieval is False
@@ -568,7 +568,7 @@ class TestProductionCapabilityMarkers:
             require_production_embedding_provider(HashingEmbeddingProvider())
 
     def test_require_retrieval_rejects_stub_and_unmarked(self):
-        """组合根两关校验：替身/未标记 retrieval 一律拒绝。"""
+        """组合根两关校验：替身/未标记 retrieval 均拒绝。"""
 
         class UnmarkedRetrieval:
             pass

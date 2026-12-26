@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 组合根契约测试（ 续跑接线，不连 MySQL）。
+"""验证组合根能否装配续跑依赖，无需连接 MySQL。
 
 覆盖：``build_canonical_deps_from_env`` fail-closed（配置缺失/错库名在
 建连前即拒绝，无 InMemory fallback）、harness/identity_provider 必填
@@ -224,7 +224,7 @@ class TestDependencyBoundary:
         source = Path(inspect.getfile(build_canonical_deps_from_env)).read_text(
             encoding="utf-8"
         )
-        # 用词边界匹配：``Agent.api`` 不得误伤现行的 ``Agent.api_v1``；
+        # 用词边界匹配：``Agent.api`` 不得错误匹配现行的 ``Agent.api_v1``；
         # ``Agent.tools`` 是正式工具包，不再列为禁区。
         forbidden = re.compile(
             r"^\s*(?:from|import)\s+Agent\.(?:api|agent|memory|services)(?![\w_])",

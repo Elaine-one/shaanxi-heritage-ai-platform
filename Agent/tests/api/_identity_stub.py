@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""canonical API 身份验证测试替身（当前安全契约）。
+"""Agent API 身份验证测试替身（当前安全契约）。
 
 ``SessionIdentityProviderStub`` 模拟生产 ``DjangoSessionIdentityProvider``
-+ Django verify endpoint 的组合对外契约（供 canonical app 测试显式注入）：
++ Django verify endpoint 的组合对外契约（供 FastAPI 应用测试显式注入）：
 
 - 所有请求先判定 session（缺失/无效统一 → ``UNAUTHENTICATED``，不区分、
  不泄露存在性，**不再进行任何 CSRF/来源校验**）；
@@ -14,7 +14,7 @@
  ``CsrfViewMiddleware._check_referer`` 的 secure 分支规则）；缺失或
  不合法 → ``CSRF_FAILURE``；
  2. CSRF token：``X-CSRFToken`` 不匹配 → ``CSRF_FAILURE``；
-- 绝不读取 ``X-Actor-User-Id``（该 header 已退出 canonical 生产契约）。
+- 绝不读取 ``X-Actor-User-Id``（该 header 已退出生产契约）。
 
 边界声明：本替身**不是**真实 CSRF/Origin 校验——它只模拟认证顺序与错误
 语义。真实 Django Session/CSRF/Origin 行为由 backend Django 端点测试

@@ -262,7 +262,7 @@ class TestLocalDevEnvironment:
         )
         from Agent.infrastructure import local_environment
         monkeypatch.setattr(local_environment, "_AGENT_DIRECTORY", tmp_path)
-        # 旧栈 Agent/config/settings.py 在 import 时 load_dotenv(Agent/.env)，
+        # 原配置模块 Agent/config/settings.py 在 import 时 load_dotenv(Agent/.env)，
         # 会把文件键写进 pytest 进程环境； 单文件后 canonical 键也在
         # 其中。测试自隔离：剔除进程环境同名键（覆盖 tmp 文件写入的全部键），
         # 验证纯文件加载路径。
@@ -552,7 +552,7 @@ class _FakeComposition:
 
 
 class TestParseDevPort:
-    """端口解析 fail-closed（非整数/越界一律拒绝）。"""
+    """端口解析 fail-closed（非整数/越界均拒绝）。"""
 
     @pytest.mark.parametrize("text", ["8010", "65535", "1"])
     def test_accepts_valid_ports(self, text):
@@ -1397,9 +1397,7 @@ class TestAsyncClosePartialFailureIsolation:
 def test_dev_log_path_lives_under_agent_logs():
     """裸入口日志必须落在 ``Agent/logs/``，与 ops 运维日志同处。
 
- 真机教训：曾用 ``parents[2]`` 把日志写到**仓库根**
- ``logs/dev_server.log``——文件确实生成了、内容也有用，但位置与文档承诺
- 的 ``Agent/logs/dev_server.log`` 不符，排查时按文档去翻是空的。
+ 日志路径应相对 Agent 模块解析，避免工作目录变化时写到仓库根目录。
  """
     from Agent.bootstrap.dev_server import _DEV_LOG_PATH
 

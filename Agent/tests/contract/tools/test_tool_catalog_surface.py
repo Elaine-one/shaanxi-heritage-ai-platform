@@ -64,7 +64,7 @@ class TestSearchToolsTool:
         """真实现场：整串子串匹配让模型查不到按用途描述的工具。
 
  模型按 "地图 地点 搜索 周边 交通 路线 天气" 搜索时必须命中相关工具，
- 否则延迟加载的工具事实上不可发现，模型会放弃继续（实测放弃落稿）。
+ 否则延迟加载的工具事实上不可发现，模型会放弃继续。
  """
         from Agent.core.contracts import ToolDescriptor
         from Agent.runtime.tooling.tool_catalog import StaticToolCatalog

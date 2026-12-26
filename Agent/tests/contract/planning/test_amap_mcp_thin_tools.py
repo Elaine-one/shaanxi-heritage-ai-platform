@@ -169,7 +169,7 @@ async def test_discover_degrades_on_client_failure_without_raising():
 
 @pytest.mark.asyncio
 async def test_discover_degrades_when_handshake_teardown_cancels():
-    """真机实测形态：端点不可达时 AnyIO 收尾抛出的取消会穿透
+    """端点不可达时 AnyIO 收尾抛出的取消会穿透
  client 的 ``except Exception``——装配期发现必须把它降级为缺席，
  而不是让整个装配失败。"""
     class _TeardownCancel:

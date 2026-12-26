@@ -92,9 +92,7 @@ def _wait_idle(page, timeout=180.0):
 
 
 def _send(page, text, *, timeout=180.0):
-    # 发送键在运行中是「停止」：上一轮没完全结算就点会**取消**它（真机
-    # 连续快速发送把秦腔那轮 cancel 掉，正文为空）。先等空闲
-    # 再填再点，给卡片/终态渲染留一点落定时间。
+    # 运行时发送按钮会变为停止按钮，需等界面空闲后再提交下一条消息。
     deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline:
         state = _state(page)
@@ -416,9 +414,7 @@ def run_journey(*, base_url: str, session_key: str, evidence_dir: Path,
         if with_report:
             try:
                 # 真实用户的入口：工作稿就绪后点右侧卡片上的「生成攻略」——
-                # 这是 typed action（服务端在首个模型步前建报告任务）。
-                # 只用自由文本「帮我生成攻略」要模型自己激活任务，真机上
-                # 它会继续翻研究记录直到墙钟耗尽（实测）。
+                # 通过报告按钮明确启动任务，避免把自由文本请求误当成已创建的任务。
                 def _card_button(label: str) -> bool:
                     return bool(page.evaluate(
                         """(label) => Array.from(document.querySelectorAll(

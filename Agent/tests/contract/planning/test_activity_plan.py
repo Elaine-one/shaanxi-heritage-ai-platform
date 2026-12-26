@@ -204,8 +204,7 @@ def test_unknown_place_is_not_claimed_as_known_and_rest_carries_known_position()
 def test_position_rejection_locates_all_gaps_instead_of_serial_guessing():
     """硬冲突只剩**交通起点不符**；POI 换点按隐式移动推进（放宽）。
 
- 真机：要求每个 POI 前补"从城市出发"的交通，一轮 7 处冲突、4 次提交
- 失败、工作稿落不了库。证据保证改为：声明的交通起点必须等于前一落点。
+ 各段交通的起点应与上一站衔接，不能为每个地点重复添加从出发城市到达的路段。
  """
     with pytest.raises(ValidationError) as caught:
         parse([dict(day_index=1, items=[transport("错误起点", "乙城"),

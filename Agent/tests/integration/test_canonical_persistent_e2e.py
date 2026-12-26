@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化组合根端到端闭环测试。
+"""持久化组合根端到端闭环测试。
 
 用 ``build_canonical_persistent_composition``（生产组合根，真实 MySQL
-``heritage_agent_v1``）装配 canonical app，经 **HTTP API 层**走完整闭环：
+``heritage_agent_v1``）装配 FastAPI 应用，经 **HTTP API 层**走完整闭环：
 创建 Thread → Run → waiting interaction → resume → 终态 → Transcript 查询
 → SSE 事件回放与 Last-Event-ID 续传 → 进程重建（关闭组合根后重建）后 API
 可读回状态。既有 ``test_mysql_persistent_harness.py`` 覆盖 harness 协议层

@@ -113,7 +113,7 @@ def test_matrix_ids_unique_and_status_partitioned():
             assert all((bmm.REPO_ROOT / item).exists() for item in entry.test_files)
         if entry.status == "gap":
             # gap 有两种来源：源列解析不出文件，或引用的测试文件至少缺一个
-            # （例如 TOOL-07 引用的 test_location_disambiguation.py 已随退役模块删除）。
+            # （例如 TOOL-07 引用的 test_location_disambiguation.py 随对应模块一并移除）。
             assert (not entry.test_files
                     or any(not (bmm.REPO_ROOT / item).exists()
                            for item in entry.test_files)), entry.entry_id

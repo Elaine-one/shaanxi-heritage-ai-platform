@@ -269,7 +269,7 @@ async def test_update_draft_tool_structural_change_guides_partial_adjustment(com
 
 @pytest.mark.asyncio
 async def test_equivalent_budget_change_after_unsynced_structural_stays_review(composition):
-    """结构性变更未核对时，即便只是等值表达变化也不能抹掉待核对门禁。"""
+    """结构性变更未核对时，即便只是等值表达变化也不能抹掉待核对检查。"""
     accepted = await _save_one_day(composition)
     before = saved(composition, accepted)
     store = composition.persistence.planning_store

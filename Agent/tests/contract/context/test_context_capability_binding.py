@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical Harness 上下文与能力接线契约测试。
+"""验证 Harness 如何装配上下文和工具能力。
 
 锁定事实：
 - 同一 Thread、同一 owner 的授权窗口历史正文经 TranscriptContextResolver
@@ -322,8 +322,7 @@ class TestResolveAllowedTools:
 
     def test_deferred_names_resolved_via_catalog_get(self):
         """延迟加载：目录对 deferred 工具只给名字（list_tools 混合序列），
- resolve 经 ``get`` 取回完整描述符后按同一规则过滤——真机缺陷
- （deferred 名字被 isinstance 拒绝 → 每条对话 Run 组装即失败）的守卫。"""
+ resolve 通过 ``get`` 取得完整描述符后也应使用同一规则过滤。"""
         catalog = StaticToolCatalog([
             make_descriptor("core_tool"),
             make_descriptor("deferred_tool"),

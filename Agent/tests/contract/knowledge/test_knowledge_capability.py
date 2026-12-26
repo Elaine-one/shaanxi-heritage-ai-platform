@@ -187,7 +187,7 @@ class TestRagToolReadsRetrievalFromCanonicalDeps:
         return build_rag_read_tools(lambda: composition).tools[0]
 
     def test_canonical_deps_declares_the_field(self):
-        """字段必须存在：工具按名读取它，缺字段即真机全线降级。"""
+        """字段必须存在：工具按名读取它，缺字段即触发降级。"""
         deps = self._deps(None)
         assert hasattr(deps, "knowledge_retrieval"), (
             "CanonicalDeps 缺 knowledge_retrieval——RAG 工具会恒取到 None"

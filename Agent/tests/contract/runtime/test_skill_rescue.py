@@ -319,7 +319,7 @@ class TestAbandonedReservationAccounting:
         # 首步账目对象被放弃：预留结转一次；重试步 charged=103。
         # total = failed_reserve + 103（两步净成本），恰补一次不双计。
         assert final["total_tokens"] == failed_reserve + 103
-        # force 压缩的 checkpoint 随 Command 落账。
+        # force 压缩的 checkpoint 随 Command 记录。
         assert final["conversation_context_checkpoint"].get(
             "force_compacted") is True
 

@@ -5,9 +5,9 @@
 - **不依赖**真实用户、真实 Cookie、真实 API Key、真实 ``heritage_db`` 数据或
  生产服务：Django 侧使用 ``heritage_project.test_settings`` + 临时文件
  sqlite + 本测试自建 fixtures（1 个测试用户 / 3 个 Heritage / 2 条收藏）；
- canonical 侧使用 dev_server 子进程 + ``AGENT_DEV_MODEL_FACTORY`` 指向
+ Agent 服务端使用 dev_server 子进程 + ``AGENT_DEV_MODEL_FACTORY`` 指向
  本模块的确定性 fake 模型（零网络、零 Key、不调用任何真实模型）；
-- canonical 持久化使用既有授权库 ``heritage_agent_v1``（与集成测试同一
+- 持久化使用既有授权库 ``heritage_agent_v1``（与集成测试同一
  前置门）：测试前后对测试用户做"快照-精准清理"，仅删除本次运行新增的
  thread 及其子行（先子后父），绝不 TRUNCATE/DROP/ALTER；
 - 浏览器运行依赖显式 opt-in（环境变量 ``HERITAGE_E2E_BROWSER=1``）：
@@ -290,7 +290,7 @@ def build_fake_model():
                         done=True, token_usage=5)
                 # 契约对齐：报告阶段工具面按设计**禁改稿**
                 # （REPORT_STAGE_TOOLS 不含 edit_working_draft）。假模型旧
-                # 脚本在报告 Run 里改工作稿，真机/门禁会出现"工具不可用"
+                # 脚本在报告 Run 里改工作稿，实际运行或测试会出现"工具不可用"
                 # ——这是测试脚本与生产契约的冲突，修脚本而非放宽权限。
                 # v2 更新改为"同一 revision 重生成"（纯内容改写，合法路径）。
                 if step == 0:

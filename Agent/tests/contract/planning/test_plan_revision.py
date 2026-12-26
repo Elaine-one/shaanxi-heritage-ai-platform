@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Plan / PlanRevision 领域契约测试（正式规格 §3.3）。
 
-覆盖：canonical ID、owner/thread 归属、payload 递归不可变、工作版本 CAS
+覆盖：规范 ID、owner/thread 归属、payload 递归不可变、工作版本 CAS
 追加（base 必须等于当前工作版本、重复 id 冲突）。
 """
 
@@ -36,7 +36,7 @@ def _rid() -> str:
 
 
 class TestCanonicalAndOwner:
-    """canonical ID 校验与 owner/thread 归属。"""
+    """规范 ID 校验与 owner/thread 归属。"""
 
     def test_noncanonical_revision_id_rejected(self):
         with pytest.raises(ValidationError):

@@ -38,7 +38,7 @@ def _seed(repo, tid=None, owner="u1"):
 
 
 class TestArtifactSchema:
-    """canonical ID 与递归不可变。"""
+    """规范 ID 与递归不可变。"""
 
     def test_noncanonical_artifact_id_rejected(self):
         with pytest.raises(ValidationError):

@@ -86,7 +86,7 @@ def test_parallel_results_are_persisted_when_ready_and_joined_in_original_native
 def test_failed_attempt_has_real_duration_and_does_not_echo_exception_secrets():
     async def provider():
         # 50ms + 30ms 下界：Windows 事件循环的 sleep 精度约 15ms，10ms 睡眠
-        # 实测会返回 8.7ms，旧的 9ms 断言会在机器繁忙时假红（全量）。
+        # 允许调度抖动，避免把毫秒级波动误判为超时。
         await asyncio.sleep(0.05)
         raise RuntimeError("secret-in-upstream-message")
     tool = AsyncTool(ToolDescriptor(name="query", description="查询", input_schema={"type": "object"}, timeout_seconds=1), provider)

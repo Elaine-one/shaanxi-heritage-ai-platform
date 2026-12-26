@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 持久化 schema 治理契约测试。
+"""持久化 schema 治理契约测试。
 
 覆盖：迁移版本化与幂等、前向安全分层静态断言（v1 类仅建表；后续版本只允许
 受控单一动作 ADD COLUMN；禁止 DROP/TRUNCATE/多动作/多语句）、v1 原始语义
@@ -111,7 +111,7 @@ class TestForwardSafety:
 
     def test_no_uncontrolled_alter(self):
         """除受控单一动作 ADD COLUMN 外，任何 ALTER 形态都不得出现；
-        退役清理 DROP 仅限 v38 已审阅白名单语句。"""
+        移除停用对象 DROP 仅限 v38 已审阅白名单语句。"""
         for version, statements in MIGRATIONS:
             for stmt in statements:
                 normalized = " ".join(stmt.split()).upper()
@@ -127,7 +127,7 @@ class TestForwardSafety:
                         _assert_forward_safe([stmt])
                         continue
                     if version == 38:
-                        # 退役列清理：逐字白名单，不得出现其他 DROP/ALTER 形态
+                        # 不再使用的列清理：逐字白名单，不得出现其他 DROP/ALTER 形态
                         assert normalized in _RETIRED_SCHEMA_CLEANUPS, normalized
                         assert normalized == " ".join(stmt.split()).upper()
                         _assert_forward_safe([stmt])
@@ -283,7 +283,7 @@ class TestSchemaShape:
         )
 
     def test_v1_no_longer_creates_retired_schema(self):
-        """v1 建表定义已随候选审批链退役收敛：plans 不再创建
+        """在新建数据库中，plans 不应包含
         committed_revision_id/candidate_revision_id，plan_revisions 不再
         创建 committed_at；candidate_audit 旧表在任何版本都不再创建
         （存量库由 v38 清理）。"""
@@ -308,7 +308,7 @@ class TestSchemaShape:
                 assert "CREATE TABLE candidate_audit" not in stmt.lower()
 
     def test_v38_retired_cleanup_statements(self):
-        """v38 退役清理：三列 DROP + 旧表 DROP IF EXISTS，逐字白名单登记。"""
+        """v38 移除停用对象：三列 DROP + 旧表 DROP IF EXISTS，逐字白名单登记。"""
         v38_statements = next(stmts for v, stmts in MIGRATIONS if v == 38)
         normalized = [" ".join(s.split()).upper() for s in v38_statements]
         assert normalized == [
@@ -368,7 +368,7 @@ class TestMigrationPaths:
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
         assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
-        assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger（v38 退役列 DROP 因列未创建被 guard 跳过）
+        assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger（v38 不再使用的列 DROP 因列未创建被 guard 跳过）
 
     def test_historical_v1_upgrade_adds_column(self):
         """历史 v1 库（未补列）：升级执行 v2/v4/v7/v8 加列、v3/v5/v6 建表，
@@ -387,7 +387,7 @@ class TestMigrationPaths:
     def test_historical_v1_with_patched_column_skips_ddl_still_records_v2(
         self,
     ):
-        """历史 v1 库已人工补列：guard 跳过 v2 加列语句、仍如实落账；
+        """历史 v1 库已人工补列：guard 跳过 v2 加列语句、仍记录迁移版本；
  v3/v5/v6 建表与 v4/v7/v8 加列照常执行。"""
         pool = FakePool(
             applied=[1], columns=[("transcript_messages", "created_at")]
@@ -406,7 +406,7 @@ class TestMigrationPaths:
 
     def test_existing_1_2_database_upgrades_to_v3_v4_v5(self):
         """已有 [1,2] 库升级：仅执行 v3/v5/v6 建表、v4/v7/v8 加列并如实
- 落账，不触碰 v1/v2。"""
+ 记录，不触碰 v1/v2。"""
         pool = FakePool(applied=[1, 2])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 3]
@@ -415,7 +415,7 @@ class TestMigrationPaths:
             "SELECT ", "INSERT INTO schema_migrations",
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
-        # v38：新库（退役列从未创建）只执行 DROP TABLE IF EXISTS candidate_audit
+        # v38：新库（不再使用的列从未创建）只执行 DROP TABLE IF EXISTS candidate_audit
         assert len(executed) == 39
         assert executed[-1].upper() == "DROP TABLE IF EXISTS CANDIDATE_AUDIT"
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
@@ -425,7 +425,7 @@ class TestMigrationPaths:
 
     def test_existing_1_2_3_database_upgrades_to_v4_and_v5(self):
         """已有 [1,2,3] 库升级：仅执行 v4/v7/v8 加列与 v5/v6/v9 建表并如实
- 落账，不触碰 v1/v2/v3。"""
+ 记录，不触碰 v1/v2/v3。"""
         pool = FakePool(applied=[1, 2, 3])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 4]
@@ -438,7 +438,7 @@ class TestMigrationPaths:
         assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_rerun_after_full_migration_is_noop(self):
-        """全量迁移后重复执行：幂等零语句、不重复落账。"""
+        """全量迁移后重复执行：幂等零语句、不重复记录。"""
         pool = FakePool(applied=[v for v, _ in MIGRATIONS])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == []
@@ -453,13 +453,13 @@ class TestMigrationPaths:
         migrator.apply_pending()
         guard_sqls = [s for s in pool.statements
                       if "INFORMATION_SCHEMA.COLUMNS" in s.upper()]
-        assert len(guard_sqls) == 22  # + v30-32, v33/34/35 deletion ledger columns; + v38 退役列 guard
+        assert len(guard_sqls) == 22  # + v30-32, v33/34/35 deletion ledger columns; + v38 不再使用的列 guard
         for guard_sql in guard_sqls:
             assert "TABLE_SCHEMA = DATABASE()" in guard_sql
 
     def test_historical_database_executes_retired_cleanup(self):
-        """存量库（应用过旧版 v1，退役列/旧表仍在）：v38 逐语句执行
-        DROP COLUMN/DROP TABLE 并如实落账。"""
+        """存量库（应用过旧版 v1，不再使用的列/旧表仍在）：v38 逐语句执行
+        DROP COLUMN/DROP TABLE 并如实记录。"""
         pool = FakePool(
             applied=[v for v, _ in MIGRATIONS if v < 38],
             columns=[
@@ -482,9 +482,9 @@ class TestMigrationPaths:
         assert pool._state["applied"] == [v for v, _ in MIGRATIONS]
 
     def test_retired_cleanup_skips_missing_columns_still_records_version(self):
-        """退役列已不存在（新库按收敛后定义建表，或已人工清理）：对应
+        """新库或已完成迁移的数据库中不存在目标列时：对应
         DROP 语句逐语句跳过、DROP TABLE IF EXISTS 照常执行、版本仍如实
-        落账——双向幂等，不伪造账目。"""
+        记录——双向幂等，不伪造账目。"""
         pool = FakePool(applied=[v for v, _ in MIGRATIONS if v < 38])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
         assert migrator.apply_pending() == [38]

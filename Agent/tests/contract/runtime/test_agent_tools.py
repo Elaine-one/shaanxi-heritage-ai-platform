@@ -1478,7 +1478,7 @@ class TestToolDescriptors:
 
 
 class TestAskUserBatchSchema:
-    """ 批量提问必须在**工具 schema** 中可见（浏览器真机验收抓到的缺口）。
+    """ 批量提问必须在**工具 schema** 中可见。
 
  浏览器真实多轮发现： 协议/后端/前端全部实现，但 ``ask_user`` 的
  input_schema 只有 ``question``、描述还写着"一次只问一个问题"——模型

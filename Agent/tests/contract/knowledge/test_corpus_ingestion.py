@@ -6,7 +6,7 @@
 - 清单预检纯函数 fail-closed：空文件/非法 JSON/非对象行/未知键
  （``extra="forbid"``）/非法 UTF-8/重复 ``doc_id``/非法 scope 词法与
  白名单外 scope/非法 metadata/空白或超限正文/控制字符/字节与文档数超限
- 一律拒绝，错误聚合返回，且失败**零副作用**（不建 corpus/revision）；
+ 均拒绝，错误聚合返回，且失败**零副作用**（不建 corpus/revision）；
 - 确定性切块：同输入逐位一致（固定窗口 500/重叠 50），chunk identity
  与顺序稳定，不依赖 tokenizer/网络/环境随机性；
 - 状态机（draft → validated → indexing → ready；失败落 failed 终态）：
@@ -438,7 +438,7 @@ class TestIndexFailure:
         assert "failed" in str(exc_info.value)
         after = store.get_revision(revision.revision_id)
         assert after.status == "failed"
-        assert after.error_summary  # 固定安全摘要落账
+        assert after.error_summary  # 固定安全摘要记录
         assert store.get_publication("piying") is None  # 不得出现半发布
 
     async def test_ready_commit_failure_marks_failed_after_index_write(self):

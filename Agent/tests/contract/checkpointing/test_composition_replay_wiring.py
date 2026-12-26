@@ -1,22 +1,9 @@
 # -*- coding: utf-8 -*-
-"""组合根装配契约：回放接线三态 + 退役模块守卫（默认门禁可跑，无需 MySQL）。
+"""通过持久化组件替身验证运行时装配，无需连接 MySQL。
 
-**为什么需要**： 若把 replay 包装误注入
-``build_canonical_deps_from_env``（该函数没有 ``model`` 形参）并在持久化
-函数里使用 ``replay_mode``，持久化组合根会**完全无法构造**（生产启动必崩）；
-默认四目录（unit/component/api/contract）都不构造持久化组合根，只有 MySQL
-集成门能抓到。本文件用 monkeypatch 把持久化组件替换为 fake，在默认门禁内锁定：
-
-1. ``build_canonical_persistent_composition`` 三态可构造：
- - off：零包装 + ``recordings_root is None``；
- - record：模型链第三层是 ``RecordingModel``（最内层包装）；
- - replay：第三层是 ``ReplayModel``；外层 ``PlanningStateModel`` /
- ``ConversationContextModel`` 恒在（8.1 声明的"包装最内层、投影层
- 不被绕过"契约）；
-2. ``build_canonical_deps_from_env`` 在 record/replay 下**明确 fail-closed**
- （不是 ``UnboundLocalError``）——该路径不构造模型；
-3. 退役模块（model_day_planner / route_focus_selector）不得重新引入
- （源码级守卫，从集成门复制到默认门禁）。
+关闭录制时不包装模型。录制或回放时仅替换最内层，规划状态与会话上下文仍由外层提供。
+不构造模型的环境入口必须拒绝录制和回放。另检查规划模块的导入边界，防止重新引入
+model_day_planner 和 route_focus_selector。
 """
 
 from __future__ import annotations
@@ -197,7 +184,7 @@ class TestDepsCompositionRejectsReplay:
 
 
 class TestRetiredModulesGuard:
-    """ 退役的生成链路模块不得重新引入（默认门禁也设防）。"""
+    """不得重新引入已移除的生成模块。"""
 
     @pytest.mark.parametrize("relative", [
         "orchestration/model_day_planner.py",

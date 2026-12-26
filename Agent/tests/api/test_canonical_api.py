@@ -3,7 +3,7 @@
 
 覆盖：唯一 actor 规则（身份只来自注入的身份验证能力：session cookie；
 unsafe 方法需 CSRF；``X-Actor-User-Id`` 被拒绝）、schema extra 拒绝、
-canonical ID / owner 隔离、统一错误 HTTP 映射、Plan/Artifact 不变量不可被
+规范 ID / owner 隔离、统一错误 HTTP 映射、Plan/Artifact 不变量不可被
 API 绕过、legacy adapter 边界。
 """
 
@@ -832,7 +832,7 @@ class TestLegacyAdapterBoundary:
         assert r.status_code == 422
 
 
-# ── canonical API 完整度与健康检查 ──────────────────────────────
+# ── Agent API 完整度与健康检查 ──────────────────────────────
 
 
 def _append_message(deps, thread_id, sequence, *, role="user",
@@ -1080,7 +1080,7 @@ class TestThreadList:
 
     @pytest.mark.parametrize("bad_limit", ["0", "101", "abc", "-1"])
     def test_list_threads_limit_out_of_range_422(self, client, bad_limit):
-        # Query 参数校验统一走 canonical 422 形状（ 与 body 校验一致）
+        # Query 参数校验统一走 API 422 形状（与 body 校验一致）
         r = client.get("/api/v1/threads", params={"limit": bad_limit},
                        headers=SessionIdentityProviderStub.headers("u1"))
         assert r.status_code == 422, bad_limit
@@ -1248,7 +1248,7 @@ class TestTranscriptEndpoint:
                        {"limit": "abc"}, {"after": -1}):
             r = client.get(f"/api/v1/threads/{tid}/transcript",
                            params=params, headers=headers)
-            # Query 校验统一 canonical 422 形状
+            # Query 校验统一 API 422 形状
             assert r.status_code == 422, params
             assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 

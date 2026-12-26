@@ -455,7 +455,7 @@ async def test_return_unclosed_is_report_blocker_before_generation(composition):
     plan = ActivityPlan.from_payload(revision.payload)
     status = delivery_status(draft, revision, plan)
     # advisory 而非 blocker：city_poi_sequence 场景证明返程未闭环可 partial 保存，
-    # 硬阻断会误伤；生成失败时由 _guard_draft_issue 终止（两层配合）。
+    # 直接阻断可能拒绝有效编辑；生成失败时由 _guard_draft_issue 终止（两层配合）。
     assert status["can_generate_report"] is True
     codes = [item["code"] for item in status["advisories"]]
     assert "return_unclosed" in codes

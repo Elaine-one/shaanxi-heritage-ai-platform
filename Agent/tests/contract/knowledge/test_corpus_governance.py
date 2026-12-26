@@ -4,7 +4,7 @@
 锁定事实：
 
 - 下架（``unpublish_corpus``）：store 层 expected CAS 条件删除 + rowcount
- 判定是唯一权威——指针不存在或已非预期值一律拒绝（预检不得替代删除
+ 判定是唯一权威——指针不存在或已非预期值均拒绝（预检不得替代删除
  结果）；成功后 ``get_publication`` 为 None、revision 行逐条不变；下架
  对下一次装配生效（无指针 → ``assemble_published_retrieval`` 返回 None）；
 - 重建（``reindex_ready_revision``）：**CAS ready→indexing 先于指针检查**
@@ -335,7 +335,7 @@ class TestReindex:
                 embedding_provider=HashingEmbeddingProvider(),
             )
         assert "人工恢复" in str(exc_info.value)
-        # 悬挂 indexing 不可自动复活：index/reindex 一律拒绝
+        # 悬挂 indexing 不可自动复活：index/reindex 均拒绝
         with pytest.raises(CorpusIngestionError):
             await service.reindex_ready_revision(
                 revision.revision_id,

@@ -26,7 +26,7 @@ def _load_test_db_env() -> None:
     ``AGENT_DB_*``；Agent 形态的 ``AGENT_DB_*`` 同义键直接采用
     （同名已存在时不覆盖）。仅当 dotenv 文件显式提供
     ``AGENT_CORPUS_DB_*`` 时才映射该五项只读语料源凭据；绝不从
-    ``DB_USER``/``DB_PASSWORD`` 或 canonical 持久化凭据回退推导。安全边界：
+    ``DB_USER``/``DB_PASSWORD`` 或持久化凭据回退推导。安全边界：
     - 库名**强制**为 ``heritage_agent_v1``，不读文件中的任何库名；
     - 已显式设置的 AGENT_DB_* 不覆盖；
     - POOL_SIZE 未设置时默认 4。

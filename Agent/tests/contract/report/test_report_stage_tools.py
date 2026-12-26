@@ -165,12 +165,7 @@ def _context_with_action():
 
 
 def test_fatal_tool_error_stops_the_run():
-    """带 details.fatal 的工具错误必须终止 Run，而不是让模型继续重试。
-
- 旧行为：`_guard_draft_issue` 抛 RUN_LIMIT_EXCEEDED，工具层转成
- ToolResult，内核无消费点 → 模型继续提交，最终按 budget_exhausted 结算
- （真机 draft_issue_failures=4 仍在重试）。
- """
+    """工具错误包含 details.fatal 时立即终止 Run，避免反复提交直至预算耗尽。"""
     import asyncio
 
     from langgraph.checkpoint.memory import InMemorySaver

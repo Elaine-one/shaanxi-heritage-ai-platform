@@ -157,7 +157,7 @@ class TestDatabaseIsolation:
 
 
 class TestSchemaLedgerReadonly:
-    """迁移账本只读核验：账本与代码迁移全集一致、v6 已落账、
+    """迁移账本只读核验：账本与代码迁移全集一致、v6 已记录、
  planning_drafts 表存在、既有 threads 表核心列未被 v6 改写。"""
 
     def test_ledger_and_v6_table_present(self, store):

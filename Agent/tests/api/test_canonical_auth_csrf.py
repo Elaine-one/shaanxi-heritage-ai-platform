@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical API 认证与 CSRF 契约测试（ 强制场景 ①–⑧、⑪；安全修正后契约）。
+"""验证 Agent API 身份认证与 CSRF 校验规则。
 
 - ① ``/api/v1`` 是唯一 canonical 前缀（旧 ``/v1`` 404；OpenAPI 路径全部在
  ``/api/v1`` 之下）；
@@ -495,7 +495,7 @@ class TestSSEAuthBoundary:
 
 
 class TestDjangoProviderEndToEnd:
-    """生产 ``DjangoSessionIdentityProvider`` 在 canonical app 内的端到端
+    """生产 ``DjangoSessionIdentityProvider`` 在 FastAPI 应用内的端到端
  认证链（安全修正补充）：MockTransport 按 Django verify endpoint 的真实
  对外语义模拟两段调用（GET=session 判定；POST=token+来源校验），验证
  provider 与 require_actor/路由的集成——其余测试经 stub 注入，本类补齐

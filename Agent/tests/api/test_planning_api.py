@@ -714,7 +714,7 @@ class TestPatchDraft:
         assert r.status_code == 422
 
     def test_default_source_rejected_422(self, env):
-        """``default`` 来源只能由服务端写入；客户端提交一律拒绝。"""
+        """``default`` 来源只能由服务端写入；客户端提交均拒绝。"""
         client, _ = env
         thread_id = _create_thread(client)
         created = _create_draft(client, thread_id)
@@ -729,7 +729,7 @@ class TestPatchDraft:
         assert r.status_code == 422
 
     def test_inferred_source_rejected_422(self, env):
-        """``inferred`` 只能由服务端/工具内部产生；客户端提交一律拒绝。"""
+        """``inferred`` 只能由服务端/工具内部产生；客户端提交均拒绝。"""
         client, _ = env
         thread_id = _create_thread(client)
         created = _create_draft(client, thread_id)

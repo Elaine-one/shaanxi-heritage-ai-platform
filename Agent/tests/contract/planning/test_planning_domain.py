@@ -512,7 +512,7 @@ class TestReadiness:
                    for line in readiness.summary_lines)
 
     def test_interests_summary_uses_chinese_labels(self):
-        """ 真机修正：摘要行的主题偏好不得漏出 raw 词表值（"food"）。
+        """摘要行的主题偏好不得漏出 raw 词表值（"food"）。
 
  ：快照字段显示"主题偏好 food"——模型从 FIELD_INPUT_VALUES
  取了英文键，展示层必须经 _INTEREST_LABELS 本地化（词表保持英文稳定键）。

@@ -117,7 +117,7 @@ class TestHarnessDependencies:
             deps.limits = for_testing()
 
     def test_store_roundtrip_through_container(self):
-        """容器持有的 store 可直接用于事件落账（注入边界可用性）。"""
+        """容器持有的 store 可直接用于事件记录（注入边界可用性）。"""
         store = InMemoryRuntimeEventStore()
         deps = HarnessDependencies(limits=for_testing(), event_store=store)
         run_id, thread_id = new_run_id(), new_thread_id()

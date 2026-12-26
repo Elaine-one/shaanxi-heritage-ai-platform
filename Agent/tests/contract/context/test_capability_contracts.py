@@ -129,7 +129,7 @@ class TestHarnessDependenciesCapabilities:
 class TestNoLegacyImport:
     """新架构模块不得 import 旧业务模块（隔离检查）。"""
 
-    #: 已退役的旧栈包前缀；``Agent.tools`` 是正式工具包，不再是禁区
+    #: 禁止依赖的历史包前缀；``Agent.tools`` 是正式工具包，不再是禁区
     #: （其依赖边界由本文件 test_tools_package_boundary 单独锁定）。
     _LEGACY_PREFIXES = ("Agent.agent", "Agent.api", "Agent.memory",
                         "Agent.services")

@@ -270,9 +270,7 @@ async def test_truncated_provider_payload_is_persisted_but_not_shown_to_the_mode
 def test_elided_history_note_exposes_complete_record_ids_the_reader_can_open():
     """端到端证据（无模型）：工具结果 → 研究记录 → 省略注 → 读取器回放。
 
- 真机失败（run 24fe22df）的断点：省略注给出的 ``record_id``
- 恒为 null；修复后还必须保证引用**完整可执行**（ID 不被截断、limit 与
- 条数一致），且读取仍受 owner 隔离。
+ 省略提示中的 ``record_id`` 必须完整可用，读取上限与条数一致，并按所有者隔离。
  """
     import asyncio
     import re

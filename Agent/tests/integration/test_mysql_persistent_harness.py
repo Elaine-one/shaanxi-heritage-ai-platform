@@ -1066,7 +1066,7 @@ class TestMySqlOrphanLeaseRecovery:
  不显式回收时同 Thread 新 Run 稳定 ``THREAD_BUSY``；显式
  ``fail_orphaned_executing_runs`` 在启动/恢复窗口由部署方调用后：
  queued/running 落安全终态并清租约（不静默标完成、不自动续跑），
- terminal 残留租约清扫（状态不改写），waiting 合法停放不误伤。"""
+ terminal 残留租约清扫（状态不改写），保留等待作答的任务。"""
 
     def test_orphan_lease_recovery_explicit_only(self, comps, user_id,
                                                  cleanup):
@@ -1124,7 +1124,7 @@ class TestMySqlOrphanLeaseRecovery:
 
     def test_orphan_recovery_leaves_waiting_parked(self, comps, user_id,
                                                    cleanup):
-        """waiting（合法停放，可经 resume 恢复）不被回收误伤，且仍以
+        """waiting（合法停放，可经 resume 恢复）不应被回收，且仍以
  nonterminal 状态占用线程。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)

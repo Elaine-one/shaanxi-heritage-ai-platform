@@ -1444,7 +1444,7 @@ class TestPersistentHarnessInteraction:
         assert store.get(handle.run_id).status is RunStatus.WAITING_FOR_USER
 
     def test_not_yet_expired_interaction_still_resumes(self):
-        """未来到期时间不得误伤：边界只挡真正到期的交互。"""
+        """仅拒绝已过期的交互，允许在到期时间之前作答。"""
         harness, store, trepo, _, _ = _build_harness(_interaction_script())
         tid = _seed_thread(trepo)
         handle, snapshot = _run(_start_and_wait_status(

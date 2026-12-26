@@ -192,7 +192,7 @@ def test_c16_cancel_entrypoints_present_in_both_pages():
 
 
 def test_c16_profile_legacy_agent_stack_retired():
-    """profile 旧 agent 栈 UI 链退役：无旧栈加载/planTravelBtn/伪造进度。"""
+    """profile 不加载原有 Agent 界面：不重复加载/planTravelBtn/伪造进度。"""
     source = _read(PROFILE_HTML)
     for legacy in ("js/agent/", "planTravelBtn", "planning-progress",
                    "progress-manager", "streaming-core", "plan-editor",

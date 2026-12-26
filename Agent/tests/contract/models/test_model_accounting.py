@@ -94,7 +94,7 @@ def test_cjk_input_estimate_uses_token_scale_not_utf8_bytes():
     """中文 3 字节/字：若按字节预留，真实 13K 输入的预留会达 50K（约 4 倍）。
 
  以字符口径估算后，中文 payload 的预留必须与字符数同量级，且在
- 65,536 窗口下可用——这是真机 RUN_LIMIT_EXCEEDED 误判的回归防线。
+ 65,536 窗口下可用，避免误判 RUN_LIMIT_EXCEEDED。
  """
     provider = Provider([ModelCallResult(content="完成", usage=ModelTokenUsage(9000, 20, 9020))])
     model, request, receipts = execute(provider, window=65536, remaining=120000,

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 端到端接线测试（全 Mock 零真实网络）。
+"""使用模拟传输验证模型服务的端到端装配。
 
-链路：canonical API → Session 认证 → Thread/Run → Context（含授权同 Thread
+链路：Agent API → Session 认证 → Thread/Run → Context（含授权同 Thread
 Transcript 正文）+ Knowledge evidence → allowed tools → ``ProviderRuntimeModel``
 （脚本化 ``ModelProvider`` 替身）→ ControlledLoop → RuntimeEvent/SSE →
 Transcript/错误语义。
@@ -152,7 +152,7 @@ def _make_tool():
 
 
 def _build_app(model, *, knowledge=None):
-    """构建带 provider 模型 + 工具目录 + 知识检索的 canonical app。"""
+    """构建带 provider 模型 + 工具目录 + 知识检索的 FastAPI 应用。"""
     tool, executions = _make_tool()
     trepo = InMemoryThreadRepository()
     tr = InMemoryTranscriptRepository()

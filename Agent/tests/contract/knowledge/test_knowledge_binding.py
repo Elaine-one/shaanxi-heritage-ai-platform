@@ -359,9 +359,7 @@ class TestPolicyKnowledgeGate:
     async def test_policy_disabled_with_retriever_skips_retrieval(self):
         """策略显式关闭时即使检索器在位也跳过装配期检索。
 
- 真机缺陷：检索器在位即无条件检索，default 工作台（策略 False）对
- 任意消息（含规划闲聊）都投影弱相关 sources；ask_user 恢复还以答案
- 为 query 再查一次。知识问答的来源由检索工具路径投影。
+ 关闭检索策略时，普通对话和恢复答案均不应触发检索。知识问答的来源由检索工具提供。
  """
         retriever = RecordingRetriever(
             chunks=[_chunk("c-1", "皮影戏是国家级非物质文化遗产")]

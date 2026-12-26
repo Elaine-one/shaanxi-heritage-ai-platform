@@ -217,7 +217,7 @@ class TestMcpConfig:
         load_travel_provider_config(environ=environ)
 
     def test_legacy_mcp_key_is_not_read(self):
-        """旧栈的 ``AMAP_MCP_URL`` 不得开启规范链路。
+        """旧配置中的 ``AMAP_MCP_URL`` 不得开启规范链路。
 
  它默认指向 ``/sse``（实测参数面比 ``/mcp`` 小的旧版端点），复用等于
  把规范路径钉死在较差的传输上；而且会让旧部署的遗留键隐式开启新链路。

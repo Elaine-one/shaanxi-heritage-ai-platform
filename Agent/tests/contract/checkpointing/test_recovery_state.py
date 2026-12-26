@@ -30,7 +30,7 @@ class TestRecoveryStateSchema:
     def test_legacy_candidate_key_no_longer_accepted(self):
         """旧 ``candidate_revision_id`` 键不再被接受（兼容映射已随旧
         checkpoint 数据清理退役）：旧键（含 null 值）按 extra="forbid"
-        一律拒绝，不再静默映射/丢弃——残留旧键的 checkpoint 必须显式
+        均拒绝，不再静默映射/丢弃——残留旧键的 checkpoint 必须显式
         失败，而非被无声改写。"""
         tid = new_thread_id()
         with pytest.raises(ValidationError):

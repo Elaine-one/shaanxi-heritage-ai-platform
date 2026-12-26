@@ -1,10 +1,7 @@
 # -*- coding: utf-8 -*-
-"""验收脚本编译守护。
+"""检查独立验收脚本的 Python 语法。
 
-``Agent/tests/acceptance`` 是 CLI/可复用脚本目录，pytest 不收集其中的
-``*.py``（文件名不是 ``test_*``）。措辞批量改动曾留下未闭合字符串/括号，
-默认门完全无感、直到手工运行才 SyntaxError——这里用 py_compile 把语法
-损坏挡在门禁内。
+pytest 不自动收集这些命令行入口，使用 py_compile 可在执行脚本前发现语法错误。
 """
 import py_compile
 from pathlib import Path

@@ -281,7 +281,7 @@ class TestMySqlKnowledgeBinding:
 
 
 class TestCanonicalCompositionRejectsTestStubs:
-    """canonical 生产组合根拒绝测试检索替身（fail-closed）。
+    """生产组合根拒绝测试检索替身（fail-closed）。
 
  用 ``env={}``（故意缺 DB 配置）证明校验先于 persistence 配置读取：
  传入替身时得到知识检索拒绝错误而非 DB 配置错误——拒绝发生在建立

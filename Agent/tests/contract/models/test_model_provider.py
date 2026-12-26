@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""canonical 模型 provider 边界契约测试。
+"""运行时模型 provider 边界契约测试。
 
 覆盖（全部使用 MockTransport / 脚本化替身，**零真实网络、零真实模型**）：
 
@@ -1168,7 +1168,7 @@ class TestStreamingProtocol:
 
     async def test_openai_reasoning_content_frames_to_thinking_delta(self):
         """SSE 的 reasoning_content 增量映射为 ModelStreamThinkingDelta，
-        不与 content 混流（真机：方舟/千问通道实测 298 个思考 delta）。"""
+        不与 content 混流。"""
         frames = [
             'data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}',
             'data: {"choices":[{"delta":{"content":"回答"}}]}',
@@ -1565,9 +1565,7 @@ class TestProviderRuntimeModelAdapter:
     async def test_interaction_history_becomes_ordered_qa_messages(self):
         """问答历史还原为「助手提问 → 用户回答」，接在原始输入之后。
 
-        角色不可写反：``ask_user`` 是助手向用户发问。写反会让模型以为
-        「用户在问我」，于是仍然重复追问同一条件（实测修复后第 3 轮重复
-        问天数——正是角色与顺序都写反的结果）。
+        ``ask_user`` 的问题属于助手，答案属于用户。历史问答必须先于当前输入，避免重复追问。
         """
         provider = ScriptedProvider([
             ModelCallResult(content="ok", finish_reason="stop")])
@@ -1601,8 +1599,7 @@ class TestProviderRuntimeModelAdapter:
     async def test_multiturn_first_message_is_initial_input(self):
         """多轮时首条 user 消息必须是**原始输入**：``user_input`` 已被答案改写。
 
-        若拿 ``user_input`` 当首条，用户的原始诉求从第 2 轮起整个丢失
-        （实测中「帮我规划一趟陕西旅游」就是这样消失的）。
+        若把 user_input 当作首条消息，后续轮次会丢失用户的原始需求。
         """
         provider = ScriptedProvider([
             ModelCallResult(content="ok", finish_reason="stop")])
@@ -2007,7 +2004,7 @@ class TestReasoningEffortConfig:
     """``LLM_REASONING_EFFORT``：档位解析 fail-closed；仅配置时注入 wire。
 
     背景：OpenCode Go chat/completions 网关按 ``reasoning_effort`` 路由
-    beam-contributor 的推理预算（2026-12-18 控制台日志与容器实测）；
+    beam-contributor 的推理预算；
     缺省不得发送该字段——不推断其他供应商的兼容性。
     """
 

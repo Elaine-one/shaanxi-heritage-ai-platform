@@ -300,7 +300,7 @@ class TestReadBackChain:
                         tool_call("c1", "probe")], token_usage=2)
                 if not any(r["name"] == "read_spill"
                            for e in exchange for r in e["results"]):
-                    # 从落账预览里取真实 locator（模型的真实视角）
+                    # 从记录预览里取真实 locator（模型的真实视角）
                     text = json.dumps(exchange[-1]["results"][0]["content"],
                                       ensure_ascii=False)
                     match = re.search(r'locator=.{0,2}([0-9a-f]{64})', text)

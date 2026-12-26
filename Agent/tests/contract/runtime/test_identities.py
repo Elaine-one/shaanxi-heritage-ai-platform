@@ -53,7 +53,7 @@ class TestIdValidation:
         "bad",
         [
             "",                       # 空串
-            "plan_123",               # 旧 plan_ 前缀形态不是 canonical ID
+            "plan_123",               # 旧 plan_ 前缀形态不是规范 ID
             "ABCDEF01-2345-6789-ABCD-EF0123456789".lower().replace("abcdef01", "ABCDEF01"),  # 大写
             "0b7f8a2e1c3d4e5f6a7b8c9d0e1f2a3b",  # 无连字符
             "0b7f8a2e-1c3d-4e5f-6a7b-8c9d0e1f2a3",  # 缺位

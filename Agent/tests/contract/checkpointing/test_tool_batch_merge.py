@@ -256,7 +256,7 @@ async def test_different_tools_with_same_arguments_are_not_merged():
 
 @pytest.mark.asyncio
 async def test_merge_writes_receipt_per_call():
-    """复用结果也写入自己的 journal 回执（恢复重跑时各调用自证身份）。"""
+    """复用结果也写入自己的 journal 回执（恢复重跑时按调用标识区分）。"""
     journal = InMemoryToolExecutionJournal()
     ctx, _store = _kernel([_safe_read_tool(delay=0.02)], journal=journal)
     calls = [

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """仓储行级数据反序列化隔离契约测试。
 
-背景：候选审批链退役后，存量库中可能残留旧词表状态（``candidate`` 等）
+背景：候选审批流程移除后，存量库中可能残留旧词表状态（``candidate`` 等）
 或损坏 JSON 列。仓储读取必须满足：
 
 - 列表读取（drafts/plans/revisions）行级隔离：坏行告警（含行标识与
@@ -216,7 +216,7 @@ class TestPlanRowIsolation:
             store.get_revision(_REVISION_ID, "u1")
 
     def test_bad_plan_row_skipped_in_list_plans(self, caplog):
-        """坏 Plan 行（canonical ID 校验失败）告警后跳过。"""
+        """坏 Plan 行（规范 ID 校验失败）告警后跳过。"""
         store = MySqlPlanStore(_FakePool(
             plan_rows=[
                 _good_plan_row(),

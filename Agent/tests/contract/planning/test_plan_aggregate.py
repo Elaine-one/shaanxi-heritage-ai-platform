@@ -2,7 +2,7 @@
 """Plan 聚合写入守卫测试（工作版本 append 面）。
 
 覆盖：foreign author 写入拒绝、base 链不一致拒绝、公开 update_plan
-写入绕过不存在。候选生命周期（add/commit/transition）已随旧审批链退役，
+写入绕过不存在。候选生命周期（add/commit/transition）已随旧审批流程移除，
 其不变量由工作版本追加语义承接（owner/author/base 链）。
 """
 
