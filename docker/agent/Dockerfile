@@ -1,18 +1,16 @@
-# Agent service image (FastAPI + LangGraph).
+# Agent 服务使用 FastAPI 和 LangGraph。
 FROM python:3.11-slim
 
-# Knowledge retrieval (local BGE + Chroma) is part of the product; it pulls a
-# large torch stack (on Linux the default PyPI wheels bring NVIDIA CUDA runtime
-# dependencies). Set INSTALL_KNOWLEDGE=0 only for a slim, retrieval-off image.
+# 本地检索使用 BGE 和 Chroma，并引入 PyTorch 依赖。无需检索时可设 INSTALL_KNOWLEDGE=0。
 ARG INSTALL_KNOWLEDGE=1
 
-# uv from PyPI (avoids a second registry dependency during builds).
+# 从 PyPI 安装 uv，避免构建时依赖额外的镜像仓库。
 RUN pip install --no-cache-dir uv==0.12.2
 
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 
-# Dependencies first for layer caching; frozen lock keeps rebuilds reproducible.
+# 先安装锁定的依赖，以便源码变化时复用依赖层。
 COPY Agent/pyproject.toml Agent/uv.lock /app/Agent/
 RUN cd /app/Agent && \
     if [ "$INSTALL_KNOWLEDGE" = "1" ]; then \
@@ -21,17 +19,15 @@ RUN cd /app/Agent && \
         uv sync --frozen --no-dev; \
     fi
 
-# 精确边界由仓库根 .dockerignore 控制：.env*/.venv/data/logs 不进镜像，
-# 运行配置由 compose env_file 注入，data/logs 由 bind mount 提供。
+# Compose 通过 env_file 注入运行配置，数据与日志从宿主机挂载。
 COPY Agent /app/Agent
-# 非 root 运行(uid 10001): data/logs 由 bind mount 提供（compose 的
-# init-permissions 服务负责宿主机目录/旧卷属主化）；镜像内建好兜底目录并属主化。
+# 镜像内的默认目录归 UID 10001 所有。挂载宿主目录时，由 init-permissions 设置写权限。
 RUN mkdir -p /app/Agent/logs /app/Agent/data/runtime \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
     && chown -R appuser:appuser /app/Agent/logs /app/Agent/data
 USER appuser
 
-# The service imports ``Agent.*`` from the repository root.
+# 从仓库根目录解析 Agent 包。
 WORKDIR /app
 ENV PATH="/app/Agent/.venv/bin:$PATH"
 EXPOSE 8010

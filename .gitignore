@@ -6,10 +6,10 @@ test.env.*
 !.env.example
 !**/.env.example
 !**/.env.maintenance.example
-# 集成测试本地环境指针（各开发者自行创建，不入库）
+# 集成测试使用的本机数据库配置路径
 Agent/tests/integration/.db_env_file
 
-# 本地私有数据目录（离线数据、评测与快照；不入版本控制）。
+# 本地离线数据、评测材料与快照
 /private-data/
 
 # 日志文件
@@ -17,18 +17,15 @@ Agent/tests/integration/.db_env_file
 *.log.*
 logs/
 
-# Agent 数据目录：内容不入版本控制，仅目录说明 README 追踪
-# （用 data/* 而非 data/ ：后者会排除目录本身，导致无法反向放行目录内文件）
+# 保留 Agent 数据目录说明，忽略运行数据
+# 仅忽略子项，允许下方的 README 例外生效
 Agent/data/*
 !/Agent/data/README.md
 
 # 项目数据目录（仓库根）
 /data/
 
-# 脚本策略：
-#   - 根 /scripts/ 与 /backend/scripts/：默认不追踪，仅显式放行必要的运维/数据脚本；
-#   - Agent/scripts/：canonical 运维脚本，纳入版本控制。
-# 一律用锚定写法（前导 /），避免裸 scripts/ 模式命中任意层级而误伤 Agent/scripts。
+# 根目录仅跟踪共享脚本。忽略规则限定在指定目录，保留 Agent/scripts 下的运维工具。
 /scripts/*
 !/scripts/harness_test_mysql.py
 !/scripts/harness_search_diagnostic.py
@@ -36,9 +33,9 @@ Agent/data/*
 !/scripts/llm_verify_inheritors.py
 !/scripts/match_dynasties.py
 !/scripts/test_inheritor_parser.py
-# CI 可移植文档检查（公开资产）
+# 文档引用检查
 !/scripts/check_portable_docs.py
-# 部署辅助脚本（公开资产）：生成本机自签 TLS 证书
+# 本地 TLS 证书生成脚本
 !/scripts/generate-local-cert.sh
 /backend/scripts/
 
@@ -64,7 +61,7 @@ font_cache/
 # 媒体资源
 /backend/media/
 
-# 本机自签 TLS 证书与私钥（仅本地部署，纳入版本库即等于公开私钥）
+# 本机生成的 TLS 证书与私钥
 docker/nginx/certs/
 
 # IDE 和编辑器文件
@@ -100,7 +97,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# 环境文件
+# Python 虚拟环境
 venv/
 env/
 ENV/
@@ -129,7 +126,7 @@ ENV/
 # 根目录临时输出
 /temp/
 
-# 敏感配置
+# 证书和私钥文件
 *.pem
 *.key
 *.cert

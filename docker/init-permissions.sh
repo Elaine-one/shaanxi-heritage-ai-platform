@@ -1,6 +1,6 @@
 #!/bin/sh
 # 一次性准备非 root 应用容器（uid/gid 10001）可写的宿主目录与命名卷。
-# 全新 clone 时 bind 源目录可能不存在（Docker 以 root 创建）；旧卷也可能仍属 root。
+# Docker 自动创建的挂载目录和已有数据卷可能归 root 所有。
 # 只处理应用需要写入的目录，不触碰 Agent/data 下的模型/语料等只读资产。
 set -eu
 

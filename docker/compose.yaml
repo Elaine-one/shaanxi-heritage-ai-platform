@@ -15,8 +15,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     environment:
-      # 基础设施账号密码统一来自根 .env;密码未设置时 compose 直接报错退出,
-      # 不再默默回退弱口令默认值。
+      # 从根目录 .env 读取数据库凭据，缺少必填值时 Compose 终止启动。
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?根 .env 未设置 MYSQL_ROOT_PASSWORD}
       MYSQL_APP_USER: ${MYSQL_APP_USER:-heritage}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
@@ -27,10 +26,8 @@ services:
       - mysql-data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      # 用应用账号真实登录探活(而非 root ping):卷内口令与根 .env 不一致时
-      # 在此处显式 unhealthy,而不是带病启动后在业务层报 Access denied.
-      # 变量用 $$ 延迟到容器内展开:口令含 $/反引号/引号时不被 compose/shell 二次解释,
-      # 且不把口令写进进程参数(经 MYSQL_PWD 传递)。
+      # 使用应用账号验证数据库连接，及时发现数据卷中的凭据与当前配置不一致。
+      # $$ 将变量展开延迟到容器内，MYSQL_PWD 避免密码出现在命令参数中。
       test: ["CMD-SHELL",
              "MYSQL_PWD=\"$$MYSQL_APP_PASSWORD\" mysql -h127.0.0.1 -u\"$${MYSQL_APP_USER:-heritage}\" -e 'SELECT 1' >/dev/null"]
       interval: 5s
@@ -65,8 +62,7 @@ services:
       - minio-data:/data
 
 
-  # 启动前一次性准备可写目录：兼容全新 clone（bind 源目录不存在时由 Docker 以 root
-  # 创建）与旧数据卷（历史 root 运行遗留属主），避免非 root 应用容器启动失败。
+  # 首次挂载的目录和已有卷可能归 root 所有，需在应用启动前授予服务账号写权限。
   init-permissions:
     image: alpine:3.20
     user: "0:0"
@@ -145,16 +141,14 @@ services:
       CORS_ALLOWED_ORIGINS: ${HERITAGE_CORS_ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
       FRONTEND_URL: ${HERITAGE_FRONTEND_URL:-https://localhost}
       CSRF_TRUSTED_ORIGINS: ${HERITAGE_CSRF_TRUSTED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
-      # 唯一运行方式的生产开关(覆盖 backend/.env 的开发态取值):
-      # 关 DEBUG 与全放行 CORS、默认开启登录限流;反代终止 TLS 时采信转发头并锁 Cookie。
-      # 本地调试可在根 .env 临时设置 DISABLE_LOGIN_RATE_LIMIT=True（默认仍为 False）。
+      # 这些值优先于 backend/.env。HTTPS 由反向代理终止，Django 读取转发头判断请求协议。
+      # 登录限流默认启用，仅在本机调试时设置 DISABLE_LOGIN_RATE_LIMIT=True。
       DEBUG: "False"
       CORS_ALLOW_ALL_ORIGINS: "False"
       DISABLE_LOGIN_RATE_LIMIT: "${DISABLE_LOGIN_RATE_LIMIT:-False}"
       HERITAGE_TRUST_PROXY_SSL: "1"
       HERITAGE_SECURE_COOKIES: "1"
-    # media 与宿主机同一目录(nginx 只读挂载同一路径对外服务);logs 落宿主机目录;
-    # staticfiles 为命名卷,启动时 collectstatic 填充后由 nginx 只读服务。
+    # 应用写入媒体和日志目录，Nginx 只读访问媒体与 collectstatic 填充的静态卷。
     volumes:
       - ./backend/media:/app/backend/media
       - ./backend/logs:/app/backend/logs
@@ -185,8 +179,7 @@ services:
     logging: *default-logging
     restart: unless-stopped
     volumes:
-      # 配置、访客站点、管理后台与错误页已烘入镜像；运行时仅挂载证书、
-      # 后端静态文件卷与媒体目录。开发态由 compose.dev.yaml 改用宿主前端目录。
+      # 部署镜像包含站点、管理后台、错误页和代理配置。开发环境改用宿主机前端目录。
       - ./docker/nginx/certs:/etc/nginx/certs:ro
       - backend-staticfiles:/srv/backend-staticfiles:ro
       - ./backend/media:/srv/backend-media:ro
