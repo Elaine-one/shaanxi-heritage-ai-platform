@@ -43,32 +43,11 @@
 
 ## 系统架构
 
-下图对应仓库提供的 [Docker Compose 部署](docker/compose.yaml)。浏览器通过同一个 HTTPS 站点访问两套前端；Nginx 提供静态文件，把业务接口交给 Django，把问答与规划接口交给 FastAPI。两套服务共用 Django 身份体系，各自管理数据。
+下图展示平台的服务边界、数据归属和离线知识维护流程。浏览器通过同一个 HTTPS 站点访问两套前端；Nginx 提供静态文件，把业务接口交给 Django，把问答与规划接口交给 FastAPI。两套服务共用 Django 身份体系，各自管理数据。匿名问答直接检索公开语料，登录后的旅行规划由 Harness 管理执行与恢复。
 
-```mermaid
-flowchart TB
-    accTitle: 陕西非物质文化遗产展示平台部署架构
-    accDescr: Nginx 提供访客网站与管理端静态文件，将 /api/、/api/admin/ 与 /health 转发给 Django，将 /api/v1/ 转发给 FastAPI。Django 使用业务 MySQL 与 Redis，并为 Agent 提供会话校验与收藏接口；Agent 使用独立 MySQL 库、Chroma、Neo4j、SQLite 与 MinIO。
-    subgraph clients["浏览器"]
-        site["访客网站<br/>名录 · 地图 · 资讯 · 论坛 · 创作 · 悬浮助手"]
-        admin["管理后台<br/>/vue-admin/"]
-    end
-    site --> gw
-    admin --> gw
-    gw["Nginx · HTTPS<br/>静态文件 · API 转发 · SSE 透传"]
-    gw -->|/api/ · /api/admin/ · /health| web["Django REST Framework<br/>业务接口 · 身份 · 管理 API · 社区审核"]
-    gw -->|/api/v1/| api["FastAPI · Agent<br/>站点问答 · 规划运行时"]
-    web --> biz[("MySQL · heritage_db<br/>项目 · 用户 · 社区")]
-    web --> redis[("Redis<br/>验证码 · 缓存 · 限流")]
-    api -->|会话校验 · 收藏桥| web
-    api --> agentdb[("MySQL · heritage_agent_v1<br/>会话 · Run · 计划 · 报告元数据")]
-    api --> knowledge[("Chroma · Neo4j<br/>已发布语料 · 知识图谱")]
-    api --> state[("SQLite<br/>执行检查点 · 用户记忆")]
-    api --> minio[("MinIO<br/>报告 HTML")]
-    api --> external["外部服务<br/>模型 · 地图 · 路线 · 天气 · 网页"]
-```
+![系统总体架构图](docs/assets/diagrams/architecture/platform.svg)
 
-反向代理、身份校验流程、数据归属与接口入口说明见[平台架构与部署](docs/architecture.md)；Agent 内部分层见 [Agent 架构总览](Agent/docs/architecture/overview.md)。
+[部署拓扑与身份校验](docs/architecture.md) · [Agent 总体架构](Agent/docs/architecture/overview.md) · [知识检索与问答](Agent/docs/features/knowledge.md) · [旅行规划与报告](Agent/docs/features/planning.md)
 
 ## 目录结构
 
