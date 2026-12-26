@@ -397,7 +397,7 @@
             renderThreads();
         }
 
-        /* 订阅结束不等于 Run 结束：所有断流路径共用这一个收口。
+        /* 订阅结束不等于 Run 结束：所有断流路径都通过此处结束订阅。
            保留所属 Run 的守卫与停止入口，如实提示，并做一次有界权威核对
            （服务端可能已终结、已挂起等答，或确实仍在运行）。核对失败就停在
            「未核实」，不伪造终态，也不在同一链上反复重试。 */
@@ -1651,13 +1651,8 @@
             }
         }
 
-        /* 用户消息的乐观回声：服务端要等 Run 建立才落这条
-           消息，而 Run 一建立就开始推助手增量——不先把它插进对话流的话，
-           屏幕上会先冒出助手气泡，用户消息得等整轮跑完的收尾 loadTranscript
-           才补上（实测顺序是反的）。
-           这只是把用户刚敲的原文显示出来，不伪造任何服务端事实：跑完的
-           loadTranscript 用 Transcript 真相整体替换它；POST 失败时同样被
-           替换掉——服务端没落这条消息，界面就不会留它。 */
+        // 在助手首个增量到达前展示用户输入，避免消息顺序颠倒。
+        // 请求结束后以服务端转录替换临时消息，提交失败时也不会留下未保存的输入。
         // liveOnly=true：交互卡作答的**现场**气泡。批量卡的现场气泡是一行
         // 合并文本（「西安市、3、自驾、一个人」），而权威 Transcript 是逐题
         // 一行——两者 key 不匹配，renderTranscript 会把现场节点当"多余节点"
@@ -2127,7 +2122,7 @@
                     state.pendingInteractionId = null;
                     elements.root?.classList.remove('has-pending-question');
                     // 答案已被服务端接受：旧的等待占位立即失效，恢复运行后
-                    // 显示真实的流式状态（只清等待相关提示，不误伤其他错误）。
+                    // 只移除等待提示，保留其他错误信息。
                     removeWaitingBubbles();
                     if ((elements.notice?.textContent || '').includes('等待你的回答')) {
                         setNotice('');
@@ -2156,10 +2151,7 @@
                             allow_free_text: payload.allow_free_text,
                         };
                         if (existingQuestion) {
-                            // 挂起中刷新/重进会话：提问节点已由 Transcript 渲染
-                            // （当时未答、纯文本）。现场作答后必须**就地补挂**
-                            // 逐题回看，否则"查看当时的问题"要等下次硬刷新才
-                            // 出现——现场与刷新不同源（集成审查 ）。
+                            // 刷新后原提问来自转录，作答时需立即关联每道题的答案，保证回看结果一致。
                             const lookup = buildAskLookup(
                                 { provenance }, liveAnswers,
                                 liveAnswers ? '' : (typeof answer === 'string' ? answer : ''));
@@ -3319,9 +3311,7 @@
                     ? RESIZER_STEP : -RESIZER_STEP;
                 applyReportWidth(width + delta, true);
             });
-            /* 视口变化：**按偏好**重新钳制，而不是拿当前（可能已被钳小）
-               的宽度当新基准。否则窗口缩小一次就把最小值固化成偏好，
-               拉大后面板再也回不去——这条是实测踩出来的。 */
+            // 视口缩小时只限制显示宽度。窗口放大后仍按用户的偏好恢复面板。
             window.addEventListener('resize', () => {
                 if (preferredWidth !== null) {
                     applyReportWidth(preferredWidth, false);

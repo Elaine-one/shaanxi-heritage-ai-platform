@@ -565,10 +565,7 @@ textarea.form-control {
 .favorites-container {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    /* 本块已被下面的共用规则变成「定高 + 自滚」的滚动容器，此时 grid 的
-       隐式 auto 行会被压扁（实测 30 张卡时每行只剩 19px，卡片内容被裁），
-       align-content 改 start/normal 都拦不住。必须显式把行定成内容高度，
-       卡片才维持原高、多余内容才转为滚动。 */
+    /* 固定高度的网格按内容确定行高，卡片超出容器后滚动，避免压缩单行。 */
     grid-auto-rows: max-content;
     align-content: start;
     gap: 20px;

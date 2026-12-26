@@ -11,8 +11,7 @@
     <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261219">
     <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261224">
     <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261222">
-    <!-- 图标字体非阻塞加载：受限网络下 CDN 挂起不再阻塞渲染与脚本执行
-         （真机教训：cdnjs 挂起导致页面停在 interactive、点击永久不稳定）。 -->
+    <!-- 异步加载图标字体，避免 CDN 延迟阻塞工作台交互。 -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
     <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"></noscript>
     <!-- marked 本地化（9.1.6 与 CDN 同版本）：CDN defer 挂起会阻塞后续

@@ -245,10 +245,7 @@ test('decorateActionMarks：空白文本跳过；重复升级监听只绑一次�
     assert.deepEqual(seen, ['second:导出报告']);
 });
 
-/* ── 流式节流器（schedulePaint）──
- * 真机缺陷（2026-10-19）：工作台副本在定时器触发后没有清空标志，第二次
- * 及以后的增量全部被开头守卫挡掉，正文冻结到终稿才整段出现。以下三条
- * 锁住节流器的三个必要语义。 */
+// 每次绘制后释放调度标志，后续增量才能继续刷新正文。
 function fakeElement() {
     return {
         innerHTML: '',

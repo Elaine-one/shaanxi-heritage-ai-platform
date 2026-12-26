@@ -1186,7 +1186,7 @@ class ForumPostManager {
     }
     
     showUserMention() {
-        // TODO: 实现用户搜索和选择功能
+        // 预留提及用户的交互入口。
     }
 
     updatePageTitle(title) {
