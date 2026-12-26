@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """同源 canonical 网关测试。
 
-全部上游调用使用 httpx.MockTransport，不启动 canonical 服务、不连接真实
+全部上游调用使用 httpx.MockTransport，不启动 Agent 服务、不连接真实
 数据库或旧 Agent。重点是网关边界：显式地址、最小头转发、安全故障和 SSE
 非缓冲透传。
 """
@@ -142,7 +142,7 @@ class CanonicalProxyTests(TestCase):
         self.assertEqual(observed["headers"]["last-event-id"], "3")
         self.assertEqual(body, b"id: 4\nevent: done\ndata: {}\n\n")
         # SSE 分支用 stream=True 建连；读超时必须为 None（长连接流式），
-        # 不套非流式问答的 read 超时，由任务级 deadline/前端 abort 收口。
+        # 不套非流式问答的 read 超时，由任务级 deadline/前端主动取消控制。
         self.assertIs(client_params.get("stream"), True)
         from heritage_api.api.canonical_proxy import _new_http_client
 
@@ -220,7 +220,7 @@ class CanonicalProxyPatchTests(TestCase):
     """PATCH 同源转发：规划草稿受控更新经网关抵达 canonical。
 
     同源转发白名单必须支持 PATCH，否则规划条件/勾选更新会被网关
-    405 拦截，无法抵达 canonical FastAPI。
+    405 拦截，无法抵达 FastAPI。
     """
 
     def _mock_client(self, handler):

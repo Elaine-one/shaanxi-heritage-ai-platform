@@ -73,8 +73,7 @@ class RedisClient:
             self.redis_client.expire(key, 7 * 24 * 3600)
             return new_count
         except Exception as e:
-            # 唯一调用方 utils.handle_view_count_increase 会在降级时记录完整
-            # 上下文；此处降为 debug 保留底层异常类型供排障，避免同一失败双打。
+            # 缓存不可用时返回 None，调用方可据此区分写入失败与计数为零。
             logger.debug(f"Redis增加浏览量失败: {e}")
             return None
     

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""真实 Django Session/CSRF HTTP 边界 → canonical API/SSE 跨栈测试。
+"""真实 Django Session/CSRF HTTP 边界 → Agent API/SSE 跨栈测试。
 
 默认跳过：本测试在 Django 测试进程内导入 Agent 栈（langgraph/fastapi 等），
 backend 默认虚拟环境只有 Django 依赖，直接运行会 1 error。只在显式设置
@@ -34,9 +34,9 @@ CSRF_URL = "/api/auth/csrf/"
     "设 CANONICAL_STACK_TESTS=1 显式启用，详见 backend/README.md",
 )
 class CanonicalHttpStackTests(LiveServerTestCase):
-    """真实 Django Session/CSRF HTTP 边界 → canonical API/SSE。
+    """真实 Django Session/CSRF HTTP 边界 → Agent API/SSE。
 
-    Django 使用测试专用 SQLite；canonical Harness 使用显式内存 owner 与 fake
+    Django 使用测试专用 SQLite；Harness 使用显式内存 owner 与 fake
     model。重点是跨 HTTP 的 Cookie/CSRF 转发和 canonical 路由，不连真实 MySQL、
     DashScope 或生产服务。
     """

@@ -124,12 +124,12 @@ urlpatterns = [
     path('', include(router.urls)),
     path('map/config/', get_map_config, name='map-config'),
     
-    # Agent → Django 内部身份验证 endpoint（canonical API 认证接线）
+    # Agent → Django 内部身份验证 endpoint（Agent API 身份校验）
     # GET：仅 session 判定；POST：CsrfViewMiddleware 真实 CSRF 校验后 session 判定；
     # 仅返回最小 user_id；该身份桥接仅供 canonical /api/v1 使用。
     path('agent-auth/verify/', verify_agent_identity, name='agent-auth-verify'),
 
-    # Agent → Django 收藏 allow-list bridge（canonical 规划草稿）；
+    # Agent → Django 收藏 allow-list bridge（Agent 规划草稿）；
     # 仅 GET、session 认证、allow-list 字段（不返回完整业务行/账户资料）。
     path('agent-auth/favorites/', agent_favorites_allowlist, name='agent-auth-favorites'),
     

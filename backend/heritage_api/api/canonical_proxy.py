@@ -1,6 +1,6 @@
-"""同源 canonical API 开发网关。
+"""同源 Agent API 开发网关。
 
-浏览器访问 ``/api/v1/...`` 时，本模块把请求转给独立运行的 canonical
+浏览器访问 ``/api/v1/...`` 时，本模块把请求转给独立运行的
 FastAPI 服务。它不是旧 ``/api/agent/`` 代理的扩展：
 
 * 服务地址必须显式由 ``CANONICAL_AGENT_SERVICE_URL`` 配置；缺失或上游
@@ -8,14 +8,14 @@ FastAPI 服务。它不是旧 ``/api/agent/`` 代理的扩展：
 * 方法白名单为 ``GET``/``POST``/``PATCH``（扩展 PATCH：规划
   草稿受控更新；仅限本条 ``/api/v1/`` 上游路径，不扩大到旧
   ``/api/agent/``，也不提供 DELETE/PUT/OPTIONS）；
-* unsafe 请求在这里被 ``csrf_exempt``，原因是 canonical 服务的
+* unsafe 请求在这里被 ``csrf_exempt``，原因是 Agent 服务的
   ``DjangoSessionIdentityProvider`` 会先回调 Django 的
   ``/api/agent-auth/verify/`` 并执行真实 Session/CSRF/Origin/Referer
-  校验。若在本层再次拦截，将产生不符合 canonical 错误模型的 Django HTML
+  校验。若在本层再次拦截，将产生不符合 Agent 错误模型的 Django HTML
   403。此豁免只适用于这一条受限上游路径；
 * 转发头为最小 allow-list。特别地，``X-Actor-User-Id`` 若出现会被原样
-  送到 canonical，由 canonical 按契约拒绝，而不是由网关悄悄忽略；
-* SSE 仅流式透传已建立的 canonical event stream，不缓冲也不伪造事件。
+  交给 Agent 按接口契约校验，而不是由网关悄悄忽略；
+* SSE 仅流式透传已建立的 事件流，不缓冲也不伪造事件。
 
 本模块不管理上游进程、不读取旧 Agent 配置，也不记录 Cookie、CSRF 或任何
 请求正文。本模块用于同源本地开发和受控验证；生产部署由 Nginx 直接代理
@@ -80,7 +80,7 @@ def _safe_headers(request) -> dict[str, str]:
 
 
 def _unavailable_response() -> JsonResponse:
-    """避免把连接地址、异常或 canonical 内部状态暴露给浏览器。
+    """避免把连接地址、异常或 Agent 内部状态暴露给浏览器。
 
     错误结构对齐 Agent 产品契约（{code,message,retryable,details,run_id,
     correlation_id}），code 取 ErrorCode 白名单内的 MODEL_PROVIDER_UNAVAILABLE
@@ -140,10 +140,10 @@ def _iter_open_event_stream(
 @csrf_exempt
 @require_http_methods(["GET", "POST", "PATCH"])
 def proxy_canonical_request(request, path: str):
-    """受限同源网关；下游 canonical 是认证、授权和资源 owner。
+    """受限同源网关；由 Agent 校验身份、权限与资源归属。
 
-    ``PATCH`` 仅供 canonical 规划草稿等受控更新端点使用；
-    unsafe 语义与 POST 相同：本层豁免，由 canonical 侧
+    ``PATCH`` 仅供 Agent 规划草稿等受控更新端点使用；
+    unsafe 语义与 POST 相同：本层豁免，由 Agent 服务端
     ``DjangoSessionIdentityProvider`` 执行真实 Session/CSRF 校验。
     不新增 DELETE/PUT/OPTIONS 等不需要的方法。
     """
@@ -152,7 +152,7 @@ def proxy_canonical_request(request, path: str):
         return _unavailable_response()
 
     # Django route 已消费外部 `/api/v1/` 前缀（`path` 仅是 `threads/…`）。
-    # canonical FastAPI 自身也以 `/api/v1` 为唯一产品前缀，因此必须在上游
+    # FastAPI 自身也以 `/api/v1` 为唯一产品前缀，因此必须在上游
     # URL 明确补回，不能依赖 service URL 含 path（_service_url 已拒绝 path）。
     target_url = f"{base_url}/api/v1/{path.lstrip('/')}"
     headers = _safe_headers(request)

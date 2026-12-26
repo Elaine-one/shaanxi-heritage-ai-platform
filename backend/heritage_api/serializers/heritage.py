@@ -49,7 +49,7 @@ class UserFavoriteSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'heritage', 'created_at']
 
     def create(self, validated_data):
-        # 身份以 request.user 为唯一权威；显式他人 user_id 一律拒绝。
+        # 身份以 request.user 为唯一权威；显式他人 user_id 均拒绝。
         user = validated_data.pop('user', None)
         if user is None:
             request = self.context.get('request')

@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
 """用户创作与互动序列化器（作品/点赞/评论/浏览历史/收藏）。
 
-自 ``serializers/heritage.py`` 拆出；字段、输出与校验行为保持不变。
-like_count/comment_count 在本文件与 ``api.creation`` 内以 ``F()`` 原子
-更新；view_count 经 ``utils.handle_view_count_increase``（Redis 计数，失败
-回退 ``F()``）；favorite/share 计数当前无自动维护路径；``services.counters``
-仅承担论坛域计数。
+点赞与评论使用 F() 表达式更新，浏览量由 handle_view_count_increase
+直接在数据库中递增。论坛计数由 services.counters 单独维护。
 """
 import uuid
 
@@ -254,7 +251,7 @@ class CreationLikeSerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
     creation = UserCreationSerializer(read_only=True)
     # 点赞身份以 request.user 为唯一权威；user_id 仅作旧调用兼容的
-    # 可选字段，显式传入他人 user_id 一律拒绝（防历史代建漏洞）。
+    # 可选字段，显式传入他人 user_id 均拒绝（防历史代建漏洞）。
     user_id = StrictPositiveIntIDField(write_only=True, required=False)
     creation_id = StrictPositiveIntIDField(write_only=True)
 

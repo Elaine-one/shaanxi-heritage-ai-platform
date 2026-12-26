@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Agent → Django 内部 Session/CSRF 身份验证 endpoint。
 
-canonical API（Agent 进程）对本 endpoint 的调用分两段（见 Agent ``auth.py``）：
+Agent API（Agent 进程）对本 endpoint 的调用分两段（见 Agent ``auth.py``）：
 
 - 第 1 段（所有请求）：Agent 以 **GET** 调用，仅由 SessionMiddleware +
   AuthenticationMiddleware 判定 Django session 身份；未认证 → 401；
@@ -91,7 +91,7 @@ _FAVORITE_ALLOW_LIST_FIELDS = (
 
 
 def agent_favorites_allowlist(request):
-    """当前用户收藏的 allow-list 投影（canonical 规划草稿专用；GET）。
+    """当前用户收藏的 allow-list 投影（Agent 规划草稿专用；GET）。
 
     安全边界（镜像 verify endpoint 语义）：
     - 用户身份只来自 Django session（``request.user``）；不读取任何
@@ -103,7 +103,7 @@ def agent_favorites_allowlist(request):
       名称、类别、地域、缩略图引用、可公开状态；**绝不返回**完整
       user/heritage 序列化行、邮箱、用户资料、经纬度、gallery 原始列表
       或 SQL/查询信息；
-    - 每行必附 ``user_id``（session 用户），供 canonical 与身份验证
+    - 每行必附 ``user_id``（session 用户），供 Agent 与身份验证
       结果交叉断言；
     - 收藏读取失败不伪造数据：查询异常按 503 返回固定文案（不泄露
       异常细节）。

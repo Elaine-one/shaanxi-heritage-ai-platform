@@ -43,9 +43,7 @@ class CreationApiRegressionTests(TestCase):
         )
 
     def test_creation_detail_is_pure_read_and_view_endpoint_counts(self):
-        # GET 详情为纯读；浏览计数由匿名可用的 POST view/ 显式记录
-        # （测试环境无 Redis，走数据库降级更新）。news/policy 的完整
-        # view_count 覆盖见 tests/test_news_policy_view_counts.py。
+        # 详情 GET 不计浏览量，匿名用户可以通过 POST view/ 单独记录浏览。
         response = self.client.get(f"/api/creations/{self.work.pk}/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["title"], "回归作品")

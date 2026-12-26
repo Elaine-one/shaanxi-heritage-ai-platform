@@ -199,19 +199,10 @@ def sanitize_html_content(content):
 
 
 def handle_view_count_increase(instance, content_type='generic'):
-    """
-    统一处理浏览量增加的通用函数
+    """在数据库中原子递增浏览量，并返回刷新后的计数。
 
-    Args:
-        instance: 模型实例（如News, Policy等）
-        content_type: 内容类型，用于Redis键名区分
-
-    Returns:
-        更新后的浏览量数值
+    content_type 保留调用接口，各类内容均直接更新实例对应的数据表。
     """
-    # 全部内容类型统一走数据库 F() 原子递增：历史 Redis 分支只增 Redis、
-    # 不回写数据库（get_view_count 无生产调用方），导致 DB/列表/统计/
-    # 管理端永远看不到增量，接口还返回过期值。
     from django.db.models import F
     type(instance).objects.filter(pk=instance.pk).update(view_count=F('view_count') + 1)
     instance.refresh_from_db(fields=['view_count'])
