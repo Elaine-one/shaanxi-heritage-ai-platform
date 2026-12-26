@@ -1,6 +1,6 @@
 # 陕西非物质文化遗产展示平台
 
-陕西非遗主题的 Web 与 AI 应用，包含非遗名录、文化地图、资讯与政策、论坛与创作、个人中心和管理后台，以及基于 Agent 的非遗知识问答与智能旅行规划。项目用于个人学习和作品展示。
+陕西非遗主题的 Web 与 AI 应用，包含非遗名录、文化地图、资讯与政策、论坛与创作、个人中心和管理后台，以及基于 Agent 的非遗知识问答与智能旅行规划。
 
 ## 项目预览
 
@@ -117,6 +117,8 @@ docker compose --project-directory . -f docker/compose.yaml -f docker/compose.de
 | Docker 运行环境 | [docker/README.md](docker/README.md) |
 | 持续集成 | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
-## 授权声明
+## License
 
-© Elaine-one。项目用于作品展示，欢迎浏览学习。部署、修改、分发及其他使用方式的授权范围与例外见 [LICENSE](LICENSE)。第三方内容适用各自的许可条款。
+Copyright © 2025–2026 Elaine-one. All rights reserved.
+
+详见 [LICENSE](LICENSE)。
