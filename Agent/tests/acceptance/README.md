@@ -1,12 +1,25 @@
-# Agent 验收资料
+# 场景验收
 
-本目录包含离线验收工具、固定题集和历史测试矩阵。日常测试命令与分层见 [Agent 测试指南](../README.md)，自动化任务以 [CI 配置](../../../.github/workflows/ci.yml)为准。
+场景验收关心一次完整操作的结果。例如用户要求调整某天的活动，除了检查任务是否完成，还要比较修改前后的其他日期、出行约束和最终攻略。
 
-## 内容与使用
+```text
+Agent/tests/acceptance/
+├── run_scenario.py         # 规划场景
+├── live_browser_journey.py # 页面交互
+├── report_review.py        # 攻略评审
+├── content_oracle.yaml     # 内容标准
+├── search_holdout.yaml     # 检索题集
+├── matrix_map.yaml         # 需求编号
+├── matrix_mapping/         # 验证依据
+└── matrix_mapping_check.py # 映射检查
+```
 
-- `run_scenario.py`、`report_review.py` 和 YAML 题集支持针对规划、报告和知识检索的专项检查；涉及真实供应方的场景需要单独配置，并可能产生费用。
-- `matrix_mapping/` 和 `matrix_map.yaml` 是历史需求与测试的映射，可用于追查既有覆盖；文件或测试存在不等于用户体验已验收。
-- `build_matrix_map.py` 依赖不随公开仓库提供的历史测试矩阵。只有本机具备对应资料时才能重新生成，不能作为全新检出的默认 CI 检查。生成物口径由随仓库跟踪的摘要夹具 `../contract/matrix_map_digest.json` 锁定（仅元数据与 sha256）：本机有源文档时，先运行 `python -m Agent.tests.acceptance.build_matrix_map` 同步生成物，再运行 `python -m Agent.tests.acceptance.matrix_digest` 刷新摘要。
-- 本目录其余阶段清单和评审记录是历史材料，记录当时的范围与结果，不代表当前版本的发布状态或待办任务。
+## 选择验证方式
 
-运行验收时先确认隔离数据、服务配置和适用范围。真实模型、外部服务及浏览器旅程与离线测试分别记录结果。
+- **查覆盖范围**　通过[需求映射](matrix_mapping/README.md)定位用例和判断依据。历史记录只说明对应版本的检查结果。
+- **复现用户操作**　在隔离环境执行场景，记录用户输入、工作稿版本和实际交付文件。连接真实模型或外部服务前核对目标与费用。
+- **判断交付质量**　对照内容标准逐项检查攻略，区分行程缺失、证据不足和页面显示问题。
+
+## 更新需求映射
+
+原始需求表不随仓库提供。持有原表并确认需要更新时，先运行 `python -m Agent.tests.acceptance.build_matrix_map`，检查生成的映射和缺口清单，再运行 `python -m Agent.tests.acceptance.matrix_digest` 更新[摘要](../contract/matrix_map_digest.json)。不要为消除校验失败直接修改摘要。

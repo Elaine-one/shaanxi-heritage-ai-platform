@@ -1,92 +1,129 @@
-# 持久化、状态与恢复
+# 规划数据的保存与恢复
 
-[架构总览](overview.md) · [执行循环](runtime.md) · [上下文与模型](context-and-models.md) · [Agent 数据说明](../../data/README.md)
+[检查点与文件](#sqlite-与文件) · [执行恢复](#run-与恢复的边界) · [备份建议](#备份与恢复建议)
 
-Agent 的状态分布在多个存储中：对话与执行元数据在 MySQL，执行现场和回执在 SQLite，报告正文在 MinIO，语料向量在 Chroma，图谱在 Neo4j，长期记忆使用独立 SQLite。本文说明每类数据的归属、写入时机与恢复边界。
+能打开历史对话、能继续未完成的任务、能下载攻略，分别依赖不同的数据。排查时先确定缺失的是哪一种状态。
 
-## 存储归属总览
+| 操作 | 需要的数据 |
+| --- | --- |
+| 查看历史与版本 | MySQL 的对话、行程和报告记录 |
+| 从中断处继续 | MySQL 的任务状态和匹配的 SQLite 检查点 |
+| 下载攻略 | MySQL 的对象位置和校验信息、MinIO 中的完整 HTML |
+| 恢复个性化 | 用户记忆库与对应的用户标识 |
 
 ![Agent 状态持久化架构图](../assets/diagrams/context/storage.svg)
 
-所有存储均由配置注入，运行时不读取仓库内的真实业务数据。配置键与本地路径见 [Agent 数据说明](../../data/README.md)。
-
 ## Agent MySQL（`heritage_agent_v1`）
 
-数据库名固定为 `heritage_agent_v1`，迁移与表结构定义在 [schema.py](../../infrastructure/persistence/schema.py)，启动时执行幂等版本化迁移（`schema_migrations`）。按用途分组：
+数据库名固定为 `heritage_agent_v1`，启动时执行幂等版本化迁移（`schema_migrations`）。按用途分组：
 
-| 用途 | 主要表 | 说明 |
-| --- | --- | --- |
-| 会话与转录 | `threads`、`transcript_messages` | Thread 是访问与归属的根；转录按消息标识保存有序对话。删除 Thread 时清理归档、转录、摘要、研究记录、草稿、事件（保留 `model_usage`）等私有执行数据，报告行保留但撤销访问 |
-| 执行 | `runs`、`runtime_events`、`recovery_checkpoints`、`thread_execution_counters` | Run 状态机、挂起交互、执行租约与完成事件；事件在 Run 内单调编号；恢复记录保存协调信息和检查点引用，完整执行现场保存在 SQLite |
-| 计划与工作稿 | `planning_drafts`、`plans`、`plan_revisions` | 需求草稿按 Thread 唯一；Plan 聚合保存 `working_revision_id` 与 `latest_report_id` 指针；修订为不可变快照 |
-| 报告 | `report_operations`、`artifacts` | 报告任务、结构化解说与版本元数据；`artifacts` 保存来源版本、内容哈希与对象位置，新发布版本的正文只存 MinIO |
-| 研究记录 | `thread_research_records` | 按 Thread 保存带工具回执来源的只读研究结果，跨 Run 可复用 |
-| 上下文摘要 | `conversation_summaries`、`conversation_summary_heads` | 会话摘要与摘要头；由转录派生，可重建 |
-| 执行归档 | `execution_archive_heads`、`execution_archive_entries` | 工具与阶段执行归档，供回看与对账 |
-| 生命周期 | `thread_deletions`、`thread_deletion_runs`、`run_retirements` | Thread 删除台账与 Run 退休台账；记录已证明的删除数量和无法证明的归属 |
-| 知识治理 | `kb_corpora`、`kb_revisions`、`kb_publications` | 语料、不可变 revision 与唯一发布指针；切块正文与向量不存 MySQL |
+- **会话与转录**　Thread 是访问与归属的根。转录按消息标识保存有序对话。删除 Thread 时清理归档、转录、摘要、研究记录、草稿、事件（保留 `model_usage`）等私有执行数据，报告行保留但撤销访问。
 
-数据访问实现集中在 [infrastructure/persistence/](../../infrastructure/persistence/)，跨表更新使用事务和乐观并发条件；业务库与 Agent 库之间没有跨库外键，归属校验由服务层完成。
+  `threads`、`transcript_messages`
+
+- **执行**　Run 状态机、挂起交互、执行租约与完成事件。事件在 Run 内单调编号。恢复记录保存协调信息和检查点引用，完整执行现场保存在 SQLite。
+
+  `runs`、`runtime_events`、`recovery_checkpoints`、`thread_execution_counters`
+
+- **计划与工作稿**　需求草稿按 Thread 唯一。Plan 聚合保存 `working_revision_id` 与 `latest_report_id` 指针。修订为不可变快照。
+
+  `planning_drafts`、`plans`、`plan_revisions`
+
+- **报告**　报告任务、结构化解说与版本元数据。`artifacts` 保存来源版本、内容哈希与对象位置，新发布版本的正文只存 MinIO。
+
+  `report_operations`、`artifacts`
+
+- **研究记录**　按 Thread 保存带工具执行结果来源的只读研究结果，跨 Run 可复用。
+
+  `thread_research_records`
+
+- **上下文摘要**　会话摘要与摘要头。由转录派生，可重建。
+
+  `conversation_summaries`、`conversation_summary_heads`
+
+- **执行归档**　工具与阶段执行归档，供回看与对账。
+
+  `execution_archive_heads`、`execution_archive_entries`
+
+- **生命周期**　Thread 删除台账与 Run 资源释放记录。记录已证明的删除数量和无法证明的归属。
+
+  `thread_deletions`、`thread_deletion_runs`、`run_retirements`
+
+- **知识治理**　语料、不可变 revision 与唯一发布指针。切块正文与向量不存 MySQL。
+
+  `kb_corpora`、`kb_revisions`、`kb_publications`
+
+数据访问实现集中在 infrastructure/persistence/，跨表更新使用事务和乐观并发条件。业务库与 Agent 库之间没有跨库外键，归属校验由服务层完成。
 
 ## SQLite 与文件
 
-| 存储 | 配置 | 内容 | 说明 |
-| --- | --- | --- | --- |
-| 检查点库 | `AGENT_CHECKPOINT_DB` | LangGraph 的 `checkpoints` / `writes` 表；自建 `heritage_tool_receipts`、`heritage_stage_receipts`、`heritage_retirements`、`heritage_thread_purges`；`<db>.run-locks/` 文件锁 | 执行现场与回执的唯一持久化位置；持久化组合缺少该配置时拒绝启动（[checkpoint.py](../../runtime/checkpointing/checkpoint.py)、[checkpoint_journal.py](../../runtime/checkpointing/checkpoint_journal.py)） |
-| 用户长期记忆 | `AGENT_USER_MEMORY_DB`，未设置时位于检查点同目录的 `user-memory.db` | 按用户 namespace 保存的偏好与事实 | 支持按来源 Thread 回收；读取失败按无记忆降级（[sqlite_store.py](../../personalization/sqlite_store.py)） |
-| 大结果溢出 | `Agent/data/runtime/spill` | 超过阈值（默认 12000 字符）的工具结果正文 | 模型看到头尾预览与 `locator`，经 `read_spill` 读回；Thread 删除或 Run 退休时清理 |
-| 回放录制 | `Agent/data/runtime/recordings` | 仅 `AGENT_REPLAY_MODE=record` 时写入 | 默认关闭；用于受控复现测试 |
+### 执行检查点
+
+`AGENT_CHECKPOINT_DB` 指定 SQLite 文件，缺少该配置时服务无法启动。LangGraph 通过 `checkpoints` 和 `writes` 保存执行现场，`<db>.run-locks/` 中的文件锁防止重复执行。
+
+`heritage_tool_receipts` 与 `heritage_stage_receipts` 记录工具和执行步骤的结果。`heritage_retirements` 与 `heritage_thread_purges` 记录资源释放与会话删除进度。
+
+### 用户记忆与临时文件
+
+- **偏好与事实**　`AGENT_USER_MEMORY_DB` 默认指向检查点同目录的 `user-memory.db`。数据按用户隔离，可按来源会话删除。读取失败时仍可继续规划。
+- **长工具结果**　超过默认阈值 12,000 字符的正文写入 `Agent/data/runtime/spill`。模型先看首尾片段，再使用 `locator` 和 `read_spill` 读取内容。删除会话或释放任务资源时一并移除。
+- **测试录制**　仅在 `AGENT_REPLAY_MODE=record` 时写入 `Agent/data/runtime/recordings`，默认关闭。
 
 ![用户长期记忆管理图](../assets/diagrams/context/memory.svg)
 
 ## 对象存储、向量与图谱
 
-| 存储 | 归属 | 内容 | 恢复条件 |
-| --- | --- | --- | --- |
-| MinIO | `MINIO_*`，bucket 默认 `heritage-reports` | 报告 HTML 正文 | MySQL `artifacts` 记录对象位置与 SHA-256；发布时写入后读回校验。未配置 MinIO 时报告发布不可用 |
-| Chroma | `AGENT_KB_PERSIST_DIR`、`AGENT_KB_COLLECTION`（本地开发可用 `AGENT_DEV_*` 三键） | 按 revision 命名的 `kb-<revision_id>` 集合，含切块正文与向量 | 可从业务库语料重新构建并发布新 revision；旧系统目录 `Agent/data/legacy/chromadb` 被显式拒绝使用 |
-| Neo4j | `NEO4J_URI`、`NEO4J_USER`、`NEO4J_PASSWORD` | 非遗项目、地区、批次、类别、传承人及师承关系 | 由 `sync_heritage_graph` 从业务库只读同步；在线查询只读且排除 `delisted` 节点 |
-| Redis（Django 侧） | 根 `.env` 的 `REDIS_PASSWORD` | 验证码、登录限流、缓存 | 不属于 Agent 状态；Agent 只通过 Django 接口校验身份 |
+- **MinIO**　报告 HTML 正文。MySQL `artifacts` 记录对象位置与 SHA-256。发布时写入后读回校验。未配置 MinIO 时报告发布不可用。
+
+  `MINIO_*`，bucket 默认 `heritage-reports`
+
+- **Chroma**　按 revision 命名的 `kb-<revision_id>` 集合，含切块正文与向量。可从业务库语料重新构建并发布新 revision。旧系统目录 `Agent/data/legacy/chromadb` 被显式拒绝使用。
+
+  `AGENT_KB_PERSIST_DIR`、`AGENT_KB_COLLECTION`（本地开发可用 `AGENT_DEV_*` 三键）
+
+- **Neo4j**　非遗项目、地区、批次、类别、传承人及师承关系。由 `sync_heritage_graph` 从业务库只读同步。在线查询只读且排除 `delisted` 节点。
+
+  `NEO4J_URI`、`NEO4J_USER`、`NEO4J_PASSWORD`
+
+- **Redis（Django 侧）**　验证码、登录限流、缓存。不属于 Agent 状态。Agent 只通过 Django 接口校验身份。
+
+  根 `.env` 的 `REDIS_PASSWORD`
 
 ## Run 与恢复的边界
 
 MySQL 的恢复记录保存协调信息和引用，SQLite 的 LangGraph 检查点保存当前执行现场。新 Run 重新从对话记录构建消息窗口。同一 Run 恢复时沿用原检查点标识。
 
-- **会话与执行归属在 MySQL**，可以在进程重启后恢复读取；**执行现场在 SQLite**，只有检查点完整且满足恢复条件时才能继续。
-- 进程重启不会自动续跑正在执行的 Run。启动时 [startup_reconcile.py](../../runtime/execution/startup_reconcile.py) 默认只写报告文件；设置 `AGENT_STARTUP_RECONCILE=enforce` 才把孤儿 Run 落为终态并清理残留租约（[runtime.md](runtime.md)）。
-- 挂起等待用户回答的 Run 可以跨进程恢复：回答通过 `interaction_id` 找到 Run，经归属、状态与答案校验后从检查点继续；Ask 恢复会把挂起时间加回 deadline（暂停不计入墙钟），Tool 轮/阶段恢复若原 deadline 已过返回 `RUN_LIMIT_EXCEEDED`（[runtime.md](runtime.md)）。
-- `recover` 适用于执行中的普通对话。工具回执须已持久化，执行现场须通过校验。模型阶段接管还要求阶段回执和协议版本匹配。等待用户时使用 `resume`。
-- `retire` 清理检查点、执行回执与落盘的工具大结果，不改归档、转录、用量事件或报告；存在未终结的报告操作时 Thread 删除与 Run 清理都会阻塞。
-- 自动退休默认关闭（`AGENT_AUTO_RETIREMENT_ENABLED=0`，默认阈值 30 天）；候选仅限 `completed`、无执行租约、无待答交互的 Run，失败/取消不能仅按年龄自动回收，需显式人工退休并走证明路径。退休不删除长期记忆、报告、转录或业务版本。
-- `Agent/scripts/audit_runtime_lifecycle.py` 只读统计 checkpoint/记忆主文件、WAL/SHM、有效页/空闲页、表占用、锁文件与活跃租约、代表 Run 增量；`--compact-checkpoint --apply` 仅允许停 Agent 后手工压实。`Agent/scripts/reconcile_report_objects.py` 只读对账 MySQL `artifacts` 引用与 MinIO 对象（含历史版本引用、缺失/哈希不符/in-flight/疑似孤立），不删除对象。
-- 长期记忆读取分页取全量后再排序，避免超过 500 条时截断新偏好；Thread 删除按 provenance 回收，读取失败降级、删除失败由删除台账记录并可重试。
+- **会话与执行归属在 MySQL**，可以在进程重启后恢复读取。**执行现场在 SQLite**，只有检查点完整且满足恢复条件时才能继续。
+- 进程重启不会自动续跑正在执行的 Run。启动时默认只写扫描报告。设置 `AGENT_STARTUP_RECONCILE=enforce` 才把孤儿 Run 落为终态并清理残留租约（[runtime.md](runtime.md)）。
+- 挂起等待用户回答的 Run 可以跨进程恢复：回答通过 `interaction_id` 找到 Run，经归属、状态与答案校验后从检查点继续。Ask 恢复会把挂起时间加回 deadline（暂停不计入墙钟），Tool 轮/阶段恢复若原 deadline 已过返回 `RUN_LIMIT_EXCEEDED`（[runtime.md](runtime.md)）。
+- `recover` 适用于执行中的普通对话。工具执行结果须已持久化，执行现场须通过校验。模型阶段接管还要求阶段回执和协议版本匹配。等待用户时使用 `resume`。
+- `retire` 清理检查点、执行结果与单独写入文件的工具结果，不改归档、转录、用量事件或报告。存在未终结的报告操作时 暂时无法删除会话或释放任务资源。
+- 自动清理执行现场默认关闭（`AGENT_AUTO_RETIREMENT_ENABLED=0`，默认阈值 30 天）。候选仅限 `completed`、无执行租约、无待答交互的 Run，失败/取消不能仅按年龄自动回收，需显式人工执行现场清理并走证明路径。执行现场清理不删除长期记忆、报告、转录或业务版本。
+- `Agent/scripts/audit_runtime_lifecycle.py` 只读统计 checkpoint/记忆主文件、WAL/SHM、有效页/空闲页、表占用、锁文件与活跃租约、代表 Run 增量。`--compact-checkpoint --apply` 仅允许停 Agent 后手工压实。`Agent/scripts/reconcile_report_objects.py` 只读对账 MySQL `artifacts` 引用与 MinIO 对象（含历史版本引用、缺失/哈希不符/in-flight/疑似孤立），不删除对象。
+- 长期记忆读取分页取全量后再排序，避免超过 500 条时截断新偏好。Thread 删除按 provenance 回收，读取失败降级、删除失败由删除台账记录并可重试。
 
 ![检查点与任务恢复机制图](../assets/diagrams/context/recovery.svg)
 
 ## Thread 删除与生命周期
 
-Thread 删除先撤销访问，再异步清理各存储；删除进度记录在 `thread_deletions` 台账，任何一步不可证明都会停在 `blocked` 并保留可续做清单。
+Thread 删除先撤销访问，再异步清理各存储。删除进度记录在 `thread_deletions` 台账，任何一步不可证明都会停在 `blocked` 并保留可续做清单。
 
 ![账号与规划对话数据生命周期图](../../../docs/assets/diagrams/data/lifecycle.svg)
 
-- 访问撤销以 Thread 状态为准，优先于事件流和接口访问；撤销后报告行仍保留但不可再发现或读取，`model_usage` 事件保留用于结算。
-- 清理覆盖执行归档、转录、摘要、研究记录、规划草稿、事件（保留 `model_usage`）、退休记录、计数、SQLite 站点、spill 与录制目录，并按来源回收用户长期记忆。各 owner 清理在各自事务中逐项提交；最终 Run 行删除与 `completed` 台账在另一事务中合并提交。
-- 计数只写“已证明删除的行数”，无法证明归属的数量记录在 `unknown_counts`，不会以 0 掩盖（[thread_deletion.py](../../runtime/lifecycle/thread_deletion.py)）。
+- 访问撤销以 Thread 状态为准，优先于事件流和接口访问。撤销后报告行仍保留但不可再发现或读取，`model_usage` 事件保留用于结算。
+- 清理覆盖执行归档、转录、摘要、研究记录、规划草稿、事件（保留 `model_usage`）、资源释放记录、计数、SQLite 检查点、spill 与录制目录，并按来源回收用户长期记忆。各存储分别在事务中提交删除结果。最终 Run 行删除与 `completed` 台账在另一事务中合并提交。
+- 计数只写“已证明删除的行数”，无法证明归属的数量记录在 `unknown_counts`，不会以 0 掩盖。
 
 ## 备份与恢复建议
 
-| 资产 | 建议 | 说明 |
-| --- | --- | --- |
-| MySQL `heritage_agent_v1` | 一致性备份 | 保存 Thread、Run、计划、报告元数据、研究记录与台账；恢复后检查未终结操作 |
-| SQLite 检查点库 | 停写后备份或使用 SQLite 一致性备份 | 与 `heritage_agent_v1` 同时恢复才有意义；单独恢复可能产生归属不一致 |
-| MinIO `heritage-reports` | 与 MySQL 同批备份 | 缺失对应对象时报告读取失败；对象按内容哈希校验 |
-| Chroma 索引 | 可由语料重建 | 重建后发布新 revision；不要直接覆盖正在服务的发布目录 |
-| Neo4j 图谱 | 独立备份或重新同步 | 同步命令只写图谱，不回写业务库 |
-| 用户记忆 SQLite | 随 `Agent/data` 绑定目录备份（检查点库所在目录） | 丢失只影响个性化偏好，不阻断会话 |
+- **MySQL `heritage_agent_v1`**　一致性备份。保存 Thread、Run、计划、报告元数据、研究记录与台账。恢复后检查未终结操作。
 
-## 相关源码
+- **SQLite 检查点库**　停写后备份或使用 SQLite 一致性备份。与 `heritage_agent_v1` 同时恢复才有意义。单独恢复可能产生归属不一致。
 
-- 表结构与迁移：[schema.py](../../infrastructure/persistence/schema.py)、[composition.py](../../infrastructure/persistence/composition.py)、[config.py](../../infrastructure/persistence/config.py)
-- 检查点与回执：[checkpoint.py](../../runtime/checkpointing/checkpoint.py)、[checkpoint_journal.py](../../runtime/checkpointing/checkpoint_journal.py)、[spill_store.py](../../runtime/checkpointing/spill_store.py)
-- 生命周期：[thread_deletion.py](../../runtime/lifecycle/thread_deletion.py)、[retirement.py](../../runtime/lifecycle/retirement.py)、[startup_reconcile.py](../../runtime/execution/startup_reconcile.py)
-- 对象存储与报告：[object_store.py](../../infrastructure/object_store.py)、[report_store.py](../../infrastructure/persistence/report_store.py)、[artifact_store.py](../../infrastructure/persistence/artifact_store.py)
+- **MinIO `heritage-reports`**　与 MySQL 同批备份。缺失对应对象时报告读取失败。对象按内容哈希校验。
+
+- **Chroma 索引**　可由语料重建。重建后发布新 revision。不要直接覆盖正在服务的发布目录。
+
+- **Neo4j 图谱**　独立备份或重新同步。同步命令只写图谱，不回写业务库。
+
+- **用户记忆 SQLite**　随 `Agent/data` 绑定目录备份（检查点库所在目录）。丢失只影响个性化偏好，不阻断会话。

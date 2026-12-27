@@ -2,6 +2,7 @@
      width="1000"
      height="891"
      viewBox="0 -20 1000 891">
+  <rect x="0" y="-20" width="1000" height="891" fill="#fff" data-canvas="background"/>
 <g id="o1:115" transform="translate(20, 0)"><rect x="0" y="0" width="428" height="530" fill="#eef0f3" stroke="#6b7280" stroke-width="1" rx="6" ry="6"/></g>
 <g id="a1:125" transform="translate(20, 9)"><text font-size="18" font-family="Noto Sans SC, Microsoft YaHei, PingFang SC, Source Han Sans SC, Helvetica Neue, Arial, sans-serif" font-weight="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="alphabetic" x="214"><tspan x="214" y="21.177"><tspan font-weight="bold" font-size="18" fill="#1f2937" x="133.52" text-anchor="start">MySQL · Agent 库</tspan></tspan></text></g>
 <g id="o1:116" transform="translate(36, 46)"><rect x="0" y="0" width="396" height="96" fill="#ffffff" stroke="#5b6675" stroke-width="1" rx="6" ry="6"/></g>

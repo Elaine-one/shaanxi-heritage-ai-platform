@@ -2,6 +2,7 @@
      width="1000"
      height="1112"
      viewBox="0 -20 1000 1112">
+  <rect x="0" y="-20" width="1000" height="1112" fill="#fff" data-canvas="background"/>
 <g id="o1:1" transform="translate(20, 44)"><rect x="0" y="0" width="220" height="36" fill="#eaf1fb" stroke="#5b6675" stroke-width="1" rx="6" ry="6"/></g>
 <g id="a1:1" transform="translate(20, 51)"><text font-size="14" font-family="Noto Sans SC, Microsoft YaHei, PingFang SC, Source Han Sans SC, Helvetica Neue, Arial, sans-serif" font-weight="normal" fill="#1f2329" text-anchor="middle" dominant-baseline="alphabetic" x="110"><tspan x="110" y="17.648"><tspan font-weight="bold" font-size="15" fill="#1f2937" x="67.2" text-anchor="start">用户 · User</tspan></tspan></text></g>
 <g id="o1:2" transform="translate(20, 80)"><rect x="0" y="0" width="220" height="80" fill="#ffffff" stroke="#5b6675" stroke-width="1" rx="6" ry="6"/></g>

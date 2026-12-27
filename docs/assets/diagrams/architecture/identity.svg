@@ -2,6 +2,7 @@
      width="990"
      height="1073"
      viewBox="5 0 990 1073">
+  <rect x="5" y="0" width="990" height="1073" fill="#fff" data-canvas="background"/>
   <defs>
 <marker id="connector-arrow-0" markerUnits="userSpaceOnUse" markerWidth="40" markerHeight="40" refX="11.258330249197702" refY="0" orient="auto" overflow="visible"><path fill="#374151" stroke="none" d="M 11.258330249197702 0 L 0 -6.5 L 0 6.5 Z"/></marker>
 <marker id="connector-arrow-1" markerUnits="userSpaceOnUse" markerWidth="40" markerHeight="40" refX="11.258330249197702" refY="0" orient="auto" overflow="visible"><path fill="#374151" stroke="none" d="M 11.258330249197702 0 L 0 -6.5 L 0 6.5 Z"/></marker>

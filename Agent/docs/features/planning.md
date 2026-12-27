@@ -1,8 +1,8 @@
-# 智能规划与报告交付
+# 从出行需求到旅行攻略
 
-[架构总览](../architecture/overview.md) · [执行循环](../architecture/runtime.md) · [上下文与模型](../architecture/context-and-models.md) · [知识能力](knowledge.md)
+[确认需求](#确认出行条件) · [修改工作稿](#修改工作稿) · [行程校验](#研究证据与行程校验) · [攻略版本](#报告生成与版本)
 
-智能规划在一次会话中逐步收集出行条件、维护工作稿、调用研究工具并按需生成攻略报告。规划过程由模型决策，程序负责需求来源判定、行程与路线校验、版本并发、报告就绪条件与持久化。本文按一条规划旅程的顺序说明各环节的职责与边界。
+假设用户已经保存两天的计划，又提出「第二天晚一小时出发，第一天不变」。服务需要区分三件事，用户修改了什么条件、哪些活动仍然可行，以及哪一版攻略反映了新安排。
 
 ![智能旅行规划工作台局部，展示对话中的攻略卡片与右侧行程时间线](../../../docs/assets/screenshots/agent-workbench.jpg)
 
@@ -10,78 +10,86 @@
 
 ![智能旅行规划业务流程图](../assets/diagrams/planning/journey.svg)
 
-## 需求收集与结构化交互
+## 确认出行条件
 
-- **需求草稿**。每个 Thread 至多一份规划草稿（`planning_drafts`，按 Thread 唯一），字段、选项与就绪规则定义在 [planning.py](../../domain/planning_draft/planning.py)。必填关键条件为 `departure_location`、`travel_days`、`travel_mode`；只有来自用户明确表达（消息原话或 Ask 选择卡）的关键条件才能令草稿进入 `READY`，模型推断只作 `inferred`，不能单独推动就绪。
-- **Ask 结构化问答**。模型通过 `ask_user` 一次提出 1–4 道题（单选、多选或允许自由填写）。服务端在 [planning_interaction.py](../../orchestration/planning_interaction.py) 中校验答案并尝试把字段同步回草稿（携带 `expected_version` 的乐观并发）；支持受控选项、可点选的遗产项目与长期偏好（仅 `pace`、`interests`、`special_requests` 进入用户记忆）。同步失败不阻断 Run 恢复。
-- **证据判定**。用户证据以结构化记录（初始消息 + 每次 Ask 的题干与答案）随执行上下文注入；[explicit_input.py](../../domain/planning_draft/explicit_input.py) 与 [time_intent.py](../../domain/planning_draft/time_intent.py) 按字段作用域、时间顺序与最后表达解析，区分明确表达、否定与不支持。题干只作上下文，不当作回答内容；被否定的推断会被清除。
-- **需求变更影响**。[requirements_reconcile.py](../../orchestration/requirements_reconcile.py) 判断字段变化是否需要重新核对行程；实质值变化要求用户审阅，来源或等值变化可同步并更新 `requirements_version`。
+每段会话只有一份需求草稿。出发地、旅行天数和交通方式必须由用户明确给出，模型推断的值标为 `inferred`，仅凭推断不能进入 `READY`。
 
-## 工作稿、修订与研究
+模型调用 `ask_user` 时可一次提出 1 至 4 道题，支持单选、多选和自由填写。服务根据用户原话和回答判断字段值。题干只提供上下文，不能视为用户同意。后续明确否定的内容会覆盖早先的推断。
 
-| 对象 | 表 | 语义 |
-| --- | --- | --- |
-| 需求草稿 | `planning_drafts` | 可编辑的出行条件与 `requirements_version` |
-| 计划聚合 | `plans` | 只保存 `working_revision_id` 与 `latest_report_id` 指针，不保存内容真相 |
-| 工作稿修订 | `plan_revisions` | 不可变快照；每次保存追加新修订并以 CAS 推进 `working_revision_id` |
-| 研究记录 | `thread_research_records` | 带工具回执来源的研究结果，按 Thread 保存，跨 Run 可复用 |
+服务使用 `expected_version` 同步答案。同步失败不阻止任务恢复。只有节奏、兴趣和特殊需求可以进入长期偏好。需求实质变化时，已有行程需要用户重新审阅。仅来源变化或新旧值等价时可直接同步版本。
 
-- **读取与编辑工具**。`read_working_draft` 返回当前工作稿视图；六个编辑工具 `replace_itinerary_days`、`add_activities`、`update_activity`、`remove_activities`、`reorder_activities`、`move_activity` 按活动提交修改（[working_draft.py](../../tools/working_draft.py)）。每次编辑要求或对齐 `expected_revision_id` 与 `expected_draft_version`，冲突返回 `PLAN_REVISION_CONFLICT` 或 `PLANNING_DRAFT_CONFLICT`，不覆盖并发修改；手选的非遗项目不能被静默替换或删除。
-- **回执**。保存成功返回 `saved`、`working_revision_id`、`requirements_version`、`requested_days`、`planned/missing_day_indices`、`delivery`、`findings` 与 `change_summary`（相对本 Run 最早读取基线的增删活动）；过程说明以真实回执为准。
-- **研究记录**。只读工具经 `capture_research_tool` 包装后落库（[research_records.py](../../tools/research_records.py)），幂等键由 Thread、用户、Run、调用标识、工具与查询组成；写入失败降级为 `not_persisted` 而不中断执行。`read_thread_research` 支持索引、摘要、正文与字段视图，单条与总量均有读取上限。
-- **时效与可用性**。[freshness.py](../../domain/research/freshness.py) 按结果类型设置 TTL（如天气 24 小时、路线与交通 7 天）；[usability.py](../../domain/research/usability.py) 将能力状态为 `available` 或 `degraded` 的路线记录视为事实有效（可按场景用于测量与校验），`needs_clarification`、`unavailable` 等状态不得绑定；坐标证据只接受指定工具且唯一一致的来源。过期、不可用或精度不足的记录在后续检查中被标出，不冒充已验证事实。
-
-### 行程校验
-
-领域规则分布在 [itinerary/](../../domain/itinerary/)：
-
-- **地点身份与位置链**。地名解析、行政区链关系与同名地点冲突由 [place_identity.py](../../domain/itinerary/place_identity.py) 判定；共线活动、住宿与交通端点必须一致。
-- **路线与耗时**。[route_timing.py](../../domain/itinerary/route_timing.py) 检查填写的耗时是否绑定同一条已测量路线、是否跨午夜、是否与下一项开始时间冲突；班次证据必须包含车次、日期与端点。
-- **交付检查**。[working_plan.py](../../domain/itinerary/working_plan.py) 的 `delivery_status` 是服务端唯一交付判定：综合工作稿是否存在、行程是否为空、需求版本是否变化、必填交通与住宿是否覆盖、地点与时间校验结果，给出 `blocked`、`needs_decision`、`partial` 或 `complete`，并附带缺口与提示列表。模型不能把 `blocked` 宣称为可交付。
+## 修改工作稿
 
 ![工作稿与规划版本管理图](../assets/diagrams/planning/versions.svg)
 
+- **出行条件**　`planning_drafts`　记录需求版本 `requirements_version`。
+
+- **行程**　`plan_revisions`　每次保存追加不可变快照。
+
+- **计划**　`plans`　分别指向当前工作稿与最新报告。
+
+- **研究证据**　`thread_research_records`　同一会话内可以跨任务读取。
+
+模型先通过 `read_working_draft` 读取当前安排，再按需要添加、更新、移动、删除或重排活动，也可以替换指定日期的行程。用户手选的非遗项目不能被擅自替换或删除。
+
+提交时核对 `expected_revision_id` 和 `expected_draft_version`。出现 `PLAN_REVISION_CONFLICT` 或 `PLANNING_DRAFT_CONFLICT` 时需要重新读取，避免覆盖较新的修改。保存结果包含新修订号、尚缺的日期、校验问题和相对本次任务初始行程的变更摘要。
+
+## 研究证据与行程校验
+
+只读工具的查询结果按用户、会话、任务、调用标识、工具和查询去重。写入失败时标记 `not_persisted`，任务仍可继续。`read_thread_research` 支持按索引、摘要、正文和字段读取。
+
+- **时效**　天气记录有效期为 24 小时，路线和交通记录为 7 天。路线状态为 `available` 或 `degraded` 时仍需核实适用范围。等待澄清或不可用的结果不能作为测量依据。
+- **地点**　核对行政区、同名地点、住宿与交通端点。坐标需要来自指定工具且指向唯一地点。地区中心点无法证明到达场馆入口所需的时间。
+- **衔接**　把耗时与实测路线对应，检查跨午夜和下一项的开始时间。班次证据需包含日期、车次和端点。推迟出发后，必须重新判断是否来得及赶车。
+
+服务端根据工作稿、需求版本、交通、住宿和校验问题给出 `delivery_status`。结果分为阻止交付（`blocked`）、等待决定（`needs_decision`）、部分完成（`partial`）和完整（`complete`）。模型不能自行将受阻方案标成可交付。
+
 ## 报告生成与版本
 
-报告任务冻结需求版本与工作稿修订。修改行程后，已有报告继续指向原版本。只改解说时，可以沿用同一份工作稿生成新报告。完整 HTML 存入 MinIO，MySQL 保存任务、版本、对象信息和结构化解说快照。
-
-1. **生成请求**。模型调用 `begin_report_task` 创建报告操作（`purpose` 必填；可执行用途要求非空 `core_requirements`），由 [report_delivery.py](../../orchestration/report/report_delivery.py) 激活：校验工作稿与需求版本、确认没有未消解的编辑失败，再固定目标版本与样式（`professional-handbook` 或 `travel-magazine`）。
-2. **报告阶段约束**。报告任务拥有独立 TaskContract 预算与工具白名单（[report_task_policy.py](../../orchestration/report/report_task_policy.py)）；报告阶段不能修改工作稿或改变目标版本，失败可重试但受操作标识约束。
-3. **生成与保存**。模型调用 `save_travel_report` 提交全文或局部编辑；工具契约要求按 `## 总览`、每日 `### 第 N 天`、`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认` 等章节撰写。服务端解析器硬校验 `## 总览` 非空与 `1..required_days` 的每日解说，其余章节允许为空并继续生成。生成前冻结引用的事实、研究记录版本与坐标证据，局部编辑沿用上一版基线；补查记录或未消解冲突会使结果保持 `needs_decision` 或 `partial`。
-4. **发布**。[report_store.py](../../infrastructure/persistence/report_store.py) 在同一逻辑操作中写入内容对象并推进 `plans.latest_report_id`：HTML 写入 MinIO 后读回字节校验，`artifacts` 记录 `report_version`（每个 Plan 递增）、`operation_id`、样式、模板版本与内容 SHA-256；读取正文时校验大小与哈希。未配置 MinIO 时不发布。
-
 ![攻略报告局部，展示行程概览、日期信息与每日路线](../../../docs/assets/screenshots/planning-report.jpg)
+
+修改行程会产生新的工作稿修订，旧攻略仍指向原修订。只调整解说时，可在同一份工作稿上生成新版攻略。
+
+1. **固定版本**　`begin_report_task` 校验需求和行程版本、未解决的编辑失败及用途 `purpose`。可执行攻略要求非空 `core_requirements`，并固定模板样式（`professional-handbook` 或 `travel-magazine`）。
+2. **编辑章节**　报告任务有独立预算和可用工具，不能同时改动行程。`save_travel_report` 可提交全文或基于上一版局部编辑。总览和每天的解说必须完整，住宿、预算、行前清单和确认项按实际资料填写。
+3. **核实依据**　固定引用的研究记录版本、事实和坐标。仍需补查或存在冲突时，保留待决定或部分完成状态。
+4. **发布与读取**　完整 HTML 上传至 MinIO 并读回校验后，MySQL 保存版本号、操作标识、模板、结构化解说、对象位置及 SHA-256。读取时核对大小与哈希。对象存储不可用时不发布新版。
 
 ![旅行报告生成与交付流程图](../assets/diagrams/planning/report.svg)
 
 ### 查询与下载入口
 
-| 入口 | 用途 |
-| --- | --- |
-| `GET /api/v1/threads/{thread_id}/working-plan` | 读取当前工作稿、需求版本与交付状态 |
-| `GET /api/v1/threads/{thread_id}/report-operations/latest` | 查询最近报告操作及其结果 |
-| `GET /api/v1/plans` | 列出名下每个计划的最新报告；标记报告是否落后于当前工作稿 |
-| `GET /api/v1/plans/{plan_id}/reports` | 查看一个计划的历史报告版本（历史缺失版本标 `legacy_unassessed`） |
-| `GET /api/v1/artifacts/{artifact_id}`、`/content` | 读取报告元数据与 HTML 正文；`?download=1` 以附件下载；响应带安全头与脚本哈希 CSP |
+- 读取当前工作稿、需求版本与交付状态。
+
+  `GET /api/v1/threads/{thread_id}/working-plan`
+
+- 查询最近报告操作及其结果。
+
+  `GET /api/v1/threads/{thread_id}/report-operations/latest`
+
+- 列出名下每个计划的最新报告。标记报告是否落后于当前工作稿。
+
+  `GET /api/v1/plans`
+
+- 查看一个计划的历史报告版本（历史缺失版本标 `legacy_unassessed`）。
+
+  `GET /api/v1/plans/{plan_id}/reports`
+
+- 读取报告元数据与 HTML 正文。`?download=1` 以附件下载。响应带安全头与脚本哈希 CSP。
+
+  `GET /api/v1/artifacts/{artifact_id}`、`/content`
 
 ## 工具与技能
 
-规划会话中实际可用的工具由工具目录按阶段与权限提供，延迟工具需先经发现或技能加载晋升：
+规划会话中实际可用的工具由工具目录按阶段与权限提供，部分工具需先搜索或加载对应技能：
 
 | 类别 | 工具 |
 | --- | --- |
 | 交互与规划 | `ask_user`、`start_planning`、`update_draft`、`get_favorites` |
 | 工作稿 | `read_working_draft`、`replace_itinerary_days`、`add_activities`、`update_activity`、`remove_activities`、`reorder_activities`、`move_activity` |
-| 研究 | `read_thread_research`、`internet_search`、`fetch_webpage`、`lookup_travel_location`、`lookup_travel_weather`、`lookup_travel_route`、`lookup_travel_transit`、`amap_maps_*`（高德 MCP 薄工具） |
+| 研究 | `read_thread_research`、`internet_search`、`fetch_webpage`、`lookup_travel_location`、`lookup_travel_weather`、`lookup_travel_route`、`lookup_travel_transit`、`amap_maps_*`（高德 MCP 工具） |
 | 知识 | `search_heritage_knowledge`、`query_heritage_graph` |
 | 报告 | `begin_report_task`、`save_travel_report` |
 | 运行辅助 | `search_tools`、`load_skill`、`read_spill`、`read_conversation_history`、`read_execution_history` |
 
-对应技能见 [skills/README.md](../../skills/README.md)：`travel-planning` 负责需求落稿与统一活动，`plan-revision` 负责基于最新版本局部修改，`export-preview` 负责攻略生成、保存与报告撰写规格，`heritage-knowledge` 提供非遗事实检索指引；技能按任务组合加载。
-
-## 相关源码
-
-- 工作稿与编辑：[working_draft.py](../../tools/working_draft.py)、[activity_plan.py](../../domain/itinerary/activity_plan.py)、[working_plan.py](../../domain/itinerary/working_plan.py)、[place_identity.py](../../domain/itinerary/place_identity.py)、[route_timing.py](../../domain/itinerary/route_timing.py)
-- 需求与交互：[planning.py](../../domain/planning_draft/planning.py)、[explicit_input.py](../../domain/planning_draft/explicit_input.py)、[time_intent.py](../../domain/planning_draft/time_intent.py)、[planning_interaction.py](../../orchestration/planning_interaction.py)、[requirements_reconcile.py](../../orchestration/requirements_reconcile.py)
-- 研究报告：[report_delivery.py](../../orchestration/report/report_delivery.py)、[report_readiness.py](../../orchestration/report/report_readiness.py)、[report_task_policy.py](../../orchestration/report/report_task_policy.py)、[simplified_report.py](../../orchestration/report/simplified_report.py)、[professional_report.py](../../orchestration/report/professional_report.py)、[magazine_report.py](../../orchestration/report/magazine_report.py)
-- 存储：[plan_store.py](../../infrastructure/persistence/plan_store.py)、[planning_store.py](../../infrastructure/persistence/planning_store.py)、[report_store.py](../../infrastructure/persistence/report_store.py)、[artifact_store.py](../../infrastructure/persistence/artifact_store.py)、[research_store.py](../../infrastructure/persistence/research_store.py)
+[技能目录](../../skills/README.md)按任务组织。`travel-planning` 负责记录需求与安排行程，`plan-revision` 负责基于最新版本局部修改，`export-preview` 负责攻略生成、保存与报告撰写规格，`heritage-knowledge` 提供非遗事实检索指引。技能按任务组合加载。

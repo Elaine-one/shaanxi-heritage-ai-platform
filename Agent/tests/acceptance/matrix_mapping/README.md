@@ -1,40 +1,24 @@
-# 248 矩阵逐条映射（8.0.1 中档）
+# 需求与测试映射
 
-> 2026-11-01。本目录是 `matrix_map.yaml` 的**人工映射层**：机器只统计“源表有没有写
-> 测试起点”，这里补上“这条需求由哪个载体验收、判定是什么、现在什么状态”。
+从[需求编号表](../matrix_map.yaml)取得编号，再按前缀查找对应分组。例如 `QUALITY-01` 属于 `QUALITY.yaml`。每项记录描述验证方法和预期结果，执行结果需要单独核对。
 
-## 文件约定
-
-`matrix_mapping/<GROUP>.yaml`，一组一个文件（并行编写，互不覆盖）：
-
-```yaml
-group: QUALITY
-carrier_default: holdout        # 组级默认载体（可被单条覆盖）
-entries:
-  - id: QUALITY-02
-    carrier: holdout            # holdout | contract | e2e | journey | live | review | architecture | manual
-    target: Agent/tests/acceptance/search_holdout.yaml   # 载体文件（holdout/journey/e2e/contract/live 必填）
-    assertion: top-5 命中 >=22/24，每子类 >=7/8
-    current: missing            # covered（已有且跑过）| partial（有但不完整）| missing（没有）| manual（人工抽检）
-    note: 现有 12 条最小集，需扩到 24 正例
+```text
+matrix_mapping/
+├── API.yaml      # 接口行为
+├── EDIT.yaml     # 编辑已有内容
+├── REPORT.yaml   # 报告生成与交付
+└── QUALITY.yaml  # 结果质量
 ```
 
-## carrier 取值
+## 字段说明
 
-| carrier | 含义 | target 要求 |
-|---|---|---|
-| `contract` | 单测/契约测试（pytest） | 测试文件路径，必须存在 |
-| `e2e` | 浏览器端到端（Playwright） | 测试/脚本文件，必须存在 |
-| `journey` | 真实用户旅程（run_scenario / live_browser） | 文件，必须存在 |
-| `holdout` | 搜索 holdout（自然语言提问判分） | `search_holdout.yaml` |
-| `live` | 真实模型/真实 provider 实测（不可离线复现） | 说明哪个场景名 |
-| `review` | 模型评审（用户视角质量分） | `content_oracle.yaml` 或评审 rubric |
-| `architecture` | 架构门禁（静态断言/装配锁） | 测试文件，必须存在 |
-| `manual` | 只能人工抽检 | 说明抽检方式 |
+- `carrier` 指定验证方式。省略时使用组内的 `carrier_default`。常见方式有自动化测试、完整旅程、固定题集、真实模型和人工评审。
+- `target` 指向测试文件或场景。选择 `contract`、`e2e`、`journey`、`architecture` 时需要可定位的文件。
+- `assertion` 写明用户能观察到的结果或可量化的判定条件。
+- `current` 可填 `covered`、`partial`、`missing`、`manual`，分别表示已有覆盖、部分覆盖、缺失、需要人工检查。标记为 `covered` 时应在 `evidence` 中指出用例、位置或命令。
 
-## 判定纪律
+从仓库根目录执行以下命令，核对需求的编号、分组、状态和证据引用。该命令不执行每条需求对应的测试。
 
-- **不得**把“有测试文件”当成“这条需求被覆盖”：`assertion` 必须写这条需求自己的判定口径；
-- `current=covered` 要求指出具体用例名或行号；
-- 没有载体的写 `carrier: manual` + 原因，不硬凑；
-- 全部 248 条必须出现，一条不漏（校验器会拒绝缺组/缺条）。
+```bash
+python -m Agent.tests.acceptance.matrix_mapping_check
+```

@@ -1,40 +1,47 @@
 # 访客网站
 
-[平台总览](../README.md) · [平台架构](../docs/architecture.md) · [功能与界面导览](../docs/features.md) · [业务接口](../backend/README.md) · [智能助手](../Agent/README.md) · [前端测试](tests/README.md)
-
-访客网站使用 HTML、CSS 和原生 JavaScript。每个页面都有独立入口，名录、地图、社区和个人中心共享登录状态、请求封装与交互组件。页面与截图说明见[功能与界面导览](../docs/features.md)。
+访客可以从名录检索项目，也可以在地图上按地区浏览。两条路径都能打开项目详情。登录后还可以收藏项目、参与论坛、发布作品，或把感兴趣的地点安排进旅行计划。
 
 ![非遗地图页面，左侧项目列表与右侧分布地图](../docs/assets/screenshots/heritage-map.jpg)
 
 ## 本地预览
 
-按照[整站启动步骤](../README.md#快速开始)启动服务后访问 [https://localhost/](https://localhost/)。访客网站由 Nginx 直接提供静态文件，无需 npm 构建。仅调试 Django 时，可通过 [http://127.0.0.1:8000/](http://127.0.0.1:8000/) 访问开发入口。
+网站采用原生 HTML、CSS 和 JavaScript，每个页面都有独立地址，无需构建。
 
-直接打开 HTML 文件无法获得同源 API、用户会话和媒体资源。若页面可以打开却没有项目，先检查名录接口是否返回数据，再检查图片请求。数据库迁移只创建表结构。
+- **整站联调**　按[快速开始](../README.md#快速开始)启动服务，访问 [https://localhost/](https://localhost/)。开发环境直接挂载网站目录，修改静态文件后刷新页面即可。
+- **单独调试**　启动 [Django 开发服务](../backend/README.md#本地开发)，访问 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。调试智能助手还需要运行 Agent。
 
-## 页面与代码
+通过 HTTP 访问才能正常使用同源接口和会话。名录为空时，先检查业务库中是否有项目。地图底图还依赖有效的百度地图密钥和域名配置。
 
-| 场景 | 页面入口 | 相关实现 |
-| --- | --- | --- |
-| 首页与名录 | [首页](index.html)、[非遗名录](pages/non-heritage-list.html) | [首页数据](js/pages/index.js)、[列表筛选](js/pages/non-heritage-list.js) |
-| 地图与详情 | [非遗地图](pages/heritage-map.html)、[项目详情](pages/heritage-detail.html) | [地图、侧栏与详情](js/pages/heritage/) |
-| 资讯与政策 | [资讯](pages/news.html)、[政策](pages/policy.html) | [资讯列表](js/pages/news.js)、[政策列表](js/pages/policy.js) |
-| 社区与创作 | [论坛](pages/forum.html)、[创作中心](pages/creation-center.html) | [论坛交互](js/pages/forum/)、[作品管理](js/pages/user/creation-center.js) |
-| 个人空间 | [个人中心](pages/profile.html) | [个人资料](js/pages/user/profile.js)、[简版规划对话](js/pages/user/compact-planning.js)（保存的计划与攻略在工作台查看） |
-| 智能助手 | [对话工作台](pages/agent-workbench.html) | [悬浮问答](js/components/knowledge-assistant.js)、[工作台](js/pages/agent-workbench.js) |
-| 登录与账号 | [登录](pages/login.html)、[注册](pages/register.html)、[找回密码](pages/forgot-password.html) | 登录弹窗与身份模块共用同一会话接口 |
+## 页面与状态
 
-悬浮问答由 [knowledge-assistant.js](js/components/knowledge-assistant.js) 在首页、名录、项目详情、地图、资讯、政策、论坛、创作中心、用户创作与个人中心等页面注入，匿名可用。
+各页面共享登录状态和请求逻辑。业务请求发往 `/api/`，用户发布的富文本经过过滤后显示。
 
-## 请求与界面状态
+**悬浮问答**出现在名录、详情、地图等页面右下角。访客可以直接追问，点击回答中的编号查看资料来源。最近几轮对话只在当前页面有效。
 
-业务请求经同源 `/api/` 访问 Django。页面脚本负责组织交互，[请求工具](js/core/api.js)和[身份模块](js/core/auth.js)处理共用逻辑。展示用户发布的富文本时，复用[内容过滤工具](js/core/sanitizer.js)。
+**旅行规划**需要登录。个人中心提供简版对话，完整工作台可以同时查看对话、行程时间线和已保存的攻略。工作台通过 `/api/v1/` 接收增量消息，重新打开会话时按消息标识合并历史记录和实时内容。
 
-工作台通过 `/api/v1/` 访问 Agent。[事件流解析](js/shared/sse-stream.js)处理增量消息，[记录合并](js/shared/transcript-merge.js)协调实时输出与重新加载的会话记录。排查刷新后内容重复时，可先检查这两条路径是否使用了相同的消息标识。
+## 目录结构
 
-## 验证
+```text
+frontend/
+├── index.html       # 首页
+├── pages/           # 各功能页面
+├── css/             # 页面与组件样式
+├── js/              # 浏览器端逻辑
+│   ├── pages/       # 页面初始化与交互
+│   ├── components/  # 跨页面复用的组件
+│   ├── api/         # 业务请求
+│   ├── core/        # 会话与请求基础功能
+│   ├── shared/      # 共享逻辑和提示文案
+│   └── utils/       # 辅助函数
+├── lib/             # 第三方前端资源
+└── tests/           # 页面行为测试
+```
 
-使用 Node.js 22，在仓库根目录运行以下命令。更多场景见[测试指南](tests/README.md)。
+## 测试
+
+在仓库根目录使用 Node.js 22 运行[页面测试](tests/README.md)。
 
 ```bash
 node --test frontend/tests/unit/*.test.cjs

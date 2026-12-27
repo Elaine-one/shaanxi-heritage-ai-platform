@@ -1,10 +1,17 @@
-# 冻结回放夹具（8.2.d）
+# 模型与工具回放
 
-- `smoke.jsonl`：2026-11-01 以 `AGENT_REPLAY_MODE=record` 跑**真实用户快速旅程**
-  （知识问答 + 出行意图，含 4 题批量卡）录制的模型/工具边界记录（脱敏后）。
-- 格式：每行一条 JSON，`kind=model|tool`；model 含 `response`（content/tool_calls/
-  usage），tool 含 `name/arguments/result`。
-- 回放：`AGENT_REPLAY_MODE=replay AGENT_REPLAY_PATH=<file>`；模型响应按序回放，
-  **写工具仍真实执行**（运行时三重排除）。已验证：provider 指向死端口时
-  快速旅程 3/3 通过（零真实调用）。
-- 冻结纪律：夹具一经冻结不得为提高通过率而改写响应；需要新场景时新增文件。
+`smoke.jsonl` 是一段脱敏的问答和旅行规划交互。模型响应按记录顺序返回，工具记录保留对应的输入和结果。
+
+```text
+replay/
+├── README.md    # 使用说明
+└── smoke.jsonl  # 固定回放样本
+```
+
+**请使用隔离测试环境。** 保存行程等写操作仍会真实执行。只读工具能否回放取决于运行时允许的范围。
+
+## 使用方式
+
+1. 在支持回放的测试入口设置 `AGENT_REPLAY_MODE=replay`。
+2. 将 `AGENT_REPLAY_PATH` 指向样本文件，保持请求和样本的调用顺序一致。
+3. 比较实际保存的行程和预期结果。新增场景时另存脱敏样本，保留原样本用于回归。

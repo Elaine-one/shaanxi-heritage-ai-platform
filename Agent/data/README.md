@@ -1,51 +1,42 @@
-# Agent 运行数据与恢复
+# Agent 本地数据
 
-[Agent 服务](../README.md) · [配置模板](../.env.example) · [维护命令](../scripts/)
+运行中的任务需要可写的检查点文件。启用资料检索后，还需要本地嵌入模型和已发布的向量索引。仓库只提供这份说明，下图展示按示例配置运行后的布局。
 
-本目录只跟踪说明文件。运行时状态、模型和检索索引由部署环境提供。恢复服务时，先区分可重建的知识资产与只能从备份恢复的用户状态。
-
-| 资产 | 配置 | 恢复条件 |
-| --- | --- | --- |
-| 本地嵌入模型 | `AGENT_DEV_KNOWLEDGE_MODEL_PATH` | 准备与索引匹配的模型版本 |
-| Chroma 索引 | `AGENT_DEV_KNOWLEDGE_PERSIST_DIR` | 需要语料来源、发布记录、嵌入模型与切块配置 |
-| 执行检查点 | `AGENT_CHECKPOINT_DB` | 从一致性备份恢复，业务资料无法还原挂起的对话执行状态 |
-| 个人偏好 | `AGENT_USER_MEMORY_DB` | 如启用本地持久化，需单独备份并限制访问 |
+```text
+Agent/data/
+├── runtime/           # 任务状态
+│   ├── checkpoint.db  # 执行检查点
+│   ├── user-memory.db # 用户偏好
+│   └── spill/         # 长工具结果
+├── models/            # 本地模型
+│   └── bge-small-zh/  # 文本向量模型
+└── knowledge/         # 检索索引
+    └── canonical/     # Chroma索引
+```
 
 ## 本地路径
 
-以下为从仓库根目录运行时的配置示例。Compose 会将本目录挂载到 Agent 容器，具体覆盖项见[服务配置](../../docker/compose.yaml)。
+从仓库根目录启动时，先在 `Agent/.env` 中指定检查点文件。未指定 `AGENT_USER_MEMORY_DB` 时，用户记忆库默认在同一目录。
 
 ```dotenv
 AGENT_CHECKPOINT_DB=Agent/data/runtime/checkpoint.db
+```
+
+**需要按非遗资料回答问题时**，先准备模型、导入语料并发布索引。再同时设置以下三项，把示例语料编号替换为实际发布的编号。仅创建空目录无法提供检索结果。
+
+```dotenv
+AGENT_DEV_PUBLISHED_CORPUS_ID=heritage-public-v1
 AGENT_DEV_KNOWLEDGE_PERSIST_DIR=Agent/data/knowledge/canonical
 AGENT_DEV_KNOWLEDGE_MODEL_PATH=Agent/data/models/bge-small-zh
 ```
 
-启用知识检索还需配置 `AGENT_DEV_PUBLISHED_CORPUS_ID`。先按[维护指南](../README.md#知识查询与人工维护)核对发布状态，再检查对应集合与模型。仅有空目录或安装了依赖，无法提供检索结果。
-
 ## 备份与恢复
 
-- 检查点使用 SQLite。优先采用 SQLite 一致性备份；离线复制前停止写入并核对 WAL 状态，避免遗漏尚未合并到主库的记录。
-- 向量索引可根据原始资料重建。重建前保留旧版本及发布信息，在隔离目录中先验证检索效果。历史归档 `legacy/chromadb` 不得用作新索引目录。
-- Neo4j 图谱独立存储，复制本目录不会备份图谱。图谱的同步与关系核对需要独立的维护权限。
+| 内容 | 处理方式 |
+| --- | --- |
+| 任务进度和用户偏好 | 使用 SQLite 一致性备份。直接复制前停止写入并合并日志 |
+| 检索索引 | 保留原始语料、模型版本和发布记录。在独立目录重建并验证后再切换 |
+| 对话和攻略 | 配套备份 MySQL 与 MinIO，分别保存版本信息和 HTML 正文 |
+| 项目关系 | 独立备份 Neo4j，尤其是人工维护的关系 |
 
-## 私有基础数据包
-
-基础数据包包含清单、项目记录和媒体文件，独立于 Git 管理。使用 [base_data_pack](../scripts/base_data_pack.py) 前先核对目标库和目录。下面的命令只查看帮助。
-
-```bash
-python -m Agent.scripts.base_data_pack --help
-python -m Agent.scripts.index_provenance --help
-```
-
-- 恢复/部署命令（默认 dry-run；显式隔离目标，拒绝 `heritage_db`/`heritage_agent_v1`/当前索引）：
-  - `python -m Agent.scripts.base_data_pack validate --pack-dir <pack>`
-  - `python -m Agent.scripts.base_data_pack restore-media --pack-dir <pack> --target-media-dir <目标backend/media> --apply`（仅复制缺失文件，不覆盖不同内容）
-  - `python -m Agent.scripts.base_data_pack import --pack-dir <pack> --target-database <隔离库> --apply`
-  - `python -m Agent.scripts.base_data_pack rebuild-corpus --pack-dir <pack> --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> --apply`
-  - `python -m Agent.scripts.base_data_pack verify --pack-dir <pack> --target-database <隔离库> --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> [--neo4j-uri bolt://...]`
-  - `python -m Agent.scripts.base_data_pack publish --kb-database <隔离kb库> --chroma-dir <隔离目录> --corpus-id <id> --revision-id <旧ready revision> --apply`（回滚）
-  - 媒体文件按包内 `media/` 相对路径复制到目标 `backend/media/`；不要覆盖现有媒体。
-- 索引溯源（只读，输出到索引目录之外）：
-  `python -m Agent.scripts.index_provenance --persist-dir <索引目录> --collection <集合名> --model-path <BGE模型目录> --output <外部JSON>`
-  记录模型文件 SHA256、维度、500/50 切块参数与语料内容校验和；不修改索引。
+Compose 将本目录挂载给服务容器。离线备份应放在挂载范围之外。项目记录和媒体的[隔离导入流程](../docs/features/knowledge.md#基础数据包与恢复)只用于恢复基础资料，无法恢复用户会话。
