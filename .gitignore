@@ -2,10 +2,8 @@
 .env*
 test.env
 test.env.*
-!test.env.example
 !.env.example
 !**/.env.example
-!**/.env.maintenance.example
 # 集成测试使用的本机数据库配置路径
 Agent/tests/integration/.db_env_file
 
