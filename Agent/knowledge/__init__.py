@@ -3,7 +3,7 @@
 
 包含语料模型、确定性嵌入、向量索引（内存/Chroma）、语料检索器、env 配置
 与语料导入/版本管理。依赖方向：``knowledge → core.contracts`` 单向；与旧
-系统 Chroma（存档于 ``Agent/data/legacy/chromadb``）物理隔离。
+系统 Chroma 的原路径 ``Agent/data/legacy/chromadb`` 保持隔离。
 
 生产可用性：``capability`` 定义显式生产标记；``HashingEmbeddingProvider``
 与 ``InMemoryKnowledgeRetrieval`` 是测试替身，不得进入生产装配；

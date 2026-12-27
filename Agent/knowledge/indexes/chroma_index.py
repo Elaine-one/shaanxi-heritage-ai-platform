@@ -21,7 +21,7 @@ __all__ = ["LEGACY_CHROMA_DIR", "assert_chroma_isolated", "ChromaVectorIndex"]
 #: test_chroma_legacy_isolation 以独立锚比对兜底（不引用本常量）。
 _AGENT_ROOT = Path(__file__).resolve().parents[2]
 
-#: 旧系统 Chroma 的存档目录（唯一隔离基准，不得读取、写入或复用）。
+#: 旧版 Chroma 的保留路径。即使旧库已迁出，也禁止在这里新建索引。
 LEGACY_CHROMA_DIR = _AGENT_ROOT / "data" / "legacy" / "chromadb"
 
 

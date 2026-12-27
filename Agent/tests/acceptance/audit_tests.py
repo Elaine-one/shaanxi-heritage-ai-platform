@@ -115,7 +115,7 @@ def _production_corpus() -> list[str]:
                 except OSError:
                     continue
         for template in (
-            ".env.example", ".env.maintenance.example", ".env", ".env.maintenance",
+            ".env.example", ".env", ".env.maintenance",
         ):
             path = AGENT_ROOT / template
             if path.exists():

@@ -1,30 +1,8 @@
 # -*- coding: utf-8 -*-
-"""旧系统 Chroma 持久库只读结构防护。
+"""旧版 Chroma 仍在原路径时，只检查文件清单与大小。
 
-固化事实（只读防护，绝不写旧库）：
-
-- ``Agent/data/legacy/chromadb`` 是**旧系统**向量持久库（由
- ``Agent/data/chromadb`` 原样归档，字节数不变）——canonical 新版测试
- 与生产代码均不得读取、写入、创建或删除其中任何文件（正式规格 §7.3
- 物理隔离边界；``ChromaVectorIndex`` 构造期已拒绝该路径）；
- 本地存档存在时严格校验（**目录缺失则 skip**）：存档属于本地数据资产，不随
- 公开仓库分发；公开/干净环境没有该目录是预期状态，不应阻塞测试。
-- **已知写入事实（只读排查结论）**：运行
- ``Agent/tests/evaluation/test_memory_evaluation.py::TestL3Stability``
- 的两个用例会经 ``MemoryCoordinator()`` → ``get_vector_store()`` 以
- ``chromadb.PersistentClient`` 打开旧库——每次打开向 ``acquire_write``
- 表追加一行（打开行为的追加写入，非向量数据修改）。因此本防护
- **不固化**内容 SHA-256 与 mtime（会被 evaluation 运行改写，固化会把
- 历史污染误算到当次 canonical 门），只固化：
- 1. 文件名集合（删除/新增旧库文件即 fail）；
- 2. 无 SQLite 残留连接文件（-wal/-shm/-journal）；
- 3. 主库与全库总字节数（打开行为不改变 size；size 变化即提示有人
- 写入了数据页，防护生效）。
-- 隔离规则：canonical 默认回归门为显式目录命令（``pytest Agent/tests/unit
- Agent/tests/api Agent/tests/contract``，不含
- evaluation）；``pytest Agent/tests``（全门）**会**触发上述 evaluation
- 写入——全门运行不属于零触碰口径；如需全门运行，运行前后需另行
- 比对指纹确认无其他写入。
+不创建数据库客户端，避免打开旧库时触发写入。源码仓库不分发旧数据，
+本机已迁出旧库时跳过实物检查。路径隔离测试独立于旧库是否存在。
 """
 
 from __future__ import annotations
