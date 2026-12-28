@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -364,15 +364,20 @@ class TestExplicitRequirementBoundary:
             ))
 
     def test_explicit_relationship_and_date_are_accepted(self):
+        # 原话日期取一周后的动态日期：写死的日历日期会随真实时钟过期，
+        # 过去日期按契约安全降级（见 test_time_intent 冻结用例）。
+        departure = date.today() + timedelta(days=7)
         draft = _make_draft()
         store = FakeDraftStore(draft)
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1",
-            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            fields={"companion_group": "couple",
+                    "plan_date": departure.isoformat()},
             actor_user_id="u1",
             execution_context={
-                "_original_user_input": "2026年12月25日出发",
+                "_original_user_input": (
+                    f"{departure.year}年{departure.month}月{departure.day}日出发"),
                 "_user_input": "我和女朋友一起去",
             },
         ))
@@ -427,7 +432,11 @@ class TestExplicitRequirementBoundary:
         assert plan_date_supported("预算1000-2000元") is False
         assert plan_date_supported("25号出发") is True
         assert plan_date_supported("12/20出发") is True
-        assert plan_date_supported("2026年12月25日出发") is True
+        # 带年份的完整日期用动态未来日：写死的日历日期会随真实时钟过期，
+        # 过期后按契约降级（无候选即 unsupported，不得靠子串漂移撑通过）。
+        departure = date.today() + timedelta(days=7)
+        assert plan_date_supported(
+            f"{departure.year}年{departure.month}月{departure.day}日出发") is True
         # 日期都可以不是对出行方式的回答；明确谈交通的“还没想好”才算。
         assert travel_mode_supported("undecided", "日期都可以") is False
         assert travel_mode_supported("undecided", "交通方式还没想好") is True
@@ -438,16 +447,18 @@ class TestExplicitRequirementBoundary:
         assert travel_mode_supported("self_driving", "不要自驾") is False
 
     def test_resubmitting_confirmed_fields_is_idempotent_across_turns(self):
+        # 日期用动态未来日：写死的日历日期会随真实时钟过期并降级 inferred。
+        departure = (date.today() + timedelta(days=7)).isoformat()
         draft = _make_draft()
         store = FakeDraftStore(draft)
         tool = build_update_draft_tool(lambda: store)
         first = asyncio.run(tool.func(
             draft_id="draft-1",
-            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            fields={"companion_group": "couple", "plan_date": departure},
             actor_user_id="u1",
             execution_context={
-                "_original_user_input": "2026年12月25日和女朋友去延安",
-                "_user_input": "2026年12月25日和女朋友去延安",
+                "_original_user_input": f"{departure}和女朋友去延安",
+                "_user_input": f"{departure}和女朋友去延安",
             },
         ))
         assert first["ok"] is True
@@ -455,7 +466,7 @@ class TestExplicitRequirementBoundary:
         # 下一轮只谈预算，模型把已确认字段原样重发：不应误拒，也不白增版本。
         second = asyncio.run(tool.func(
             draft_id="draft-1",
-            fields={"companion_group": "couple", "plan_date": "2026-12-25"},
+            fields={"companion_group": "couple", "plan_date": departure},
             actor_user_id="u1",
             execution_context={"_user_input": "预算大概3000元"},
         ))
@@ -1163,11 +1174,14 @@ class TestScopedEvidenceIsolation:
 
     def test_negation_in_unrelated_question_does_not_negate_original_field_answer(self):
         from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        # 日期用例取一周后的动态日期：写死的日历日期会随真实时钟过期。
+        departure = (date.today() + timedelta(days=7)).isoformat()
         cases = [
             ("1. 预算大概多少？\n回答：3000\n2. 要订3000元一晚的酒店吗？\n回答：不要3000的",
              "budget_range", "3000"),
-            ("1. 什么时候出发？\n回答：2026-12-25\n2. 要订2026-12-25的酒店吗？\n回答：不要2026-12-25的",
-             "plan_date", "2026-12-25"),
+            (f"1. 什么时候出发？\n回答：{departure}\n2. 要订{departure}的酒店吗？"
+             f"\n回答：不要{departure}的",
+             "plan_date", departure),
             ("1. 玩几天？\n回答：2\n2. 要订2天的酒店吗？\n回答：不要2天的",
              "travel_days", 2),
         ]
