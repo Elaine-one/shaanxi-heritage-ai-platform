@@ -482,8 +482,23 @@ def _collect_date_candidates(
         excluded_dates: frozenset[str] = frozenset(),
         excluded_weekend: bool = False,
 ) -> list[tuple[int, int, int, dict[str, Any]]]:
-    """收集全部未否定日期候选：``(start, priority, end, signal)``。"""
+    """收集全部未否定日期候选：``(start, priority, end, signal)``。
+
+    完整日期表达（ISO、「N年N月N日」）匹配到但判定无效（过去年份、
+    非法日期、被否定、被改口排除）时，遮蔽其匹配区间：与其重叠的弱
+    子串候选（「25日」「12-25」）不得顶替，否则「2026年12月25日出发」
+    在该日期已过时会被静默解析成下个月的 25 日。弱模式排在 ISO/CN
+    之后扫描，此时遮蔽区间已收集完整。
+    """
     candidates: list[tuple[int, int, int, dict[str, Any]]] = []
+    shadowed_spans: list[tuple[int, int]] = []
+
+    def _shadowed(match: re.Match[str]) -> bool:
+        # 用交集而非包含：弱模式（如「12-10出发」）的匹配末端带触发词，
+        # 日期部分落在无效完整日期区间内即视为同一表达的子串。
+        return any(match.start() < end and start < match.end()
+                   for start, end in shadowed_spans)
+
     scanners: tuple[tuple[int, str, re.Pattern[str] | None], ...] = (
         (0, "iso", _ISO_DATE), (1, "cn", _CN_DATE),
         (2, "slash", _SLASH_DATE), (3, "bare_day", _BARE_DAY),
@@ -494,6 +509,8 @@ def _collect_date_candidates(
         if kind == "relative":
             for match in _RELATIVE_PATTERN.finditer(text):
                 if _is_negated(text, match.start(), match.end()):
+                    continue
+                if _shadowed(match):
                     continue
                 offset = _RELATIVE_DAYS.get(match.group(0))
                 if offset is None:
@@ -509,8 +526,12 @@ def _collect_date_candidates(
         for match in pattern.finditer(text):
             signal = _pattern_date_signal(kind, pattern, text, match, today)
             if signal is None or signal.get("start_date") in excluded_dates:
+                if kind in {"iso", "cn"}:
+                    shadowed_spans.append((match.start(), match.end()))
                 continue
             if excluded_weekend and signal.get("kind") == "weekend":
+                continue
+            if priority >= 2 and _shadowed(match):
                 continue
             candidates.append((match.start(), priority, match.end(), signal))
     return candidates

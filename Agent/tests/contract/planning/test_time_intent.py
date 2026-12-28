@@ -147,6 +147,20 @@ class TestFrozenSaturday:
         """「5号」在本月已过期：顺延到下个月（不是明年同月）。"""
         assert _parse("5号出发").start_date == "2027-01-05"
 
+    def test_invalid_full_date_shadows_weaker_substring_candidates(self):
+        """完整日期表达无效时，区间内的弱子串候选不得顶替。
+
+        「2026年12月10日」已过（带过去年份）被判定无效后，若放任
+        「10日」「12-10」等子串候选，会被静默解析成下个月同日（漂移
+        一个月）；正确语义是无候选、降级为未指定。
+        """
+        assert _parse("2026年12月10日出发").kind is TimeIntentKind.UNSPECIFIED
+        assert _parse("2026-12-10出发").start_date is None
+        # 被否定的完整日期同样不得让子串候选捡漏。
+        assert _parse("不要2026年12月25日的").kind is TimeIntentKind.UNSPECIFIED
+        # 弱表达自身未被否定时不受影响。
+        assert _parse("25号出发").start_date == "2026-12-25"
+
     def test_unresolvable_time_expressions_are_not_guessed(self):
         for text in ("想去陕西看非遗，帮我安排一下。", "下个月去玩",
                      "国庆去玩", "过阵子出发"):
