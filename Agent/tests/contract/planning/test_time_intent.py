@@ -192,6 +192,31 @@ class TestFrozenSaturday:
         assert (intent.start_date, intent.end_date) == (
             "2027-12-30", "2028-01-02")
 
+    def test_range_end_bare_day_resolves_in_start_month(self):
+        """终点裸日按**起始月**解释：裸日自身按 today.month 解析，跨月
+        视角下（today=12 月、起点在 1/3 月）会先错放到本月再被顺延规则
+        推到下下个月；正确语义是起始月的日号。"""
+        intent = _parse("2027年1月5日到27日")
+        assert (intent.start_date, intent.end_date) == (
+            "2027-01-05", "2027-01-27")
+        intent = _parse("2027年3月5日到20日")
+        assert (intent.start_date, intent.end_date) == (
+            "2027-03-05", "2027-03-20")
+
+    def test_range_end_slash_keeps_explicit_month(self):
+        """slash 终点带显式月份：沿起点年取该月日，不得丢弃月份按裸日
+        解释（「1月5日到2-10日」= 2月10日，不是 1月10日）。"""
+        intent = _parse("2027年1月5日到2-10日")
+        assert (intent.start_date, intent.end_date) == (
+            "2027-01-05", "2027-02-10")
+        # 显式月份晚于起点月（跨年行程）：沿起点年取 12 月。双基准日
+        # 断言——前置裸日解析在 12 月视角会把 12-25 顺延成次年 1 月
+        # （不再早于起点），slash 分支必须仍按显式月份重解析。
+        for today in (SAT, date(2026, 12, 28)):
+            intent = _parse("2027年1月5日到12-25日", today)
+            assert (intent.start_date, intent.end_date) == (
+                "2027-01-05", "2027-12-25"), today
+
     def test_chinese_numeral_counts_and_qualifiers(self):
         assert _parse("玩二十天").day_count == 20
         assert _parse("玩二十天").day_min is None
@@ -255,6 +280,58 @@ class TestNegatedTargets:
         targets = negated_time_targets("别定26号，也不要三天", SAT)
         assert "2026-12-26" in targets["dates"]
         assert 3 in targets["day_counts"]
+
+    def test_negated_full_date_not_overridden_by_day_substring(self):
+        """带年份完整日期被否定时，区间内「5日」弱子串不得以肯定顶替。
+
+        「5日」距否定词超过否定词窗口，按裸日解析又恰好得到同一日期；
+        若不遮蔽完整日期区间，弱子串的肯定事件会覆盖完整日期的否定
+        事件，否定目标丢失（推断不撤销、跨段否定覆盖失效）。
+        """
+        targets = negated_time_targets("不要2027年1月5日", SAT)
+        assert "2027-01-05" in targets["dates"]
+
+    def test_negated_full_date_overrides_earlier_positive_across_segments(self):
+        """跨段否定：前段肯定「1月5日」、后段否定带年份同日期，最终无意图。"""
+        intent = _parse("1月5日出发\n不要2027年1月5日")
+        assert intent.kind is TimeIntentKind.UNSPECIFIED
+        assert intent.start_date is None
+
+    def test_positive_full_date_keeps_positive_intent(self):
+        """未否定的带年份完整日期不丢失肯定意图（遮蔽不得过度）。"""
+        intent = _parse("2027年1月5日出发")
+        assert intent.kind is TimeIntentKind.ABSOLUTE
+        assert intent.start_date == "2027-01-05"
+
+    def test_reaffirmed_full_date_overrides_negation(self):
+        """先否定后肯定同一完整日期：最后一次极性生效（肯定覆盖否定）。"""
+        targets = negated_time_targets("不要2027-01-05，还是2027-01-05吧", SAT)
+        assert targets["dates"] == frozenset()
+        targets = negated_time_targets("不要2027年3月2日\n2027年3月2日出发", SAT)
+        assert targets["dates"] == frozenset()
+        assert _parse("不要2027年3月2日\n2027年3月2日出发").start_date == "2027-03-02"
+
+    def test_positive_full_date_shields_internal_day_substring(self):
+        """肯定完整日期内部的弱子串不得误清其他日期的否定。
+
+        「2027年3月2日」内部的「2日」按裸日解析成 2027-01-02，若不
+        遮蔽，会以肯定极性覆盖「不要1月2日」的否定目标。
+        """
+        targets = negated_time_targets("不要1月2日，2027年3月2日出发", SAT)
+        assert targets["dates"] == frozenset({"2027-01-02"})
+
+    def test_filtered_full_date_does_not_leak_internal_substring(self):
+        """完整日期被返程语境过滤后，内部弱子串不得以不同取值逃逸。
+
+        「回来2027年3月2日」的完整日期是返程日期；修复前其内部「2日」
+        按裸日解析成 2027-01-02 并逃过返程过滤，出发日被静默解析成
+        完全不同的日期。修复后弱子串被遮蔽；仅剩返程完整日期时按
+        _scan_dates 既有兜底语义返回该日期本身（不再漂移）。
+        """
+        assert _parse("回来2027年3月2日").start_date == "2027-03-02"
+        assert _parse("回来2028-03-02出发").start_date == "2028-03-02"
+        # 返程语境的既有语义不回归：非返程候选优先，正常出发保留。
+        assert _parse("12月26日回来，明天出发").start_date == "2026-12-20"
 
     def test_negated_day_range_collects_bounds(self):
         targets = negated_time_targets("不要3到5天", SAT)

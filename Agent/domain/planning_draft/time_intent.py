@@ -177,6 +177,17 @@ def _is_negated(text: str, start: int, end: int | None = None) -> bool:
     return False
 
 
+def _spans_overlap(match: re.Match[str],
+                   spans: list[tuple[int, int]]) -> bool:
+    """候选匹配区间是否与任一遮蔽区间重叠。
+
+    用交集而非包含：弱模式（如「12-10出发」）的匹配末端带触发词，日期
+    部分落在无效完整日期区间内即视为同一表达的子串。
+    """
+    return any(match.start() < end and start < match.end()
+               for start, end in spans)
+
+
 def match_state(pattern: re.Pattern[str], text: str) -> str:
     """模式在文本中的肯定/否定状态：``positive`` / ``negated`` / ``none``。
 
@@ -409,17 +420,49 @@ def _pattern_date_signal(kind: str, pattern: re.Pattern[str], text: str,
                     end_date = date.fromisoformat(str(end))
                 except ValueError:
                     end_date = None
-                if (end_date is not None and end_date < start
-                        and second.get("kind") in {"bare_day", "slash"}):
-                    # 「12月30日到2日」：终点无月份，按起始月份顺延一个月。
-                    month = start.month + 1
-                    year = start.year
-                    if month > 12:
-                        month, year = 1, year + 1
+                if second.get("kind") == "slash":
+                    # slash 终点带显式月份：无论前置裸日解析把终点放到
+                    # 哪个月（早于或晚于起点），都沿起点年按显式月份重
+                    # 新解析，早于起点则用下一年——不丢弃显式月份（「1
+                    # 月5日到2-10日」= 2月10日，「1月5日到12-25日」=
+                    # 12月25日）。
+                    match2 = _SLASH_DATE.match(rest)
+                    if match2 is not None:
+                        try:
+                            shifted = date(start.year, int(match2.group(1)),
+                                           int(match2.group(2)))
+                        except ValueError:
+                            shifted = None
+                        if shifted is not None and shifted < start:
+                            try:
+                                shifted = date(start.year + 1,
+                                               int(match2.group(1)),
+                                               int(match2.group(2)))
+                            except ValueError:
+                                shifted = None
+                        if shifted is not None:
+                            end = shifted.isoformat()
+                elif (end_date is not None and end_date < start
+                        and second.get("kind") == "bare_day"):
+                    # 裸日终点无月份：先按**起始月**解释日号（「1月
+                    # 5日到27日」= 1月27日；裸日按 today.month 解析，
+                    # 跨月视角会把终点错放到别的月份），解释后仍早于
+                    # 起点才顺延到起始月的下一个月（「12月30日到2日」
+                    # = 1月2日）。
                     try:
-                        shifted = date(year, month, end_date.day)
+                        shifted = date(start.year, start.month,
+                                       end_date.day)
                     except ValueError:
                         shifted = None
+                    if shifted is not None and shifted < start:
+                        month = start.month + 1
+                        year = start.year
+                        if month > 12:
+                            month, year = 1, year + 1
+                        try:
+                            shifted = date(year, month, end_date.day)
+                        except ValueError:
+                            shifted = None
                     if shifted is not None:
                         end = shifted.isoformat()
     if end is not None and hasattr(end, "isoformat"):
@@ -484,21 +527,16 @@ def _collect_date_candidates(
 ) -> list[tuple[int, int, int, dict[str, Any]]]:
     """收集全部未否定日期候选：``(start, priority, end, signal)``。
 
-    完整日期表达（ISO、「N年N月N日」）匹配到但判定无效（过去年份、
-    非法日期、被否定、被改口排除）时，遮蔽其匹配区间：与其重叠的弱
-    子串候选（「25日」「12-25」）不得顶替，否则「2026年12月25日出发」
-    在该日期已过时会被静默解析成下个月的 25 日。弱模式排在 ISO/CN
-    之后扫描，此时遮蔽区间已收集完整。
+    完整日期表达（ISO、「N年N月N日」）一律遮蔽匹配区间：与其重叠的弱
+    子串候选（「25日」「12-25」）不得单独成候选——无效完整日期（过去
+    年份、非法、被否定、被改口排除）若无遮蔽，弱子串会以不同取值顶替
+    （「2026年12月25日出发」被解析成下个月的 25 日）；有效完整日期被
+    返程语境等过滤后，弱子串同样会逃逸胜出（「回来2027年3月2日」）。
+    有效完整日期自身候选保留。弱模式排在 ISO/CN 之后扫描，此时遮蔽
+    区间已收集完整。
     """
     candidates: list[tuple[int, int, int, dict[str, Any]]] = []
     shadowed_spans: list[tuple[int, int]] = []
-
-    def _shadowed(match: re.Match[str]) -> bool:
-        # 用交集而非包含：弱模式（如「12-10出发」）的匹配末端带触发词，
-        # 日期部分落在无效完整日期区间内即视为同一表达的子串。
-        return any(match.start() < end and start < match.end()
-                   for start, end in shadowed_spans)
-
     scanners: tuple[tuple[int, str, re.Pattern[str] | None], ...] = (
         (0, "iso", _ISO_DATE), (1, "cn", _CN_DATE),
         (2, "slash", _SLASH_DATE), (3, "bare_day", _BARE_DAY),
@@ -510,7 +548,7 @@ def _collect_date_candidates(
             for match in _RELATIVE_PATTERN.finditer(text):
                 if _is_negated(text, match.start(), match.end()):
                     continue
-                if _shadowed(match):
+                if _spans_overlap(match, shadowed_spans):
                     continue
                 offset = _RELATIVE_DAYS.get(match.group(0))
                 if offset is None:
@@ -525,13 +563,21 @@ def _collect_date_candidates(
             continue
         for match in pattern.finditer(text):
             signal = _pattern_date_signal(kind, pattern, text, match, today)
-            if signal is None or signal.get("start_date") in excluded_dates:
-                if kind in {"iso", "cn"}:
-                    shadowed_spans.append((match.start(), match.end()))
+            dropped = (signal is None
+                       or signal.get("start_date") in excluded_dates)
+            if kind in {"iso", "cn"}:
+                # 完整日期表达一律遮蔽区间（与 _target_states_single 同一
+                # 语义）：有效候选自身照常入列，内部弱子串（「2日」「03-02
+                # 出发」）不得单独成候选——尤其完整日期被返程语境过滤后，
+                # 内部弱候选会以不同取值逃逸胜出（「回来2027年3月2日」）。
+                shadowed_spans.append((match.start(), match.end()))
+                if dropped:
+                    continue
+            elif dropped:
                 continue
             if excluded_weekend and signal.get("kind") == "weekend":
                 continue
-            if priority >= 2 and _shadowed(match):
+            if priority >= 2 and _spans_overlap(match, shadowed_spans):
                 continue
             candidates.append((match.start(), priority, match.end(), signal))
     return candidates
@@ -753,21 +799,42 @@ _WEEKEND_TOPIC = re.compile(r"(?:周|星期|礼拜)(?:末|[六日天])")
 
 
 def _target_states_single(normalized: str, today: date) -> dict[str, Any]:
-    """单段内每个时间目标的最后极性（True=否定，False=肯定）。"""
+    """单段内每个时间目标的最后极性（True=否定，False=肯定）。
+
+    完整日期表达（ISO/「N年N月N日」）一律遮蔽区间（与
+    :func:`_collect_date_candidates` 同一区间语义）：内部弱子串（「5日」）
+    按裸日解析可能得到任意日期，若不遮蔽，其极性事件会顶替完整日期
+    自身或误清其他日期的否定；完整日期的有效事件（肯定或否定）保留，
+    「后续肯定覆盖先前否定」不受影响。
+    """
     events: list[tuple[int, int, str, Any, bool]] = []
+    shadowed_spans: list[tuple[int, int]] = []
     for kind, pattern in (
         ("iso", _ISO_DATE), ("cn", _CN_DATE), ("slash", _SLASH_DATE),
         ("bare_day", _BARE_DAY), ("weekday", _WEEKDAY),
     ):
         for match in pattern.finditer(normalized):
+            negated = _is_negated(normalized, match.start(), match.end())
             resolved = _resolve_match(kind, match, today)
-            if resolved and resolved[0]:
+            valid = bool(resolved and resolved[0])
+            if kind in {"iso", "cn"}:
+                # 完整日期表达一律遮蔽区间（与 _collect_date_candidates
+                # 同一区间语义）：内部弱子串不得以任何极性单独成事件——
+                # 既防否定完整日期被弱子串的肯定顶替（「不要2027年1月
+                # 5日」的「5日」），也防肯定完整日期的内部子串误清其他
+                # 日期的否定（「2027年3月2日」的「2日」撞「不要1月2日」）。
+                # 有效的完整日期自身事件保留：后续肯定覆盖先前否定。
+                shadowed_spans.append((match.start(), match.end()))
+                if valid:
+                    events.append((match.end(), match.start(), "date",
+                                   resolved[0].isoformat(), negated))
+                continue
+            if valid and not _spans_overlap(match, shadowed_spans):
                 events.append((match.end(), match.start(), "date",
-                               resolved[0].isoformat(),
-                               _is_negated(normalized, match.start(), match.end())))
+                               resolved[0].isoformat(), negated))
     for match in _RELATIVE_PATTERN.finditer(normalized):
         offset = _RELATIVE_DAYS.get(match.group(0))
-        if offset is not None:
+        if offset is not None and not _spans_overlap(match, shadowed_spans):
             events.append((match.end(), match.start(), "date",
                            (today + timedelta(days=offset)).isoformat(),
                            _is_negated(normalized, match.start(), match.end())))

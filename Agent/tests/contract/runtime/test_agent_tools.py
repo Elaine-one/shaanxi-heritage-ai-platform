@@ -1200,6 +1200,18 @@ class TestScopedEvidenceIsolation:
         assert field_evidence_state("companion_count", 2, text) == "explicit"
         assert field_evidence_state("companion_count", 3, text) == "unsupported"
 
+    def test_negated_full_date_stays_negated_not_demoted(self):
+        """带年份完整日期被否定：证据态是 negated（拒绝写入），不得降级。
+
+        「5日」弱子串距否定词超出窗口且按裸日解析得到同一日期，若不
+        遮蔽完整日期区间，否定目标丢失、该值退化为 inferred 可写入。
+        """
+        from Agent.domain.planning_draft.explicit_input import field_evidence_state
+        departure = date.today() + timedelta(days=7)
+        text = f"不要{departure.year}年{departure.month}月{departure.day}日的"
+        assert field_evidence_state(
+            "plan_date", departure.isoformat(), text) == "negated"
+
     def test_time_negation_with_new_days_and_weekend_suggestion(self):
         from Agent.domain.planning_draft.explicit_input import field_evidence_state, parse_evidence_intent
         from datetime import date
