@@ -276,11 +276,11 @@ class TestFieldScope:
 
     def test_action_quote_same_field_scoping(self):
         # withdraw 同样受字段作用域约束。
-        result = _validate(withdraw={"companion_count": "不要3人了"},
+        result = _validate(withdraw={"companion_count": {"quote": "不要3人了", "expected_value": None}},
                            evidence=("不要3人了",),
                            evidence_fields=("special_requests",))
         assert _rejected_reasons(result)["companion_count"] == "quote_field_mismatch"
-        result = _validate(withdraw={"companion_count": "不要3人了"},
+        result = _validate(withdraw={"companion_count": {"quote": "不要3人了", "expected_value": None}},
                            evidence=("3人间", "不要3人了，改两个人"),
                            evidence_fields=("", "companion_count"))
         assert result.withdrawals == ({"field": "companion_count",
@@ -301,7 +301,7 @@ class TestFieldScope:
             {"field": "departure_location", "value": "西安市",
              "source": "user_input"},)
         stale_withdraw = _validate(
-            withdraw={"departure_location": "从西安出发"},
+            withdraw={"departure_location": {"quote": "从西安出发", "expected_value": None}},
             evidence=evidence, evidence_fields=fields)
         assert _rejected_reasons(stale_withdraw)[
             "departure_location"] == "quote_superseded"
@@ -730,7 +730,7 @@ class TestChannelConflicts:
         result = _validate(
             {"plan_date": {"value": "2026-12-25", "quote": "12月25日",
                            "kind": "month_day"}},
-            withdraw={"plan_date": "12月25日"},
+            withdraw={"plan_date": {"quote": "12月25日", "expected_value": None}},
         )
         assert _rejected_reasons(result)["plan_date"] == "conflicting_claim"
         assert len(result.rejected) == 1
@@ -739,14 +739,14 @@ class TestChannelConflicts:
     def test_fields_and_defer_same_field(self):
         result = _validate(
             {"departure_location": {"value": "西安", "quote": "从西安出发"}},
-            defer={"departure_location": "从西安出发"},
+            defer={"departure_location": {"quote": "从西安出发", "expected_value": None}},
         )
         assert _rejected_reasons(result)["departure_location"] == "conflicting_claim"
 
     def test_withdraw_and_defer_same_field(self):
         result = _validate(
-            withdraw={"departure_location": "出发地先不要了"},
-            defer={"departure_location": "出发地先不定"},
+            withdraw={"departure_location": {"quote": "出发地先不要了", "expected_value": None}},
+            defer={"departure_location": {"quote": "出发地先不定", "expected_value": "西安"}},
         )
         assert _rejected_reasons(result)["departure_location"] == "conflicting_claim"
         assert result.withdrawals == () and result.deferrals == ()
@@ -756,14 +756,15 @@ class TestChannelConflicts:
 
 class TestWithdrawAndDefer:
     def test_withdraw_requires_quote_hit(self):
-        result = _validate(withdraw={"plan_date": "日期作废"}, evidence=("12月25日出发",))
+        result = _validate(withdraw={"plan_date": {"quote": "日期作废", "expected_value": None}},
+                           evidence=("12月25日出发",))
         assert _rejected_reasons(result)["plan_date"] == "quote_not_found"
         assert result.withdrawals == ()
 
     def test_withdraw_with_quote_hit(self):
         current = PlanningRequirements(
             {"plan_date": {"value": "2026-12-25", "source": "user_input"}})
-        result = _validate(withdraw={"plan_date": "日期先不要了"},
+        result = _validate(withdraw={"plan_date": {"quote": "日期先不要了", "expected_value": "2026-12-25"}},
                            evidence=("12月25日出发", "日期先不要了，再想想"),
                            current=current)
         assert result.withdrawals == ({"field": "plan_date", "evidence_index": 1},)
@@ -773,14 +774,14 @@ class TestWithdrawAndDefer:
         # 撤销本身即否定语义：不套否定守卫（「不要12月25日了」是合法撤回）。
         current = PlanningRequirements(
             {"plan_date": {"value": "2026-12-25", "source": "user_input"}})
-        result = _validate(withdraw={"plan_date": "不要12月25日了"},
+        result = _validate(withdraw={"plan_date": {"quote": "不要12月25日了", "expected_value": "2026-12-25"}},
                            evidence=("不要12月25日了，再看看",), current=current)
         assert result.withdrawals and result.rejected == ()
 
     def test_withdraw_applied_clears_any_source(self):
         current = PlanningRequirements({
             "plan_date": {"value": "2026-12-25", "source": "default"}})
-        result = _validate(withdraw={"plan_date": "日期先不要了"},
+        result = _validate(withdraw={"plan_date": {"quote": "日期先不要了", "expected_value": "2026-12-25"}},
                            evidence=("日期先不要了",), current=current)
         (action,) = result.withdrawals
         cleared = current.with_field_cleared(action["field"])
@@ -788,14 +789,14 @@ class TestWithdrawAndDefer:
         assert "plan_date" not in cleared.as_storage_dict()
 
     def test_defer_requires_quote_hit(self):
-        result = _validate(defer={"departure_location": "先不定出发地"},
+        result = _validate(defer={"departure_location": {"quote": "先不定出发地", "expected_value": None}},
                            evidence=("12月25日出发",))
         assert _rejected_reasons(result)["departure_location"] == "quote_not_found"
 
     def test_defer_with_quote_hit_and_application(self):
         current = PlanningRequirements(
             {"departure_location": {"value": "西安", "source": "user_input"}})
-        result = _validate(defer={"departure_location": "出发地先不定"},
+        result = _validate(defer={"departure_location": {"quote": "出发地先不定", "expected_value": "西安"}},
                            evidence=("出发地先不定，先规划每天玩什么",),
                            current=current)
         assert result.deferrals == ({"field": "departure_location",
@@ -804,54 +805,45 @@ class TestWithdrawAndDefer:
         assert deferred.deferred == frozenset({"departure_location"})
         assert deferred.value_of("departure_location") is None
 
-    def test_unrelated_quote_cannot_withdraw_or_defer_wrong_field(self):
-        current = PlanningRequirements(
-            {"plan_date": {"value": "2026-12-25", "source": "user_input"}})
-        withdrawn = _validate(
-            withdraw={"plan_date": "预算3000不要了"},
-            evidence=("预算3000不要了",), current=current)
-        assert _rejected_reasons(withdrawn)["plan_date"] == "quote_not_relevant"
-        assert withdrawn.withdrawals == ()
-        deferred = _validate(
-            defer={"plan_date": "出发地先不定"},
-            evidence=("出发地先不定",))
-        assert _rejected_reasons(deferred)["plan_date"] == "quote_not_relevant"
-        assert deferred.deferrals == ()
-        for field, quote, current_entries in (
-            ("special_requests", "预算要求3000不要了", {}),
-            ("interests", "主题酒店不要了", {}),
-        ):
-            wrong = _validate(
-                withdraw={field: quote}, evidence=(quote,),
-                current=PlanningRequirements(current_entries))
-            assert _rejected_reasons(wrong)[field] == "quote_not_relevant"
-            assert wrong.withdrawals == ()
+    @pytest.mark.parametrize("action", ["withdraw", "defer"])
+    def test_action_requires_bound_evidence_and_current_target(self, action):
+        current = PlanningRequirements({
+            "departure_location": {"value": "西安", "source": "user_input"},
+            "plan_date": {"value": "2026-12-25", "source": "user_input"}})
 
-    @pytest.mark.parametrize("action,field,quote", [
-        ("withdraw", "plan_date", "日期先不要了"),
-        ("withdraw", "plan_date", "25号不要了"),
-        ("withdraw", "travel_days", "九天不要了"),
-        ("withdraw", "travel_mode", "自驾不要了"),
-        ("withdraw", "budget_range", "3000元不要了"),
-        ("withdraw", "interests", "摄影不要了"),
-        ("withdraw", "departure_location", "从西安出发不要了"),
-        ("defer", "plan_date", "日期先别定"),
-        ("defer", "budget_range", "预算先不用管了"),
-        ("defer", "departure_location", "出发地先不定"),
-    ])
-    def test_action_quote_field_relevance_supported(self, action, field, quote):
-        current = PlanningRequirements(
-            {"plan_date": {"value": "2026-12-25", "source": "user_input"},
-             "travel_days": {"value": 5, "source": "user_input"},
-             "travel_mode": {"value": "self_driving", "source": "user_input"},
-             "interests": {"value": ("photography",), "source": "user_input"},
-             "budget_range": {"value": "3000元", "source": "user_input"},
-             "departure_location": {"value": "西安", "source": "user_input"}})
-        result = _validate(**{action: {field: quote}}, evidence=(quote,),
-                           current=current)
-        actions = result.withdrawals if action == "withdraw" else result.deferrals
-        assert actions == ({"field": field, "evidence_index": 0},)
-        assert result.rejected == ()
+        def submit(text, claim, binding=""):
+            return _validate(evidence=(text,), evidence_fields=(binding,), current=current,
+                             **{action: {"departure_location": claim}})
+
+        text = "先不定从哪里走" if action == "defer" else "之前说从哪儿走的那条作废"
+        claim = {"quote": text, "expected_value": "西安"}
+        valid = submit(text, claim)
+        applied = valid.withdrawals if action == "withdraw" else valid.deferrals
+        assert applied == ({"field": "departure_location", "evidence_index": 0},)
+        assert not valid.rejected
+
+        for result, reason in (
+            (submit("出发日期先不定", "出发日期先不定"), "invalid_action"),
+            (submit(text, {"quote": text}), "invalid_action"),
+            (submit(text, claim, "plan_date"), "quote_field_mismatch"),
+            (submit("出发日期先不定", dict(claim, quote="出发日期先不定",
+                                       expected_value="2026-12-25")), "action_target_changed"),
+            (submit(text, dict(claim, expected_value=None)), "action_target_changed"),
+            (submit(text, dict(claim, quote="西安")), "quote_not_found"),
+        ):
+            assert _rejected_reasons(result)["departure_location"] == reason
+            assert not result.withdrawals and not result.deferrals
+
+    def test_batch_actions_compare_each_target_independently(self):
+        current = PlanningRequirements({
+            "travel_days": {"value": 4, "source": "choice_card"},
+            "interests": {"value": ("photography",), "source": "choice_card"}})
+        result = _validate(
+            withdraw={"travel_days": {"quote": "原来的时长作废", "expected_value": 3},
+                      "interests": {"quote": "拍照取消", "expected_value": ["photography"]}},
+            evidence=("原来的时长作废，拍照取消",), current=current)
+        assert _rejected_reasons(result) == {"travel_days": "action_target_changed"}
+        assert result.withdrawals == ({"field": "interests", "evidence_index": 0},)
 
     def test_deferred_field_blocks_inferred_writes(self):
         current = PlanningRequirements(
@@ -951,11 +943,12 @@ class TestAssumptions:
 
     def test_assumption_conflicting_with_same_batch_withdraw_rejected(self):
         result = _validate(
-            {}, withdraw={"departure_location": "出发地先不定"},
+            {}, withdraw={"departure_location": {"quote": "出发地先不定", "expected_value": None}},
             assumptions={"departure_location": {"value": "西安"}},
             evidence=("出发地先不定",),
         )
         assert _rejected_reasons(result)["departure_location"] == "conflicting_claim"
+        assert result.withdrawals == ({"field": "departure_location", "evidence_index": 0},)
 
     def test_assumption_records_low_source_with_audit_basis(self):
         result = _validate(

@@ -47,7 +47,6 @@ __all__ = [
     "TravelPlanningCoordinator",
     "REQUIRED_FIELD_NAMES",
     "FIELD_LABELS",
-    "FIELD_SHORT_LABELS",
     "FIELD_SOURCE_BASES",
     "INTEREST_LABELS",
     "HERITAGE_ID_PATTERN",
@@ -134,23 +133,6 @@ FIELD_LABELS: Mapping[str, str] = {
     "heritage_interests": "具体非遗项目兴趣",
     "special_requests": "特殊限制",
     "plan_date": "出发日期",
-}
-
-#: 受控字段的规范短名/别名（领域协议词汇，用于动作 quote 的字段归属校验；
-#: 与 FIELD_LABELS 同属受控字段身份，不是开放语义同义词表）。
-FIELD_SHORT_LABELS: Mapping[str, tuple[str, ...]] = {
-    "departure_location": ("出发地", "出发"),
-    "travel_days": ("天数",),
-    "travel_mode": ("出行方式", "交通方式"),
-    "budget_range": ("预算",),
-    "companion_group": ("同行人群",),
-    "budget_tier": ("预算档位",),
-    "companion_count": ("人数",),
-    "pace": ("节奏",),
-    "interests": ("兴趣",),
-    "heritage_interests": ("非遗项目",),
-    "special_requests": ("特殊", "忌口"),
-    "plan_date": ("日期",),
 }
 
 #: budget_range 的受控「暂不确定」说法（ask_user 提示词约定值）。

@@ -342,7 +342,7 @@ def test_non_verified_sources_do_not_write_special_memory():
         assert await memory.get_facts("u1") == []
         deferred = await tool.func(
             draft_id="draft-1", fields={},
-            defer={"special_requests": "特殊要求先不定"},
+            defer={"special_requests": {"quote": "特殊要求先不定", "expected_value": "不安排购物"}},
             actor_user_id="u1",
             execution_context=_ask_context("特殊要求先不定", "ix-defer"),
         )
@@ -350,7 +350,7 @@ def test_non_verified_sources_do_not_write_special_memory():
         assert deferred["deferred"] == ["special_requests"]
         withdrawn = await tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"special_requests": "特殊要求不要了"},
+            withdraw={"special_requests": {"quote": "特殊要求不要了", "expected_value": None}},
             actor_user_id="u1",
             execution_context=_ask_context("特殊要求不要了", "ix-withdraw"),
         )
@@ -445,9 +445,13 @@ def test_memory_uses_only_the_selected_bounded_answer_and_preserves_existing_fac
         latest, = await memory.get_facts("u1")
         assert latest.source_interaction_id == "other"
         for action in ("defer", "withdraw"):
-            await tool.func(draft_id="draft-1", fields={}, actor_user_id="u1",
-                thread_id="th-a", execution_context=_ask_context("特殊要求先不定", action),
-                **{action: {"special_requests": "特殊要求先不定"}})
+            text = "特殊要求先不定" if action == "defer" else "撤销暂置"
+            result = await tool.func(
+                draft_id="draft-1", fields={}, actor_user_id="u1",
+                thread_id="th-a", execution_context=_ask_context(text, action),
+                **{action: {"special_requests": {
+                    "quote": text, "expected_value": "一直不吃辣" if action == "defer" else None}}})
+            assert result["changed"] and not result.get("rejected")
             assert await memory.get_facts("u1") == [latest]
     asyncio.run(run())
 

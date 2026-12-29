@@ -229,7 +229,7 @@ async def test_empty_field_defer_and_withdraw_keep_itinerary_synced(composition)
         out = await tool.func(
             draft_id=store.draft.draft_id, fields={}, actor_user_id=ACTOR,
             execution_context={"_user_input": quote},
-            **{action: {"budget_range": quote}},
+            **{action: {"budget_range": {"quote": quote, "expected_value": None}}},
         )
         assert out["ok"] and out["changed"]
         sync = out["working_plan_sync"]

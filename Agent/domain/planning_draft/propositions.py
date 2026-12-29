@@ -39,10 +39,9 @@ needs_confirmation / withdraw 与 defer 动作 / provenance）。
 移出 deferred）；``defer`` → :attr:`ProposalResult.deferrals`（上层调
 ``with_deferred``：清条目 + 暂置，inferred/default 不得再写入）；显式
 写入（user_input/choice_card）自动移出 deferred（``with_update`` 不变量）。
-withdraw/defer 的 quote 走同一存在性校验，但**不套否定守卫**——撤销/
-暂置本身即否定语义（「日期先不要了」类引用若再套守卫必然自拒）。非 Ask
-同字段绑定的动作 quote 还须表达目标字段（受控字段名/短名，或时间字段的
-封闭时间表达式），防止模型误配字段时静默清除错字段。
+withdraw/defer 按目标字段提交原话与预期旧值。模型解释动作与归属，
+服务端验证证据、题目绑定、先后顺序和目标状态。动作本身不走正向写入的
+否定守卫。
 
 冲突与推断：同字段同时出现于 fields/withdraw/defer → 整字段拒绝
 ``conflicting_claim``。``assumptions``（模型显式推断，无 quote 要求）落
@@ -68,11 +67,8 @@ from typing import Any, Mapping, Sequence
 from Agent.core.contracts.clock import BEIJING_TZ
 from Agent.core.contracts.immutable import freeze_immutable_value
 from Agent.domain.planning_draft.planning import (
-    FIELD_CHOICE_OPTIONS,
     FIELD_LABELS,
-    FIELD_SHORT_LABELS,
     FIELD_SOURCE_BASES,
-    INTEREST_LABELS,
     FieldSpecError,
     PlanningRequirements,
     resolve_field_answer,
@@ -124,18 +120,6 @@ _BARE_QUANTITY_QUOTE = re.compile(r"(?:\d{1,2}|[一二两三四五六七八九�
 _LEADING_NEGATION_ALLOWED_FIELDS: frozenset[str] = frozenset(
     {"special_requests", "pace"})
 
-#: withdraw/defer 动作 quote 的时间字段表达检测（确定性封闭时间表达式）。
-_ACTION_TIME_KINDS: Mapping[str, tuple[str, ...]] = {
-    "plan_date": (
-        "iso_date", "ymd", "month_day", "bare_day", "relative_day",
-        "weekday", "weekend", "month_name", "month_relative", "month_end",
-        "holiday", "date_range", "month_span",
-    ),
-    "travel_days": ("day_count", "day_range", "relative_offset"),
-}
-
-
-# ── 证据归一与守卫 ───────────────────────────────────────────────────────
 
 def normalize_evidence_text(text: str) -> str:
     """证据与 quote 的统一归一域：NFKC 全半角折叠 + 删除全部空白。
@@ -241,7 +225,8 @@ class ProposalResult:
       reason 为封闭词表（quote_not_found/quote_field_mismatch/
       quote_superseded/quote_not_relevant/quote_needs_context/negated_claim/
       ambiguous_quote/invalid_expression/value_mismatch/conflicting_claim/
-      assumption_conflict/deferred_locked/invalid_value/invalid_field），
+      assumption_conflict/deferred_locked/invalid_value/invalid_field/
+      invalid_action/action_target_changed/answer_mismatch/stale_confirmation），
       ``value_mismatch`` 附 ``server_value`` 供自纠；
     - ``needs_confirmation``：``{field, candidates, reason?}``，模糊/顺延/
       区间形态，不写入，模型应 ask_user 或显式确认；无候选时附可行动
@@ -546,62 +531,16 @@ def _candidates(computed: ComputeResult) -> list[Any]:
     return [computed.value]
 
 
-def _current_value_terms(field: str, value: Any) -> tuple[str, ...]:
-    """当前字段值的受控文本形态（值本身、枚举标签、兴趣标签）用于动作引用。"""
-    terms: list[str] = []
-    values = value if isinstance(value, (list, tuple)) else (value,)
-    for item in values:
-        if isinstance(item, str) and item:
-            terms.append(item)
-    if isinstance(value, str) and field in FIELD_CHOICE_OPTIONS:
-        for controlled, label in FIELD_CHOICE_OPTIONS[field]:
-            if controlled == value:
-                terms.append(label)
-    if field == "interests":
-        for item in values:
-            label = INTEREST_LABELS.get(str(item))
-            if label:
-                terms.append(label)
-    return tuple(dict.fromkeys(
-        normalize_evidence_text(term) for term in terms if term))
-
-
-def _action_quote_relevant(field: str, normalized_quote: str,
-                           today: date,
-                           current: PlanningRequirements | None = None) -> bool:
-    """撤销/暂置 quote 是否表达目标字段（受控字段名/封闭时间表达/当前值）。
-
-    这是破坏性动作的确定性字段归属约束，不是开放语义分类：非时间字段
-    只认规范字段名/短名；时间字段另认可解析的封闭时间表达；当前字段
-    值（如「自驾」「3000元」）也构成该字段的直接引用。
-    """
-    terms = (FIELD_LABELS.get(field, ""),
-             *FIELD_SHORT_LABELS.get(field, ()))
-    if any(term and term in normalized_quote for term in terms):
-        return True
-    if current is not None:
-        value = current.value_of(field)
-        for term in _current_value_terms(field, value):
-            if term and term in normalized_quote:
-                return True
-    for kind in _ACTION_TIME_KINDS.get(field, ()):
-        computed = compute({"kind": kind, "quote": normalized_quote}, today,
-                           field=field)
-        if computed.ok:
-            return True
-    return False
-
-
 def _verify_actions(action: str, mapping: Mapping[str, Any], *,
                     conflicts: Mapping[str, Any],
                     normalized_evidence: list[str], bound: Sequence[str],
-                    today: date, evidence: Sequence[str],
+                    evidence: Sequence[str],
                     records: Sequence[Mapping[str, Any]], current: PlanningRequirements,
                     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """withdraw/defer quote 校验（存在性、字段作用域与字段相关性）。"""
+    """核对模型所指的草稿状态，避免用旧判断清除新值。"""
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
-    for raw_field, quote in mapping.items():
+    for raw_field, claim in mapping.items():
         field = str(raw_field)
         if field in conflicts:
             rejected.append(_reject(
@@ -613,7 +552,12 @@ def _verify_actions(action: str, mapping: Mapping[str, Any], *,
             rejected.append(_reject(field, "invalid_field",
                                     f"未知字段: {field}"))
             continue
-        valid_quote = _validate_quote_structure(field, quote)
+        if not isinstance(claim, Mapping) or set(claim) != {"quote", "expected_value"}:
+            rejected.append(_reject(
+                field, "invalid_action", f"{action} 需要原话 quote 和目标字段的当前值 "
+                "expected_value，未设置时填 null"))
+            continue
+        valid_quote = _validate_quote_structure(field, claim["quote"])
         if valid_quote is None:
             rejected.append(_reject(
                 field, "quote_not_found",
@@ -638,8 +582,8 @@ def _verify_actions(action: str, mapping: Mapping[str, Any], *,
             continue
         latest_index = compatible[-1][0]
         bound_hit = latest_index < len(bound) and bound[latest_index] == field
-        if bound_hit and _bound_answer(
-                field, records[latest_index] if records else {}, evidence[latest_index])[0]:
+        record = records[latest_index] if records else {}
+        if bound_hit and _bound_answer(field, record, evidence[latest_index])[0]:
             rejected.append(_reject(
                 field, "answer_mismatch", "该回答已确定字段值，不能用它撤回或暂置。"
                 "保留原答案，如有变更请引用新原话"))
@@ -649,17 +593,34 @@ def _verify_actions(action: str, mapping: Mapping[str, Any], *,
             rejected.append(_reject(field, "quote_needs_context",
                                     "裸数字不能证明要清除哪个时间字段，请引用完整原话"))
             continue
-        if not bound_hit and not _action_quote_relevant(
-                field, normalized_quote, today, current):
+        actual = current.value_of(field)
+        # 用户发言后可能又修改了时间条件，模型看到的新值不能替代原话的参照。
+        anchor = record.get("anchor") or {}
+        if field in anchor and anchor[field] != actual:
             rejected.append(_reject(
-                field, "quote_not_relevant",
-                f"{action} 的 quote 未表达{FIELD_LABELS[field]}；"
-                "请引用包含该字段名或该字段时间表达的原话片段，"
-                "批量操作请分别引用包含各字段的原话"))
+                field, "action_target_changed", "原话所指条件已变化，不能用旧原话"
+                "清除新值。请保留当前条件，只有用户重新提出变更时才操作",
+                current_value=actual))
             continue
-        # 撤销/暂置本身即否定语义：不套否定守卫（「日期先不要了」类
-        # 引用是合法撤销证据）。
-        accepted.append({"field": field, "evidence_index": compatible[-1][0]})
+        # 摘要中的枚举标签、拼接后的项目名不能无损还原为受控值。
+        # 校验失败时只返回该目标的值，便于模型核对，不自动替换后执行。
+        expected = claim["expected_value"]
+        if expected is not None:
+            try:
+                expected = _checked_value(field, expected)
+            except FieldSpecError:
+                rejected.append(_reject(
+                    field, "invalid_value", "expected_value 必须是该字段的有效值，"
+                    "请核对 current_value 和用户所指条件，未设置时填 null",
+                    current_value=actual))
+                continue
+        if expected != actual:
+            rejected.append(_reject(
+                field, "action_target_changed", "该字段当前状态与预期不符，未作修改。"
+                "请核对 current_value 和用户所指的条件，不要直接重试",
+                current_value=actual))
+            continue
+        accepted.append({"field": field, "evidence_index": latest_index})
     return accepted, rejected
 
 
@@ -765,7 +726,7 @@ def validate_field_updates(
       处理（不收紧既有调用方）；
     - ``fields``：受控字段 → 命题对象 ``{value, quote, kind?}``；时间字段
       （plan_date/travel_days）kind 必填且 ∈ TIME_KINDS；
-    - ``withdraw``/``defer``：受控字段 → quote（撤销/暂置动作）；
+    - ``withdraw``/``defer``：受控字段 → ``{quote, expected_value}``（撤销/暂置动作）；
     - ``assumptions``：受控字段 → ``{value, basis?}``（inferred）；与同批
       明确操作/用户既有明确值/暂置状态冲突时显式拒绝
       （``conflicting_claim``/``assumption_conflict``/``deferred_locked``）；
@@ -818,12 +779,12 @@ def validate_field_updates(
         draft_updated_at=draft_updated_at, applied_offsets=applied_offsets or {})
     withdrawals, action_rejected = _verify_actions(
         "withdraw", withdraw_map, conflicts=conflicts,
-        normalized_evidence=normalized_evidence, bound=bound, today=today,
+        normalized_evidence=normalized_evidence, bound=bound,
         evidence=evidence, records=evidence_records, current=current)
     rejected.extend(action_rejected)
     deferrals, action_rejected = _verify_actions(
         "defer", defer_map, conflicts=conflicts,
-        normalized_evidence=normalized_evidence, bound=bound, today=today,
+        normalized_evidence=normalized_evidence, bound=bound,
         evidence=evidence, records=evidence_records, current=current)
     rejected.extend(action_rejected)
 

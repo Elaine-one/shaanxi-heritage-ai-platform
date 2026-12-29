@@ -10,7 +10,7 @@
   （``negated_claim``，撤销走 ``withdraw``）；
 - 验证失败的字段**不写任何来源**（不静默降级），回执逐字段给出
   ``rejected``/``needs_confirmation`` 与自纠 ``next_step``；
-- ``withdraw``/``defer``：用户显式撤销/暂置（quote 命中后生效）；
+- ``withdraw``/``defer``：用户显式撤销/暂置（原话与预期旧值均须核对）；
 - ``assumptions``：模型显式推断 → ``inferred``；
 - 结构性约束：owner 边界、乐观并发、缺身份/存储未就绪、
   ``confirm_itinerary`` 单独调用；
@@ -23,6 +23,7 @@ import asyncio
 from datetime import date, timedelta
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from Agent.tools.agent_tools import (
     ASK_USER_TOOL_NAME,
@@ -303,7 +304,7 @@ class TestPropositionVerification:
         assert req.source_of("plan_date") == "user_input"
 
     def test_negated_claim_rejected_and_withdraw_succeeds(self):
-        """紧邻否定的引用不作为正向断言；撤销走 withdraw（quote 命中）。"""
+        """紧邻否定的引用不作为正向断言；撤销须引用原话并指明旧值。"""
         draft = TravelPlanningCoordinator.apply_updates(_make_draft(), [
             {"field": "plan_date", "value": "2026-12-26",
              "source": "inferred", "basis": "weekend_range"}])
@@ -320,10 +321,10 @@ class TestPropositionVerification:
         assert rejected["plan_date"]["reason"] == "negated_claim"
         assert "withdraw" in out["next_step"]
         assert store._draft.requirements.value_of("plan_date") == "2026-12-26"
-        # 撤销：withdraw quote 命中原话 → 条目移除（任意 source 可清）。
+        # 原话和旧值均匹配，撤销已记录的日期。
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"plan_date": "不要周末了"},
+            withdraw={"plan_date": {"quote": "不要周末了", "expected_value": "2026-12-26"}},
             actor_user_id="u1",
             execution_context={"_user_input": "不要周末了", "_today": "2026-12-19"},
         ))
@@ -405,7 +406,7 @@ class TestPropositionVerification:
         out = asyncio.run(tool.func(
             draft_id="draft-1",
             fields={"travel_mode": proposition("self_driving", "自驾去")},
-            withdraw={"travel_mode": "自驾去"},
+            withdraw={"travel_mode": {"quote": "自驾去", "expected_value": None}},
             actor_user_id="u1",
             execution_context={"_user_input": "自驾去，不要自驾了"},
         ))
@@ -439,7 +440,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"travel_days": "天数先不要了"},
+            withdraw={"travel_days": {"quote": "天数先不要了", "expected_value": 5}},
             actor_user_id="u1",
             execution_context={"_user_input": "天数先不要了，其他再说"},
         ))
@@ -456,7 +457,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"travel_days": "天数不要了"},
+            withdraw={"travel_days": {"quote": "天数不要了", "expected_value": 5}},
             actor_user_id="u1",
             execution_context={"_user_input": "天数不要了，重新想"},
         ))
@@ -472,7 +473,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"travel_days": "不想去了"},
+            withdraw={"travel_days": {"quote": "不想去了", "expected_value": 5}},
             actor_user_id="u1",
             execution_context={"_user_input": "再帮我看看别的路线"},
         ))
@@ -481,13 +482,55 @@ class TestWithdrawDeferLifecycle:
         assert store._draft.requirements.value_of("travel_days") == 5
         assert store._draft.version == 2
 
+    @pytest.mark.parametrize("action", ["withdraw", "defer"])
+    def test_stale_action_preserves_draft_and_returns_exact_target(self, action):
+        draft = TravelPlanningCoordinator.apply_updates(_make_draft(), [
+            {"field": "heritage_interests", "value": ["甲、乙"], "source": "user_input"}])
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        text = "之前指定的项目先取消"
+        out = asyncio.run(tool.func(
+            draft_id="draft-1", fields={}, actor_user_id="u1",
+            execution_context={"_user_input": text},
+            **{action: {"heritage_interests": {"quote": text, "expected_value": ["甲", "乙"]}}},
+        ))
+        assert not out["changed"] and store._draft is draft
+        assert not out.get("withdrawn") and not out.get("deferred")
+        rejected, = out["rejected"]
+        assert rejected["reason"] == "action_target_changed"
+        assert list(rejected["current_value"]) == ["甲、乙"]
+        assert out["next_step"]
+
+    @pytest.mark.parametrize("action", ["withdraw", "defer"])
+    def test_previous_action_cannot_clear_new_duration(self, action):
+        draft = TravelPlanningCoordinator.apply_updates(_make_draft(), [
+            {"field": "travel_days", "value": 5, "source": "user_input"}])
+        store = FakeDraftStore(draft)
+        tool = build_update_draft_tool(lambda: store)
+        text = "原先的时长先取消"
+
+        def submit(days):
+            record = {"kind": "message", "text": text, "anchor": {"travel_days": days}}
+            return asyncio.run(tool.func(
+                draft_id="draft-1", fields={}, actor_user_id="u1",
+                execution_context={"_user_evidence": [record]},
+                **{action: {"travel_days": {"quote": text, "expected_value": 5}}},
+            ))
+
+        stale = submit(3)
+        assert not stale["changed"] and store._draft is draft
+        assert _rejected_reasons(stale)["travel_days"]["reason"] == "action_target_changed"
+        assert submit(5)["changed"]
+        assert store._draft.requirements.value_of("travel_days") is None
+        assert ("travel_days" in store._draft.requirements.deferred) == (action == "defer")
+
     def test_withdraw_absent_field_reports_nothing(self):
         """对不存在字段的 withdraw 不宣称已撤回。"""
         store = FakeDraftStore(_make_draft())
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"departure_location": "出发地不要了"},
+            withdraw={"departure_location": {"quote": "出发地不要了", "expected_value": None}},
             actor_user_id="u1",
             execution_context={"_user_input": "出发地不要了，重新想"},
         ))
@@ -505,7 +548,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            withdraw={"companion_count": "人数先不要了"},
+            withdraw={"companion_count": {"quote": "人数先不要了", "expected_value": 1}},
             actor_user_id="u1",
             execution_context={"_user_input": "人数先不要了，后面再说"},
         ))
@@ -524,7 +567,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            defer={"companion_count": "人数先不定"},
+            defer={"companion_count": {"quote": "人数先不定", "expected_value": 1}},
             actor_user_id="u1",
             execution_context={"_user_input": "人数先不定，到时候再说"},
         ))
@@ -540,7 +583,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            defer={"departure_location": "出发地先不定"},
+            defer={"departure_location": {"quote": "出发地先不定", "expected_value": None}},
             assumptions={"travel_days": {"value": 3, "basis": "day_range"}},
             actor_user_id="u1",
             execution_context={"_user_input": "出发地先不定，天数先按三天估"},
@@ -587,7 +630,7 @@ class TestWithdrawDeferLifecycle:
         tool = build_update_draft_tool(lambda: store)
         out = asyncio.run(tool.func(
             draft_id="draft-1", fields={},
-            defer={"departure_location": "出发地再想想"},
+            defer={"departure_location": {"quote": "出发地再想想", "expected_value": None}},
             actor_user_id="u1",
             execution_context={"_user_input": "出发地再想想"},
         ))
@@ -762,7 +805,7 @@ class TestConfirmItineraryPath:
         with pytest.raises(HarnessRuntimeError):
             asyncio.run(tool.func(
                 draft_id="draft-1", fields={},
-                withdraw={"departure_location": "不要了"},
+                withdraw={"departure_location": {"quote": "不要了", "expected_value": None}},
                 actor_user_id="u1", confirm_itinerary=True,
             ))
 
@@ -1110,7 +1153,7 @@ class TestStartPlanningTool:
         assert store._draft.requirements.value_of("travel_days") == 9
         out = asyncio.run(tool.func(
             actor_user_id="u1", thread_id="t1",
-            withdraw={"travel_days": "九天不要了"},
+            withdraw={"travel_days": {"quote": "九天不要了", "expected_value": 9}},
             execution_context={
                 "_user_input": "九天不要了，重新规划",
                 "planning_favorites": favorites},
@@ -1192,7 +1235,11 @@ class TestToolDescriptors:
         for name in ("withdraw", "defer"):
             action = d.input_schema["properties"][name]
             assert action["type"] == "object"
-            assert action["additionalProperties"]["type"] == "string"
+            validator = Draft202012Validator(action)
+            for value in (None, 3, "西安", ["photography"]):
+                assert validator.is_valid({"field": {"quote": "先不定", "expected_value": value}})
+            assert not validator.is_valid({"travel_days": "先不定"})
+            assert not validator.is_valid({"travel_days": {"quote": "先不定"}})
         # assumptions（模型推测显式声明）在 schema 中可见。
         assert "assumptions" in d.input_schema["properties"]
         basis_enum = (d.input_schema["properties"]["assumptions"]
@@ -1336,7 +1383,8 @@ class TestProposalEvidence:
 
         result = asyncio.run(tool.func(
             draft_id="draft-1", actor_user_id="u1", fields={},
-            withdraw={"travel_mode": "自驾"}, defer={"companion_count": "2"},
+            withdraw={"travel_mode": {"quote": "自驾", "expected_value": "self_driving"}},
+            defer={"companion_count": {"quote": "2", "expected_value": 2}},
             execution_context={"_user_evidence": records}))
         assert [r["reason"] for r in result["rejected"]] == ["answer_mismatch"] * 2
         assert not result["changed"] and store._draft is draft
@@ -1372,7 +1420,8 @@ class TestProposalEvidence:
         out = asyncio.run(tool.func(
             draft_id="draft-1", actor_user_id="u1",
             fields={"budget_range": proposition("4000元")},
-            withdraw={"plan_date": "3"}, defer={"travel_days": "3"},
+            withdraw={"plan_date": {"quote": "3", "expected_value": None}},
+            defer={"travel_days": {"quote": "3", "expected_value": None}},
             execution_context={"_user_evidence": records}))
         assert out["provenance"] == {"budget_range": 1}
         assert store._draft.requirements.value_of("budget_range") == "4000元"

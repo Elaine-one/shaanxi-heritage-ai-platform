@@ -231,7 +231,7 @@ def _prepare_field_updates(fields: Mapping[str, Any],
       重算权威校验（value_mismatch 附 server_value 供自纠）；非时间字段
       只验受控值域与专名证据，字段语义映射由模型负责；
     - 紧邻闭合否定标记的引用被守卫拦截（``negated_claim``，撤销走 withdraw）；
-    - withdraw/defer：quote 命中后作为生命周期动作返回，由调用方分别落
+    - withdraw/defer：核对原话、字段绑定及预期旧值后返回，由调用方分别落
       ``with_field_cleared`` / ``with_deferred``；
     - assumptions（``{value, basis?}``）：模型显式推断 → ``inferred``；
       同批 fields/withdraw/defer 占用拒绝（``conflicting_claim``），
@@ -612,15 +612,24 @@ def _proposition_schema() -> dict[str, Any]:
 
 
 def _action_schema(action: str) -> dict[str, Any]:
-    """withdraw/defer 参数 schema：受控字段 → quote（用户原话引用）。"""
+    """动作命题同时声明原话和要操作的字段状态。"""
     return {
         "type": "object",
-        "description": (
-            f"{action}：受控字段名 → quote（逐字摘自用户原话，服务端校验存在性；"
-            "非 Ask 同字段绑定的 quote 还须包含该字段名/短名或时间表达）。"
-            "字段名取自 fields 参数说明中列出的受控字段清单"
-        ),
-        "additionalProperties": {"type": "string", "maxLength": 200},
+        "description": f"{action}。按用户意图选 fields 词表中的目标字段，逐字段提交动作。",
+        "additionalProperties": {
+            "type": "object",
+            "properties": {
+                "quote": {"type": "string", "minLength": 1, "maxLength": 200,
+                          "description": "逐字引用用户针对目标条件所说的原话，不引用题干。"},
+                "expected_value": {
+                    "description": "目标字段在本次操作前的草稿值，使用受控值，未设置填 null。",
+                    "type": ["string", "integer", "array", "null"],
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["quote", "expected_value"],
+            "additionalProperties": False,
+        },
     }
 
 

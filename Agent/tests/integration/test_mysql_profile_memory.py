@@ -231,3 +231,17 @@ async def test_batch_resume_preserves_answer_and_only_normalizes_bound_days(tmp_
             assert requirements["travel_days"] == {"value": 3, "source": "choice_card"}
         else:
             assert "travel_days" not in requirements
+
+        text = "先不定怎么走"
+        provider._script.extend([
+            tool("update_draft", {"draft_id": draft_id, "fields": {}, "defer": {
+                "travel_mode": {"quote": text, "expected_value": "self_driving"}}}),
+            done,
+        ])
+        followup = (await post(f"threads/{tid}/runs", user_input=text))["run_id"]
+        await _wait(client, followup, "completed", headers)
+        updated = await draft()
+        assert updated["version"] == saved["version"] + 1
+        assert updated["deferred_fields"] == ["travel_mode"]
+        assert "travel_mode" not in updated["requirements"]
+        assert updated["requirements"].get("travel_days") == requirements.get("travel_days")
