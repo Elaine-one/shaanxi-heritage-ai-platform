@@ -306,9 +306,7 @@ class UserCreation {
 
     async loadHeritageList() {
         try {
-            // 使用heritageAPI.getAllItems获取非遗项目列表
-            const response = await window.heritageAPI.getAllItems();
-            const heritageList = response.results || [];
+            const heritageList = await window.API.heritage.getProjectChoices();
             this.renderHeritageSelect(heritageList);
         } catch (error) {
             console.error('加载非遗项目列表失败:', error);
@@ -406,7 +404,7 @@ class UserCreation {
                 <div class="work-caption">
                     <div class="work-byline"><img id="currentUserAvatar" src="../static/common/default-avatar.png" alt="" class="work-avatar"><strong id="currentUsername"></strong><span id="workDate"></span><span class="work-views" id="workViews"></span><button id="followBtn" class="work-follow">+ 关注</button></div>
                     <h2 id="workTitle" aria-live="polite"></h2>
-                    <div class="work-description"><p id="workDescription"></p><button id="expandDescription" aria-expanded="false" hidden>展开说明</button></div>
+                    <a id="workHeritage" hidden></a><div class="work-description"><p id="workDescription"></p><button id="expandDescription" aria-expanded="false" hidden>展开说明</button></div>
                     <div id="workTags" class="work-tags"></div>
                 </div>
                 <div class="work-bottom"><div class="work-actions" aria-label="作品互动">
@@ -496,8 +494,9 @@ class UserCreation {
         const select = document.getElementById('heritageSelect');
         select.innerHTML = '<option value="">请选择关联的非遗项目</option>' + 
             heritageList.map(heritage => `
-                <option value="${Number(heritage.id) || ''}">${this.escapeText(heritage.name)}</option>
+                <option value="${Number(heritage.id) || ''}">${this.escapeText([heritage.name, heritage.region].filter(Boolean).join(' · '))}</option>
             `).join('');
+        window.UnifiedSelect?.refresh();
     }
 
     async openCreationModal() {
@@ -1555,6 +1554,12 @@ class UserCreation {
         collectBtn?.classList.toggle('active', Boolean(creation.is_collected));
         collectBtn?.setAttribute('aria-pressed', String(Boolean(creation.is_collected)));
         document.getElementById('workTitle').textContent = creation.title || '未命名作品';
+        const related = document.getElementById('workHeritage');
+        if (related) {
+            related.hidden = !creation.heritage_id || !creation.heritage_name;
+            related.textContent = creation.heritage_name || '';
+            related.href = 'heritage-detail.html?id=' + encodeURIComponent(creation.heritage_id);
+        }
         const description = document.getElementById('workDescription');
         description.textContent = creation.type === 'article' ? '' : (creation.description || '');
         description.classList.remove('expanded');

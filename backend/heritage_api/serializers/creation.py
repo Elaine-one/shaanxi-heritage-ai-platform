@@ -14,6 +14,8 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from ..models import Heritage
+from .fields import StrictPositiveIDRelatedField
 from ..models.creation import (
     UserCreation, CreationLike, CreationComment,
     CreationViewHistory, CreationFavorite,
@@ -51,6 +53,13 @@ class MultipartBooleanField(serializers.BooleanField):
 class UserCreationSerializer(serializers.ModelSerializer):
     """用户创作序列化器"""
     user = PublicUserSerializer(source='author', read_only=True)
+    heritage_id = StrictPositiveIDRelatedField(source='heritage', queryset=Heritage.objects.filter(is_active=True),
+                                               allow_null=True, required=False)
+    heritage_name = serializers.SerializerMethodField()
+
+    def get_heritage_name(self, obj):
+        return obj.heritage.name if obj.heritage_id and obj.heritage.is_active else None
+
     tags = serializers.JSONField()
 
     # 可写布尔显式声明为 MultipartBooleanField：multipart 创建缺省时不落 False。
@@ -79,7 +88,7 @@ class UserCreationSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserCreation
         fields = [
-            'id', 'user', 'title', 'description', 'type', 'status',
+            'id', 'user', 'title', 'description', 'type', 'status', 'heritage_id', 'heritage_name',
             'media_file', 'thumbnail', 'image_url', 'video_url', 'audio_url',
             'tags', 'like_count', 'comment_count', 'view_count',
             'favorite_count', 'share_count', 'is_featured', 'is_recommended', 'is_public',

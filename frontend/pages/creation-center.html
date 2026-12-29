@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="../css/base/common.css?v=20261230-ui">
 <link rel="stylesheet" href="../css/components/notification.css">
 <link rel="stylesheet" href="../css/components/unified-select.css?v=20261230-joined">
-<link rel="stylesheet" href="../css/pages/user/creation-center.css?v=20261203">
+<link rel="stylesheet" href="../css/pages/user/creation-center.css?v=20261230-ui">
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 <script src="../js/utils/utils.js" defer></script><script src="../js/core/api.js" defer></script>
 <script src="../js/core/auth-redirect.js" defer></script><script src="../js/components/notification-manager.js" defer></script>
@@ -67,6 +67,7 @@
 <div class="field-pair"><label>作品类型<select data-unified-select id="editType" name="type"><option value="video">视频</option><option value="photo">图片</option><option value="article">文章</option><option value="music">音乐</option></select></label><label>公开范围<select data-unified-select id="editVisibility" name="is_public"><option value="true">公开</option><option value="false">仅自己可见</option></select></label></div>
 <label>作品说明 / 正文 <span class="required">*</span><textarea id="editDescription" name="description" required rows="6" placeholder="分享作品背后的故事、技艺或创作心得"></textarea></label>
 <label class="upload-field">媒体文件<input type="file" id="editFile" accept=".mp4,.avi,.mov,.jpg,.jpeg,.png,.gif,.mp3,.wav"><span id="fileHint">视频、图片或音乐作品请上传对应文件，最大 50 MB。</span></label>
+<label>关联非遗项目<select data-unified-select id="editHeritage" name="heritage_id"><option value="">不关联项目</option></select></label>
 <label>标签<input id="editTags" placeholder="用逗号分隔，例如：剪纸，传统技艺"><span class="field-hint">最多 5 个标签</span></label><p class="form-error" id="editorError" role="alert"></p>
 </div>
 <div class="dialog-footer"><button type="button" class="quiet-button" data-close="workEditor">取消</button><button type="submit" class="quiet-button" id="saveDraftBtn" value="draft">保存草稿</button><button type="submit" class="primary" id="saveWorkBtn" value="published">发布作品</button></div>

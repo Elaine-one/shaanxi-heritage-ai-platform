@@ -96,3 +96,37 @@ test('editing reviewing works preserves moderation status and failed saves keep 
     assert.equal(sent.body.get('is_public'),'false');
     assert.equal(closed,false); assert.equal(element('editorError').textContent,'保存失败');
 });
+
+test('editing preserves unavailable projects and submits only an explicit change or removal', async () => {
+    const { manager, context, element } = surface();
+    const select = element('editHeritage');
+    context.Option = class { constructor(label, value) { this.label = label; this.value = String(value); } };
+    select.replaceChildren = (...options) => { select.options = options; select.value = options[0].value; };
+    select.add = option => select.options.push(option);
+    context.window.API = { heritage: { getProjectChoices: async () => [{ id: 12, name: '民歌', region: '甲县' }] } };
+    manager.editingWork = { id: 4, status: 'published', heritage_id: 99 };
+    manager.editingId = manager.editingWork.id;
+    element('editTitle').value = '标题';
+    element('editDescription').value = '内容';
+    element('editType').value = 'article';
+    const sent = [];
+    manager.request = async (url, options) => {
+        sent.push(options.body.get('heritage_id'));
+        throw new Error('offline');
+    };
+    await manager.loadProjectChoices(manager.editingWork);
+    assert.equal(select.options[1].label, '民歌 · 甲县');
+    assert.equal(select.options[2].value, '99');
+    assert.match(select.options[2].label, /保留/);
+    select.value = String(select.value);
+    await manager.saveWork();
+    select.value = '12';
+    await manager.saveWork();
+    select.value = '';
+    await manager.saveWork();
+    context.window.API.heritage.getProjectChoices = async () => { throw new Error('offline'); };
+    await manager.loadProjectChoices(manager.editingWork);
+    assert.equal(select.disabled, true);
+    await manager.saveWork();
+    assert.deepEqual(sent, [null, '12', '', null]);
+});

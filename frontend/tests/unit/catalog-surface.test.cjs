@@ -125,6 +125,25 @@ test('photos retain public attribution, separate collection credits and safe lic
     }), /甲 · 乙馆收藏/);
 });
 
+test('project choices and collections walk API pages without relying on absolute pagination URLs', async () => {
+    const calls = [];
+    const app = page('core/api.js', { fetch: async url => {
+        calls.push(url);
+        const n = Number(new URL(url, 'http://localhost').searchParams.get('page'));
+        return {
+            ok: true, status: 200,
+            json: async () => ({
+                count: 2, next: n === 1 ? 'http://example.org/page2' : null,
+                results: [{ id: n, name: '同名', region: n === 1 ? '甲' : '乙' }]
+            })
+        };
+    }});
+    assert.equal((await app.API.heritage.getProjectChoices())[1].region, '乙');
+    assert.equal((await app.API.heritage.getUserCollections('name-desc'))[1].id, 2);
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3], '/api/favorites/?page=2&sort=name-desc');
+});
+
 test('catalog keeps current cards while filtering and ignores older responses', async () => {
     const list = {
         innerHTML: '原有卡片',

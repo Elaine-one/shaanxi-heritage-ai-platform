@@ -96,6 +96,17 @@ const heritageAPI = {
         throw new Error('非遗列表接口返回格式不正确');
     },
     
+    async getProjectChoices() {
+        const choices = [];
+        for (let page = 1; ; page++) {
+            const { results, count, next } = await this.getAllItems({ page, page_size: 50 });
+            for (const { id, name, region } of results) {
+                choices.push({ id, name, region });
+            }
+            if (!next || !results.length || choices.length >= count) return choices;
+        }
+    },
+
     getItemDetail: (itemId) => {
         return apiRequest(`/items/${itemId}/`); // Correct path already includes /api via COMMON_API_BASE_URL
     },

@@ -69,7 +69,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         return [permission() for permission in permission_classes]
 
     def get_queryset(self):
-        queryset = _visible_creations(self.request.user)
+        queryset = _visible_creations(self.request.user).select_related('heritage')
 
         # 用户筛选（对外参数 user_id；非法值返回空集）
         user_filter = self.request.query_params.get('user_id')
@@ -98,7 +98,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
         tag = self.request.query_params.get('tag')
         if tag:
             matched_ids = [
-                obj.pk for obj in queryset.only('id', 'tags')
+                obj.pk for obj in queryset.select_related(None).only('id', 'tags')
                 if isinstance(obj.tags, list) and tag in obj.tags
             ]
             queryset = queryset.filter(pk__in=matched_ids)
@@ -236,7 +236,7 @@ class UserCreationViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def my_creations(self, request):
         """获取当前用户的创作"""
-        queryset = UserCreation.objects.filter(author=request.user)
+        queryset = UserCreation.objects.filter(author=request.user).select_related('heritage')
 
         # 状态筛选
         status = request.query_params.get('status')

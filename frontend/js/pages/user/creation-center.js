@@ -329,6 +329,7 @@ class CreationCenter {
         document.getElementById('editorForm').reset();
         document.getElementById('editorHeading').textContent = work ? '编辑作品' : '发布作品';
         document.getElementById('editTitle').value = work?.title || '';
+        this.loadProjectChoices(work);
         document.getElementById('editDescription').value = work?.description || '';
         document.getElementById('editType').value = work?.type || 'video';
         document.getElementById('editType').disabled = Boolean(work);
@@ -340,6 +341,30 @@ class CreationCenter {
         this.updateFileHint();
         window.UnifiedSelect?.refresh();
         document.getElementById('workEditor').showModal();
+    }
+
+    async loadProjectChoices(work) {
+        const select = document.getElementById('editHeritage');
+        const version = this.projectRequest = (this.projectRequest || 0) + 1;
+        select.disabled = true;
+        select.replaceChildren(new Option('正在读取名录…', ''));
+        try {
+            const choices = await window.API.heritage.getProjectChoices();
+            if (version !== this.projectRequest) return;
+            select.replaceChildren(new Option('不关联项目', ''));
+            for (const item of choices) {
+                select.add(new Option([item.name, item.region].filter(Boolean).join(' · '), item.id));
+            }
+            if (work?.heritage_id && !choices.some(item => item.id === work.heritage_id)) {
+                select.add(new Option('原关联已不可用（保留）', work.heritage_id));
+            }
+            select.value = work?.heritage_id || '';
+            select.disabled = false;
+        } catch {
+            if (version !== this.projectRequest) return;
+            select.replaceChildren(new Option('名录暂不可用，保留原关联', ''));
+        }
+        window.UnifiedSelect?.refresh();
     }
 
     updateFileHint() {
@@ -362,6 +387,10 @@ class CreationCenter {
         const tags = [...new Set(document.getElementById('editTags').value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))];
         if (tags.length > 5) { error.textContent = '最多填写 5 个标签。'; return; }
         const payload = new FormData();
+        const select = document.getElementById('editHeritage');
+        if (select && !select.disabled && select.value !== String(this.editingWork?.heritage_id || '')) {
+            payload.append('heritage_id', select.value);
+        }
         for (const [key,value] of Object.entries({title,description,type,is_public:document.getElementById('editVisibility').value,tags:JSON.stringify(tags)})) payload.append(key,value);
         // 修改现有作品不改变审核状态；只有新作品或草稿的明确发布操作才设置状态。
         if (!this.editingId || this.editingWork.status === 'draft') payload.append('status', submitter?.value === 'draft' ? 'draft' : 'published');
