@@ -117,21 +117,18 @@ def agent_favorites_allowlist(request):
 
     try:
         rows = (
-            UserFavorite.objects.filter(user=user)
-            .select_related("heritage")
+            UserFavorite.objects.filter(user=user, heritage__is_active=True)
+            .select_related("heritage").prefetch_related("heritage__images__asset")
             .order_by("-created_at", "pk")
         )
         favorites = [
             {
-                # Heritage 表无独立"下架/草稿"状态字段（``status`` 是存续
-                # 状况正文）；收藏 FK 有效即该行是前台公开展示项目——
-                # is_public 如实固定为 True，未来引入下架状态时在此收窄。
                 "heritage_id": f"heritage-{row.heritage.pk}",
                 "name": row.heritage.name,
                 "category": row.heritage.category or "",
                 "region": row.heritage.region or "",
                 "image": row.heritage.main_image_url or "",
-                "is_public": True,
+                "is_public": row.heritage.is_active,
             }
             for row in rows
         ]

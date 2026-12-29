@@ -29,6 +29,9 @@ EXPECTED_MODEL_NAMES = frozenset({
     # models/creation.py（经 models/__init__.py 显式导入注册）
     "UserCreation", "CreationLike", "CreationComment", "CreationViewHistory",
     "CreationFavorite",
+    "Asset", "CatalogRelease", "Category", "Organization", "Person", "Region", "Source",
+    "Recognition", "ProjectRegion", "ProjectPerson", "ProjectOrganization",
+    "PolicyAttachment", "Place", "Designation", "ProjectImage", "HomepageFeature",
 })
 
 

@@ -11,7 +11,16 @@
 路由中仅保留显式 404 端点，防止开发服务器 SPA fallback 返回 200）。
 """
 
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from .settings import *  # noqa: F401,F403
+
+# 数据库回滚不会恢复磁盘文件。测试上传和目录发布必须与宿主机挂载分开。
+_test_files = TemporaryDirectory()
+MEDIA_ROOT = Path(_test_files.name) / 'media'
+os.environ['AGENT_CATALOG_SNAPSHOT'] = str(Path(_test_files.name) / 'published.json')
 
 # 仅供 Django 网关单元测试 override；不会连接此地址。
 CANONICAL_AGENT_SERVICE_URL = "http://canonical.test"

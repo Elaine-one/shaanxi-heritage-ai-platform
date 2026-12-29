@@ -151,7 +151,7 @@ class FavoriteContractRegressionTests(TestCase):
         self.client.force_authenticate(self.user)
         self.heritage = Heritage.objects.create(
             name="测试项目", category="传统技艺", level="国家级", region="西安市",
-            description="说明", history="历史",
+            description="说明", sections=[{"title":"沿革","text":"历史"}],
         )
 
     def test_rest_post_favorite_creates_once_without_duplicate_user_kwarg(self):
@@ -177,11 +177,11 @@ class HistoryRemoveContractTests(TestCase):
         self.client.force_authenticate(self.user)
         self.heritage = Heritage.objects.create(
             name="测试项目", category="传统技艺", level="国家级", region="西安市",
-            description="说明", history="历史",
+            description="说明", sections=[{"title":"沿革","text":"历史"}],
         )
         self.other_heritage = Heritage.objects.create(
             name="另一项目", category="传统戏剧", level="省级", region="咸阳市",
-            description="说明", history="历史",
+            description="说明", sections=[{"title":"沿革","text":"历史"}],
         )
         UserHistory.objects.create(user=self.user, heritage=self.heritage)
 

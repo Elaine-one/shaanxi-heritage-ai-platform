@@ -5,6 +5,11 @@
 一律 ``from heritage_api.models import <Model>``，保持与迁移注册表
 一致（见 tests/test_models_registry.py）。
 """
+from .catalog import (  # noqa: F401
+    Asset, CatalogRelease, Category, Designation, HomepageFeature, Organization, Person,
+    Place, PolicyAttachment, ProjectImage, ProjectOrganization, ProjectPerson,
+    ProjectRegion, Recognition, Region, Source,
+)
 from .core import (  # noqa: F401 - 聚合注册，模型与迁移保持一致
     AdminOperationLog,
     Heritage,

@@ -4,14 +4,15 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
-from django.db.models import Q, Count
+from django.db.models import Count, F, Prefetch, Q
 import logging
 
 from ..utils import (
     QueryParamError, handle_view_count_increase, parse_id_list, parse_query_bool,
 )
 
-from ..models import Heritage, UserFavorite, News, Policy
+from ..services import catalog
+from ..models import Region, Category, Recognition, Heritage, UserFavorite, News, Policy
 from ..serializers.heritage import (
     HeritageSerializer, UserFavoriteSerializer,
     NewsSerializer, PolicySerializer
@@ -34,7 +35,7 @@ class HeritageViewSet(viewsets.ModelViewSet):
     """
     非遗项目视图集
     
-    提供非遗项目的增删改查功能，包括：
+    仅查询公开目录。管理端另有修订与撤回入口。
     - 列表查询（支持分页、筛选、搜索）
     - 详情查看
     - 类别、级别、地区筛选
@@ -52,102 +53,56 @@ class HeritageViewSet(viewsets.ModelViewSet):
     permission_classes = [IsPublicReadOnly]
     
     def get_queryset(self):
-        queryset = Heritage.objects.all()
-        
-        # 筛选条件
-        category = self.request.query_params.get('category')
-        level = self.request.query_params.get('level')
-        region = self.request.query_params.get('region')
-        
-        # 支持两种搜索参数名称：keyword（旧）和search（新）
-        keyword = self.request.query_params.get('keyword')
-        search = self.request.query_params.get('search')
-        
-        # 优先使用search参数，如果没有则使用keyword参数
-        search_term = search if search else keyword
-        
-        if category:
-            queryset = queryset.filter(category=category)
-        if level:
-            queryset = queryset.filter(level=level)
-        if region:
-            queryset = queryset.filter(region=region)
-        if search_term:
-            # 只匹配名字，不匹配描述、历史和地区
-            queryset = queryset.filter(Q(name__icontains=search_term))
-            
-        # 支持通过ID列表过滤 (格式: ?ids=1,2,3)；任何非法项 400，不静默全量
-        ids = self.request.query_params.get('ids')
-        if ids is not None:
+        qs = catalog.projects(self.action == 'retrieve').filter(is_active=True)
+        params = self.request.query_params
+        if 'ids' in params:
             try:
-                id_list = parse_id_list(ids)
+                qs = qs.filter(pk__in=parse_id_list(params['ids']))
             except QueryParamError as exc:
                 raise DRFValidationError(str(exc)) from None
-            queryset = queryset.filter(id__in=id_list)
-            
-        return queryset
-    
+        return catalog.select_projects(qs, params)
+
+    @action(detail=False, methods=['get'])
+    def homepage(self, request):
+        return Response(self.get_serializer(catalog.homepage_projects(), many=True).data)
+
     @action(detail=False, methods=['get'])
     def categories(self, request):
-        """获取所有类别"""
-        all_categories_qs = Heritage.objects.values_list('category', flat=True)
-        
-        seen_categories = set()
-        formatted_categories = []
-        for cat_name_raw in all_categories_qs:
-            if cat_name_raw is not None:
-                cat_name_stripped = str(cat_name_raw).strip()
-                if cat_name_stripped and cat_name_stripped not in seen_categories:
-                    formatted_categories.append({'id': cat_name_stripped, 'name': cat_name_stripped})
-                    seen_categories.add(cat_name_stripped)
-        
-        formatted_categories.sort(key=lambda x: x['name'])
-        return Response(formatted_categories)
-    
+        if request.user.is_staff and request.query_params.get('include_empty') == '1':
+            return Response(list(Category.objects.order_by('name').values('id', 'name')))
+        names = Heritage.objects.filter(is_active=True).order_by().values_list('category', flat=True).distinct()
+        keys = dict(Category.objects.values_list('name', 'id'))
+        return Response([{'id': keys.get(x, x), 'name': x} for x in sorted(set(names)) if x])
+
     @action(detail=False, methods=['get'])
     def levels(self, request):
-        """获取所有级别"""
-        levels_qs = Heritage.objects.values_list('level', flat=True).distinct()
-        valid_levels = set()
-        for lvl in levels_qs:
-            if lvl is not None:
-                s_lvl = str(lvl).strip()
-                if s_lvl:
-                    valid_levels.add(s_lvl)
-        return Response(sorted(list(valid_levels)))
-    
+        if request.user.is_staff and request.query_params.get('include_empty') == '1':
+            return Response([*catalog.LEVELS, '联合国教科文组织'])
+        levels = set(Recognition.objects.filter(project__is_active=True).values_list('level', flat=True))
+        levels.update(Heritage.objects.filter(is_active=True).values_list('level', flat=True))
+        return Response([x for x in catalog.LEVELS if x in levels] + sorted(x for x in levels if x and x not in catalog.LEVELS))
+
     @action(detail=False, methods=['get'])
     def regions(self, request):
-        """获取所有地区"""
-        regions_qs = Heritage.objects.values_list('region', flat=True).distinct()
-
-        seen_regions = set()
-        formatted_regions = []
-        for region_name in regions_qs:
-            if region_name and region_name.strip():
-                stripped_name = region_name.strip()
-                if stripped_name not in seen_regions:
-                    formatted_regions.append({'id': stripped_name, 'name': stripped_name})
-                    seen_regions.add(stripped_name)
-        return Response(formatted_regions)
+        return Response(list(Region.objects.filter(parent_name='陕西省').order_by('name').values('id', 'name')))
 
     @action(detail=False, methods=['get'])
     def stats(self, request):
-        """名录统计：收录总数与按级别分布（首页统计横幅动态数据源）。
+        qs = Heritage.objects.filter(is_active=True)
+        counts = dict(qs.values('level').annotate(n=Count('id')).values_list('level', 'n'))
+        listed = Recognition.objects.filter(project__is_active=True).values('level').annotate(
+            count=Count('project_id', distinct=True)).order_by('level')
+        return Response({'total': qs.count(), 'by_level': [
+            {'level': level, 'count': counts.get(level, 0)} for level in catalog.LEVELS
+        ], 'unranked': counts.get(None, 0) + counts.get('', 0), 'listed': list(listed)})
 
-        数字取自真实名录（与列表页同一查询范围），首页不再使用与平台
-        收录无关的固定宣传数字；level 为自由文本，按出现值聚合。
-        """
-        by_level = list(
-            Heritage.objects.exclude(level__isnull=True)
-            .exclude(level__exact='')
-            .values('level').annotate(count=Count('id')).order_by('-count')
-        )
-        return Response({
-            'total': sum(item['count'] for item in by_level),
-            'by_level': by_level,
-        })
-
+    @action(detail=False, methods=['get'], url_path='map')
+    def cultural_map(self, request):
+        items = list(self.get_queryset().prefetch_related('places__region'))
+        refs = catalog.directory()
+        points = [pt for project in items for pt in catalog.map_points(project, refs['cities'])]
+        return Response(dict(projects=[catalog.card(x, refs) for x in items], points=points,
+                             project_count=len(items), unique_points=len({(p['lng'], p['lat']) for p in points})))
 
 
 class UserFavoriteViewSet(viewsets.ModelViewSet):
@@ -165,28 +120,24 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     排序参数：
     - sort: 排序方式（date-desc/默认, date-asc, name-asc, name-desc）
     """
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
     queryset = UserFavorite.objects.all()
     serializer_class = UserFavoriteSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         # 只返回当前登录用户的收藏
-        queryset = UserFavorite.objects.filter(user=self.request.user)
+        queryset = UserFavorite.objects.filter(user=self.request.user).select_related('heritage').prefetch_related(
+            'heritage__recognitions', 'heritage__areas__region', 'heritage__images__asset')
         
-        # 处理排序参数
-        sort = self.request.query_params.get('sort', 'date-desc')
-        
-        # 根据排序参数排序
-        if sort == 'date-asc':
-            queryset = queryset.order_by('created_at')
-        elif sort == 'name-asc':
-            queryset = queryset.order_by('heritage__name')
-        elif sort == 'name-desc':
-            queryset = queryset.order_by('-heritage__name')
-        else: # 默认按创建时间降序
-            queryset = queryset.order_by('-created_at')
-        
-        return queryset
+        # 同名项目或相同收藏时间可能跨页，必须有稳定的次排序键。
+        orders = {
+            'date-asc': ('created_at', 'pk'),
+            'name-asc': ('heritage__name', 'pk'),
+            'name-desc': ('-heritage__name', '-pk'),
+        }
+        ordering = orders.get(self.request.query_params.get('sort'), ('-created_at', '-pk'))
+        return queryset.order_by(*ordering)
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -194,7 +145,7 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='add')
     def add_favorite(self, request):
         user = request.user
-        raw_heritage_id = request.data.get('heritage_id')
+        raw_heritage_id = request.data.get('heritage_id') if isinstance(request.data, dict) else None
         if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -203,7 +154,7 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
             return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            heritage = Heritage.objects.get(id=heritage_id)
+            heritage = Heritage.objects.get(id=heritage_id, is_active=True)
         except Heritage.DoesNotExist:
             return Response({'error': '非遗项目不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -217,7 +168,7 @@ class UserFavoriteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='remove')
     def remove_favorite(self, request):
         user = request.user
-        raw_heritage_id = request.data.get('heritage_id')
+        raw_heritage_id = request.data.get('heritage_id') if isinstance(request.data, dict) else None
         if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -261,13 +212,21 @@ class NewsViewSet(viewsets.ModelViewSet):
     - search: 搜索关键词（标题、摘要、内容、标签）
     - tag: 按标签筛选
     """
-    queryset = News.objects.filter(is_active=True).order_by('-publish_date')
+    queryset = News.objects.select_related("cover_asset").filter(is_active=True).order_by('-publish_date')
     serializer_class = NewsSerializer
     permission_classes = [IsPublicReadOnly]
     pagination_class = CustomPagination
     
     def get_queryset(self):
-        queryset = News.objects.filter(is_active=True)
+        queryset = News.objects.select_related("cover_asset").filter(is_active=True)
+        if self.action == 'list':
+            # 项目图片只作列表配图，不能替代文章原图或后台封面。
+            illustrated = Heritage.objects.filter(is_active=True, images__position=0).only(
+                'id', 'name'
+            ).annotate(cover_path=F('images__asset__path'))
+            queryset = queryset.prefetch_related(
+                Prefetch('projects', queryset=illustrated, to_attr='illustrated_projects')
+            )
         
         # 精选筛选（严格布尔：false/0 真正过滤非精选，非法值 400）
         try:
@@ -304,7 +263,7 @@ class NewsViewSet(viewsets.ModelViewSet):
 
         ordering = self.request.query_params.get('ordering', '-publish_date')
         allowed = {'publish_date', 'id', 'view_count'}
-        if ordering.lstrip('-') not in allowed:
+        if ordering.removeprefix('-') not in allowed:
             ordering = '-publish_date'
         return queryset.order_by(ordering, '-id')
     
@@ -335,8 +294,8 @@ class NewsViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def sources(self, request):
         """获取所有来源"""
-        sources = News.objects.filter(is_active=True, source__isnull=False).exclude(source='').values_list('source', flat=True).distinct()
-        return Response(sorted(list(sources)))
+        sources = News.objects.filter(is_active=True, source__isnull=False).exclude(source='')
+        return Response(sorted(sources.order_by().values_list('source', flat=True).distinct()))
     
     @action(detail=False, methods=['get'])
     def search_suggestions(self, request):
@@ -384,13 +343,13 @@ class PolicyViewSet(viewsets.ModelViewSet):
     - authority: 按发布机构筛选
     - tag: 按标签筛选
     """
-    queryset = Policy.objects.filter(is_active=True).order_by('-publish_date')
+    queryset = Policy.objects.prefetch_related("attachments__asset").filter(is_active=True).order_by('-publish_date')
     serializer_class = PolicySerializer
     permission_classes = [IsPublicReadOnly]
     pagination_class = CustomPagination
     
     def get_queryset(self):
-        queryset = Policy.objects.filter(is_active=True)
+        queryset = Policy.objects.prefetch_related("attachments__asset").filter(is_active=True)
         
         # 搜索功能 - 使用新的搜索服务
         search = self.request.query_params.get('search')
@@ -430,7 +389,7 @@ class PolicyViewSet(viewsets.ModelViewSet):
             
         ordering = self.request.query_params.get('ordering', '-publish_date')
         allowed = {'publish_date', 'effective_date', 'id', 'view_count'}
-        if ordering.lstrip('-') not in allowed:
+        if ordering.removeprefix('-') not in allowed:
             ordering = '-publish_date'
         return queryset.order_by(ordering, '-id')
     
@@ -460,25 +419,18 @@ class PolicyViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def policy_types(self, request):
         """获取所有政策类型"""
-        policy_types = Policy.objects.filter(is_active=True).values_list('policy_type', flat=True).distinct()
-        type_choices = dict(Policy._meta.get_field('policy_type').choices)
-        
-        result = []
-        for policy_type in policy_types:
-            if policy_type in type_choices:
-                result.append({
-                    'value': policy_type,
-                    'label': type_choices[policy_type]
-                })
-        
-        return Response(result)
-    
+        # 清掉模型默认日期排序，避免 DISTINCT 将发布日期不同的同类记录视为多项。
+        types = Policy.objects.filter(is_active=True).order_by().values_list('policy_type', flat=True).distinct()
+        present = set(types)
+        return Response([{'value': code, 'label': label}
+                         for code, label in Policy.POLICY_TYPE_CHOICES if code in present])
+
     @action(detail=False, methods=['get'])
     def issuing_authorities(self, request):
         """获取所有发布机构"""
-        authorities = Policy.objects.filter(is_active=True).values_list('issuing_authority', flat=True).distinct()
-        return Response(sorted(list(set(authorities))))
-    
+        authorities = Policy.objects.filter(is_active=True).exclude(issuing_authority='')
+        return Response(sorted(authorities.order_by().values_list('issuing_authority', flat=True).distinct()))
+
     @action(detail=False, methods=['get'])
     def tags(self, request):
         """获取所有标签"""

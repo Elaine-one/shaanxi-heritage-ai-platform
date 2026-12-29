@@ -41,11 +41,16 @@ class AgentFavoritesAllowlistTests(TestCase):
         )
 
     def _heritage(self, name, category="传统戏剧", region="陕西", image=None):
-        return Heritage.objects.create(
+        item = Heritage.objects.create(
             name=name, category=category, region=region,
             description=f"{name}的测试描述文本",
-            main_image_url=image,
         )
+        if image:
+            from heritage_api.models import Asset, Source, ProjectImage
+            asset = Asset.objects.create(sha256="a" * 64, path=image, size=10)
+            source = Source.objects.create(id="test", title="测试图源", url="")
+            ProjectImage.objects.create(id="cover", project=item, asset=asset, source=source, position=0)
+        return item
 
     def _favorite(self, user, heritage, *, created_at=None):
         favorite = UserFavorite.objects.create(user=user, heritage=heritage)
@@ -107,7 +112,7 @@ class AgentFavoritesAllowlistTests(TestCase):
         user = self._make_user()
         heritage_a = self._heritage("西安鼓乐", category="传统音乐",
                                     region="西安",
-                                    image="https://img.example/a.jpg")
+                                    image="heritage_images/test/a.jpg")
         heritage_b = self._heritage("凤翔泥塑", category="传统美术",
                                     region="宝鸡")
         self._favorite(user, heritage_b)
@@ -133,7 +138,7 @@ class AgentFavoritesAllowlistTests(TestCase):
                 "name": "西安鼓乐",
                 "category": "传统音乐",
                 "region": "西安",
-                "image": "https://img.example/a.jpg",
+                "image": "/media/heritage_images/test/a.jpg",
                 "is_public": True,
             },
         ])

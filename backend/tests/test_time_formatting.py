@@ -29,8 +29,8 @@ class FormatDatetimeTimezoneTests(TestCase):
         self.assertEqual(format_datetime(day, "%Y-%m-%d"), "2026-12-25")
         self.assertIsNone(format_datetime(None))
 
-    def test_news_formatted_matches_native_field_wall_time(self):
-        """API 层：publish_date（ISO +08:00）与 publish_date_formatted 同墙钟。"""
+    def test_news_has_day_precision(self):
+        """来源仅到日，不生成时分秒。"""
         publish_at = datetime.datetime(2026, 12, 25, 7, 48, 36, tzinfo=datetime.timezone.utc)
         News.objects.create(
             title="时区回归新闻", summary="摘要", content="正文",
@@ -39,9 +39,5 @@ class FormatDatetimeTimezoneTests(TestCase):
         response = client.get("/api/news/")
         self.assertEqual(response.status_code, 200)
         row = response.json()["results"][0]
-        native = datetime.datetime.fromisoformat(row["publish_date"])
-        formatted = datetime.datetime.strptime(row["publish_date_formatted"], "%Y-%m-%d %H:%M")
-        self.assertEqual(native.utcoffset(), datetime.timedelta(hours=8))
-        self.assertEqual(
-            (native.hour, native.minute), (formatted.hour, formatted.minute))
-        self.assertEqual(formatted, datetime.datetime(2026, 12, 25, 15, 48))
+        self.assertEqual(row["publish_date"], "2026-12-25")
+        self.assertEqual(row["publish_date_formatted"], row["publish_date"])

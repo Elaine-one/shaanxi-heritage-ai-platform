@@ -1,4 +1,5 @@
 from django.db import models
+from .catalog import Content
 from django.contrib.auth.models import User
 
 from .user import UserProfile  # noqa: F401 - 注册 UserProfile 模型
@@ -37,25 +38,29 @@ class AdminOperationLog(models.Model):
     def __str__(self):
         return f"{self.user} {self.action} {self.resource_type}:{self.resource_id}"
 
-class Heritage(models.Model):
-    level = models.CharField(max_length=50, default='未知级别', blank=True, null=True, verbose_name="级别")
-    name = models.CharField(max_length=100, unique=True, verbose_name="项目名称")
-    pinyin_name = models.CharField(max_length=200, blank=True, null=True, verbose_name="项目拼音名称")
-    category = models.CharField(max_length=50, verbose_name="类别")
-    region = models.CharField(max_length=50, verbose_name="地区")
-    batch = models.CharField(max_length=50, blank=True, null=True, verbose_name="批次")
-    description = models.TextField(verbose_name="描述")
-    history = models.TextField(blank=True, null=True, verbose_name="历史渊源")
-    latitude = models.FloatField(verbose_name="纬度", null=True, blank=True)
-    longitude = models.FloatField(verbose_name="经度", null=True, blank=True)
-    features = models.TextField(blank=True, null=True, verbose_name="基本内容/特征")
-    value = models.TextField(blank=True, null=True, verbose_name="重要价值")
-    status = models.TextField(blank=True, null=True, verbose_name="存续状况")
-    protection_measures = models.TextField(blank=True, null=True, verbose_name="保护措施")
-    inheritors = models.TextField(blank=True, null=True, verbose_name="传承人")
-    related_works = models.TextField(blank=True, null=True, verbose_name="相关制品")
-    main_image_url = models.URLField(max_length=500, blank=True, null=True, verbose_name="主图片URL")
-    gallery_image_urls = models.JSONField(default=list, blank=True, verbose_name="图库图片URL列表")
+
+
+class Heritage(Content):
+    # 名称、级别、地区和首图是卡片读取所需的展示摘要。名录过滤以关联行为准。
+    name = models.CharField(max_length=200, verbose_name="展示名称")
+    canonical_name = models.CharField(max_length=200, blank=True)
+    aliases = models.JSONField(default=list, blank=True)
+    category = models.CharField(max_length=100, db_index=True)
+    level = models.CharField(max_length=50, null=True, blank=True, db_index=True)
+    region = models.CharField(max_length=255, blank=True)
+    description = models.TextField()
+    introduction_sources = models.JSONField(default=list, blank=True)
+    sections = models.JSONField(default=list, blank=True)
+    overview_key = models.CharField(max_length=96, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    @property
+    def main_image_url(self):
+        return next((image.asset.url for image in self.images.all() if image.position == 0), '')
+
+    @property
+    def gallery_image_urls(self):
+        return [image.asset.url for image in self.images.all() if image.position > 0]
 
     class Meta:
         ordering = ['id']
@@ -95,16 +100,26 @@ class UserHistory(models.Model):
         return f"{self.user.username} viewed {self.heritage.name} at {self.visit_time}"
 
 
-class News(models.Model):
+class News(Content):
     """非遗资讯模型"""
+    projects = models.ManyToManyField(Heritage, related_name='news', blank=True)
+    original_publisher = models.CharField(max_length=255, blank=True)
+    source_key = models.CharField(max_length=96, blank=True)
+
     title = models.CharField(max_length=200, verbose_name="标题")
     summary = models.TextField(max_length=500, verbose_name="摘要", blank=True, null=True)
     content = models.TextField(verbose_name="内容")
     author = models.CharField(max_length=100, verbose_name="作者", blank=True, null=True)
     source = models.CharField(max_length=200, verbose_name="来源", blank=True, null=True)
     source_url = models.URLField(max_length=500, verbose_name="来源链接", blank=True, null=True)
-    image_url = models.URLField(max_length=500, verbose_name="配图链接", blank=True, null=True)
-    publish_date = models.DateTimeField(verbose_name="发布时间")
+    cover_asset = models.ForeignKey('Asset', models.PROTECT, null=True, blank=True)
+    cover_credit = models.JSONField(default=dict, blank=True)
+
+    @property
+    def image_url(self):
+        return self.cover_asset.url if self.cover_asset_id else ''
+
+    publish_date = models.DateField(verbose_name="发布时间")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
@@ -121,7 +136,19 @@ class News(models.Model):
         return self.title
 
 
-class Policy(models.Model):
+class Policy(Content):
+    kind_raw = models.CharField(max_length=255, blank=True)
+    source_key = models.CharField(max_length=96, blank=True)
+    legal_status_evidence = models.JSONField(default=dict, blank=True)
+    signed_on = models.DateField(null=True, blank=True)
+    adopted_on = models.DateField(null=True, blank=True)
+    approved_on = models.DateField(null=True, blank=True)
+    particulars = models.JSONField(default=dict, blank=True)
+
+    @property
+    def attachment_url(self):
+        return next((item.asset.url for item in self.attachments.all()), '')
+
     POLICY_TYPE_CHOICES = [
         ('law', '法律法规'),
         ('regulation', '部门规章'),
@@ -141,7 +168,6 @@ class Policy(models.Model):
     publish_date = models.DateField(verbose_name="发布日期")
     effective_date = models.DateField(blank=True, null=True, verbose_name="生效日期")
     source_url = models.URLField(max_length=500, blank=True, null=True, verbose_name="来源链接")
-    attachment_url = models.URLField(max_length=500, blank=True, null=True, verbose_name="附件链接")
     tags = models.CharField(max_length=200, blank=True, null=True, verbose_name="标签")
     view_count = models.PositiveIntegerField(default=0, verbose_name="浏览量")
     is_active = models.BooleanField(default=True, verbose_name="是否激活")

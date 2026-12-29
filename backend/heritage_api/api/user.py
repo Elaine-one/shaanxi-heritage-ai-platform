@@ -215,13 +215,13 @@ class UserDataExportView(APIView):
                     'heritage_id': favorite.heritage.id,
                     'heritage_name': favorite.heritage.name,
                     'created_at': favorite.created_at.isoformat(),
-                } for favorite in UserFavorite.objects.filter(user=user).select_related('heritage')]
+                } for favorite in UserFavorite.objects.filter(user=user, heritage__is_active=True).select_related('heritage')]
 
                 history_data = [{
                     'heritage_id': record.heritage.id,
                     'heritage_name': record.heritage.name,
                     'visit_time': record.visit_time.isoformat(),
-                } for record in UserHistory.objects.filter(user=user).select_related('heritage')]
+                } for record in UserHistory.objects.filter(user=user, heritage__is_active=True).select_related('heritage')]
 
                 likes_data = [{
                     'creation_id': like.creation.id,

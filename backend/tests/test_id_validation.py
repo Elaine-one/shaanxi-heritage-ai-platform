@@ -28,7 +28,7 @@ VALID_ID_INPUTS = [1, "1"]
 def _heritage(pk, name):
     return Heritage.objects.create(
         id=pk, name=name, category="传统技艺", level="国家级",
-        region="西安市", description="说明", history="历史",
+        region="西安市", description="说明", sections=[{"title":"沿革","text":"历史"}],
     )
 
 
@@ -81,6 +81,18 @@ class HistoryIdValidationTests(TestCase):
     def _snapshot(self):
         return list(UserHistory.objects.order_by("pk").values_list(
             "pk", "user_id", "heritage_id", "visit_time"))
+
+    def test_collection_actions_reject_non_object_payloads(self):
+        before = self._snapshot()
+        for method, endpoint in (
+            (self.client.post, 'favorites/add'), (self.client.post, 'favorites/remove'),
+            (self.client.post, 'history/add'), (self.client.delete, 'history/remove'),
+        ):
+            with self.subTest(endpoint=endpoint):
+                result = method(f'/api/{endpoint}/', [1], format='json')
+                self.assertEqual(result.status_code, 400)
+        self.assertEqual(self._snapshot(), before)
+        self.assertFalse(UserFavorite.objects.exists())
 
     def test_add_rejects_invalid_ids_without_side_effects(self):
         before = self._snapshot()

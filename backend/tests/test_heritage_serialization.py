@@ -13,39 +13,31 @@ class HeritageSerializationTests(TestCase):
     def setUp(self):
         self.obj = Heritage.objects.create(
             name="某测试项目", level="省级", category="传统技艺", region="铜川市",
-            batch="国家级第二批（2008年）",
             description="本展览不提供治疗建议。讲解员将在周末介绍传统养生文化。",
-            history="项目编号VIII-21。该展馆已有十年历史。请向保护单位咨询开放时间。",
-            value="润肠通便有效率81.3%。",
-            inheritors="张三、李四",
+            sections=[{"title": "历史", "text": "项目编号VIII-21。该展馆已有十年历史。"},
+                      {"title": "价值", "text": "读者可从展陈了解器具的用途。"}],
         )
 
     def test_public_serializer_returns_business_values_unchanged(self):
         data = HeritageSerializer(self.obj).data
-        assert data["history"] == self.obj.history
-        assert data["value"] == self.obj.value
+        assert data["sections"] == self.obj.sections
         assert data["description"] == self.obj.description
-        assert data["inheritors"] == "张三、李四"
         assert data["level"] == "省级"
-        assert data["batch"] == "国家级第二批（2008年）"
+        assert data["people"] == []
         assert "fact_credibility" not in data and "official_name" not in data
 
     def test_admin_serializer_returns_same_business_values(self):
         public = HeritageSerializer(self.obj).data
         admin = AdminHeritageSerializer(self.obj).data
-        for key in ("name", "level", "batch", "category", "region",
-                    "description", "history", "value", "inheritors"):
+        for key in ("name", "level", "category", "region", "description", "sections", "people"):
             assert admin[key] == public[key]
 
     def test_serializer_does_not_depend_on_project_identity(self):
-        other = Heritage.objects.create(
-            name="另一项目", level="国家级", category="传统音乐", region="延安市",
-            batch="第一批", description="正常业务描述。", history="正常历史资料。",
-            value="正常文化价值。", inheritors="赵丙、钱丁",
-        )
+        other = Heritage.objects.create(name=self.obj.name, category="传统音乐", region="延安市",
+                                        description="正常业务描述。")
         data = HeritageSerializer(other).data
-        assert data["name"] == "另一项目" and data["inheritors"] == "赵丙、钱丁"
-        assert data["history"] == "正常历史资料。" and "fact_credibility" not in data
+        assert data["name"] == self.obj.name and data["public_id"] != self.obj.public_id
+        assert data["sections"] == [] and "fact_credibility" not in data
 
 
 class HeritageStatsEndpointTests(TestCase):
@@ -56,15 +48,16 @@ class HeritageStatsEndpointTests(TestCase):
             Heritage.objects.create(
                 name=f"统计项目{index}", level=level, category="传统戏剧", region="渭南市")
 
-    def test_stats_aggregates_by_level_and_ignores_blank(self):
+    def test_stats_counts_unranked_without_assigning_level(self):
         from rest_framework.test import APIClient
         client = APIClient()
         response = client.get("/api/items/stats/")
         assert response.status_code == 200, response.content
         payload = response.json()
         by_level = {row["level"]: row["count"] for row in payload["by_level"]}
-        assert by_level == {"国家级": 2, "省级": 1, "市级": 1}
-        assert payload["total"] == 4
+        assert by_level == {"国家级": 2, "省级": 1, "市级": 1, "县级": 0}
+        assert payload["total"] == 6
+        assert payload["unranked"] == 2
 
     def test_stats_is_get_only_without_side_effects(self):
         """写方法不可获得统计结果（405/403/400 等非 2xx），且无任何写副作用。"""

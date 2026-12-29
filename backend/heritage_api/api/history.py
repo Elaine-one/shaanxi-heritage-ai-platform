@@ -19,17 +19,20 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
 
     需要用户登录才能操作。
     """
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
     permission_classes = [IsAuthenticated]
     serializer_class = UserHistorySerializer
     
     def get_queryset(self):
         # 用户只能访问自己的浏览历史
-        return UserHistory.objects.filter(user=self.request.user)
+        return (UserHistory.objects.filter(user=self.request.user).order_by('-visit_time', '-pk')
+                .select_related('heritage').prefetch_related(
+                    'heritage__recognitions', 'heritage__areas__region', 'heritage__images__asset'))
     
     @action(detail=False, methods=['post'])
     def add(self, request):
         """添加浏览历史记录"""
-        raw_heritage_id = request.data.get('heritage_id')
+        raw_heritage_id = request.data.get('heritage_id') if isinstance(request.data, dict) else None
         if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -38,7 +41,7 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
             return Response({'error': 'heritage_id 参数无效'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            heritage = Heritage.objects.get(id=heritage_id)
+            heritage = Heritage.objects.get(id=heritage_id, is_active=True)
         except Heritage.DoesNotExist:
             return Response({'error': '非遗项目不存在'}, status=status.HTTP_404_NOT_FOUND)
         
@@ -61,9 +64,11 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
         """获取用户浏览历史列表"""
         history_records = self.get_queryset().select_related('heritage')
         
+        from ..services.catalog import directory
+        context = {'compact': True, 'directory': directory()}
         history_data = []
         for record in history_records:
-            heritage_data = HeritageSerializer(record.heritage, context={'request': request}).data
+            heritage_data = HeritageSerializer(record.heritage, context=context).data
             heritage_data['visit_time'] = record.visit_time
             history_data.append(heritage_data)
         
@@ -80,7 +85,7 @@ class UserHistoryViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['delete'])
     def remove(self, request):
         """删除特定的浏览历史记录"""
-        raw_heritage_id = request.data.get('heritage_id')
+        raw_heritage_id = request.data.get('heritage_id') if isinstance(request.data, dict) else None
         if raw_heritage_id is None or raw_heritage_id == '':
             return Response({'error': '缺少heritage_id参数'}, status=status.HTTP_400_BAD_REQUEST)
 

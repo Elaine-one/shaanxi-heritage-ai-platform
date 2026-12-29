@@ -158,31 +158,23 @@ class UserAdmin(BaseUserAdmin):
 
 # 非遗管理
 
+class CatalogReadOnly(admin.ModelAdmin):
+    """内容修订统一由管理 API 处理。"""
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Heritage)
-class HeritageAdmin(admin.ModelAdmin):
-    list_display = ('name', 'category', 'level', 'region', 'batch')
-    list_filter = ('category', 'level', 'region', 'batch')
-    search_fields = ('name', 'description')
-    ordering = ('id',)
-    list_per_page = 20
-    
-    fieldsets = (
-        ('基本信息', {
-            'fields': ('name', 'pinyin_name', 'category', 'level', 'region', 'batch')
-        }),
-        ('详细描述', {
-            'fields': ('description', 'history', 'features', 'value', 'status', 'protection_measures')
-        }),
-        ('地理位置', {
-            'fields': ('latitude', 'longitude')
-        }),
-        ('相关信息', {
-            'fields': ('inheritors', 'related_works')
-        }),
-        ('图片', {
-            'fields': ('main_image_url', 'gallery_image_urls')
-        })
-    )
+class HeritageAdmin(CatalogReadOnly):
+    list_display = ('name', 'category', 'level', 'region', 'is_active')
+    list_filter = ('category', 'level', 'is_active')
+    search_fields = ('name', 'canonical_name', 'description')
 
 
 @admin.register(UserFavorite)
@@ -239,13 +231,13 @@ class UserHistoryAdmin(admin.ModelAdmin):
 # 资讯管理
 
 @admin.register(News)
-class NewsAdmin(admin.ModelAdmin):
+class NewsAdmin(CatalogReadOnly):
     list_display = ('title', 'author', 'publish_date', 'view_count', 'is_featured', 'is_active')
     list_filter = ('is_active', 'is_featured', 'publish_date', 'source')
     search_fields = ('title', 'summary', 'content', 'author', 'tags')
     ordering = ('-publish_date',)
     list_per_page = 20
-    list_editable = ('is_active', 'is_featured')
+
     verbose_name = '新闻资讯'
     verbose_name_plural = '新闻资讯'
     
@@ -254,7 +246,7 @@ class NewsAdmin(admin.ModelAdmin):
             'fields': ('title', 'summary', 'author', 'source', 'source_url')
         }),
         ('内容', {
-            'fields': ('content', 'image_url')
+            'fields': ('content', 'cover_asset')
         }),
         ('发布设置', {
             'fields': ('publish_date', 'is_active', 'is_featured')
@@ -272,13 +264,13 @@ class NewsAdmin(admin.ModelAdmin):
 
 
 @admin.register(Policy)
-class PolicyAdmin(admin.ModelAdmin):
+class PolicyAdmin(CatalogReadOnly):
     list_display = ('title', 'policy_number', 'issuing_authority', 'get_policy_type_display', 'publish_date', 'view_count', 'is_active')
     list_filter = ('is_active', 'policy_type', 'publish_date', 'issuing_authority')
     search_fields = ('title', 'summary', 'content', 'policy_number', 'issuing_authority', 'tags')
     ordering = ('-publish_date',)
     list_per_page = 20
-    list_editable = ('is_active',)
+
     verbose_name = '政策法规'
     verbose_name_plural = '政策法规'
     
@@ -298,7 +290,7 @@ class PolicyAdmin(admin.ModelAdmin):
             'fields': ('publish_date', 'effective_date', 'is_active')
         }),
         ('链接附件', {
-            'fields': ('source_url', 'attachment_url')
+            'fields': ('source_url',)
         }),
         ('分类标签', {
             'fields': ('tags',)
