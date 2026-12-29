@@ -3048,13 +3048,13 @@ def test_report_map_links_and_atlas_follow_verified_coordinates():
     )
 
     place = {"name": "测试馆", "longitude": "107.240000",
-             "latitude": "34.360000", "precision": "exact"}
+             "latitude": "34.360000", "precision": "exact", "navigation": True, "coordinate_system": "GCJ-02"}
     marker = _amap_marker_url(place)
     assert marker.startswith("https://uri.amap.com/marker?position=107.240000,34.360000")
     assert "coordinate=gaode" in marker
     assert _amap_marker_url({**place, "precision": "region"}) == ""
-    origin = {"name": "西安", "longitude": "108.94", "latitude": "34.26", "precision": "exact"}
-    destination = {"name": "宝鸡", "longitude": "107.24", "latitude": "34.36", "precision": "exact"}
+    origin = {"name": "西安", "longitude": "108.94", "latitude": "34.26", "precision": "exact", "navigation": True, "coordinate_system": "GCJ-02"}
+    destination = {"name": "宝鸡", "longitude": "107.24", "latitude": "34.36", "precision": "exact", "navigation": True, "coordinate_system": "GCJ-02"}
     assert "mode=car" in _amap_navigation_url(origin, destination, "driving")
     assert "mode=bus" in _amap_navigation_url(origin, destination, "public_transit")
     assert "mode=walk" in _amap_navigation_url(origin, destination, "walking")
@@ -3137,7 +3137,7 @@ def test_supplementary_html_escapes_injection():
 
 
 
-def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
+def test_place_coordinates_drop_same_name_ambiguity_and_administrative_labels():
     from Agent.orchestration.report.simplified_report import (
         build_report_days, build_report_meta, build_trip_facts, parse_commentary,
     )
@@ -3173,8 +3173,8 @@ def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
     facts = build_trip_facts(payload, _)
     # 同名地点出现相距较远的两个坐标：不猜、不生成链接。
     assert "钟楼" not in facts["places"]
-    assert facts["places"]["咸阳市"]["precision"] == "exact"
-    assert facts["places"]["宝鸡市凤翔区"]["precision"] == "exact"
+    assert "咸阳市" not in facts["places"]
+    assert "宝鸡市凤翔区" not in facts["places"]
     days = build_report_days(payload, _, facts=facts)
     sections = parse_commentary(
         "## 总览" + chr(10) + "概述" + chr(10) + "### 第 1 天" + chr(10) + "内容",
@@ -3182,8 +3182,8 @@ def test_place_coordinates_drop_same_name_ambiguity_and_link_navigation():
     html = render_professional_report_html(
         days, sections, title="标题", meta=build_report_meta(payload, {}, facts),
         assessment="complete", facts=facts)
-    assert "uri.amap.com/navigation" in html and "mode=car" in html
-    assert "uri.amap.com/marker" in html
+    assert "uri.amap.com/navigation" not in html
+    assert "uri.amap.com/marker" not in html
 
 
 def test_complete_label_and_distance_rounding_do_not_overclaim():

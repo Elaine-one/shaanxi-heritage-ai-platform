@@ -1099,7 +1099,7 @@ class TestGraphHeritageLocationReader:
         class Graph:
             def read_projects(self, **filters):
                 assert filters["ids"] == [11, 21]
-                return [{"project": {"id": 11, "name": "安塞腰鼓", "region": "延安", "latitude": 36.86, "longitude": 109.32}},
+                return [{"project": {"id": 11, "name": "安塞腰鼓", "region": "延安", "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 36.86, "longitude": 109.32}},
                         {"project": {"id": 21, "name": "秦腔", "region": "西安"}}]
         facts = asyncio.run(GraphHeritageProjectReader(Graph()).read_locations(["heritage-11", "heritage-21"]))
         assert facts["heritage-11"].precision is LocationPrecision.EXACT

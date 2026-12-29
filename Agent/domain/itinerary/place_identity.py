@@ -28,6 +28,7 @@ from dataclasses import dataclass
 __all__ = [
     "ParsedPlace",
     "normalize_coordinate_text",
+    "parse_coordinate_pair",
     "parse_place_name",
     "place_relation",
     "same_place_identity",
@@ -279,6 +280,19 @@ def _chain_relation(left: list[str], right: list[str]) -> str | None:
 
 
 _COORD_PAIR = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,2}(?:\.\d+)?)\s*$")
+
+
+def parse_coordinate_pair(longitude, latitude) -> tuple[float, float] | None:
+    """解析外部记录的经纬度。布尔值不能当作 0 或 1 度。"""
+    if isinstance(longitude, bool) or isinstance(latitude, bool):
+        return None
+    try:
+        lon, lat = float(longitude), float(latitude)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        return None
+    return lon, lat
 
 
 def normalize_coordinate_text(value) -> str | None:

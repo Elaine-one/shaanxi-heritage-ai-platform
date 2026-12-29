@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from Agent.domain.itinerary.activity_plan import day_display_title
+from Agent.domain.itinerary.place_identity import parse_coordinate_pair
 from Agent.domain.plan_artifacts.report_operation import assessment_label
 from Agent.orchestration.report.report_html import _markdown_html
 from Agent.orchestration.report.simplified_report import (
@@ -501,21 +502,16 @@ def _map_places(facts) -> dict:
         return {}
     return {str(name): row for name, row in places.items()
             if isinstance(row, Mapping)
-            and str(row.get("precision") or "") in {"exact", "approximate"}}
+            and _valid_coord(row) is not None}
 
 
 def _valid_coord(place) -> tuple[float, float] | None:
     if not isinstance(place, Mapping):
         return None
-    if str(place.get("precision") or "") not in {"exact", "approximate"}:
+    if (place.get("precision") != "exact" or place.get("navigation") is not True
+            or place.get("coordinate_system") != "GCJ-02"):
         return None
-    try:
-        lon, lat = float(place.get("longitude")), float(place.get("latitude"))
-    except (TypeError, ValueError):
-        return None
-    if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
-        return None
-    return lon, lat
+    return parse_coordinate_pair(place.get("longitude"), place.get("latitude"))
 
 
 def _amap_marker_url(place) -> str:

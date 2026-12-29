@@ -13,10 +13,10 @@ class _Graph:
     def __init__(self):
         self.calls = []
         self.rows = [
-            {"id": 1, "name": "安塞腰鼓", "category": "传统舞蹈", "region": "延安", "description": "长" * 400, "longitude": 109.32, "latitude": 36.86},
-            {"id": 2, "name": "延安剪纸", "category": "传统美术", "region": "延安", "longitude": 109.40, "latitude": 36.90},
-            {"id": 3, "name": "秦腔", "category": "传统戏剧", "region": "西安", "longitude": 108.94, "latitude": 34.34},
-            {"id": 4, "name": "陕北民歌", "category": "传统音乐", "region": "延安", "longitude": 110.50, "latitude": 37.50},
+            {"id": 1, "name": "安塞腰鼓", "category": "传统舞蹈", "region": "延安", "description": "长" * 400, "longitude": 109.32, "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 36.86},
+            {"id": 2, "name": "延安剪纸", "category": "传统美术", "region": "延安", "longitude": 109.40, "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 36.90},
+            {"id": 3, "name": "秦腔", "category": "传统戏剧", "region": "西安", "longitude": 108.94, "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 34.34},
+            {"id": 4, "name": "陕北民歌", "category": "传统音乐", "region": "延安", "longitude": 110.50, "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 37.50},
             {"id": 9, "name": "无坐标项目", "category": "传统音乐", "region": "延安"},
         ]
 

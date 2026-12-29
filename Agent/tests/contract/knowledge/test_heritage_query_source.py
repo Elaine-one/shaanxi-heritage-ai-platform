@@ -47,7 +47,7 @@ def _source(driver):
 def _row(**overrides):
     return {"project": {"id": 11, "name": "安塞腰鼓", "category": "传统舞蹈",
         "level": "国家级", "region": "陕西省延安市", "description": "简介正文",
-        "status": "存续状况", "latitude": 36.86, "longitude": 109.32,
+        "status": "存续状况", "precision": "exact", "coordinate_system": "GCJ-02", "navigation": True, "latitude": 36.86, "longitude": 109.32,
         "main_image_url": "/media/heritage/11/main.jpg",
         "gallery_image_urls": '["/media/heritage/11/a.jpg", "/etc/passwd"]', **overrides}}
 

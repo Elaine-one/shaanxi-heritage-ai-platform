@@ -341,7 +341,7 @@
                 var itinerary = el('details', 'ph-reports-summary');
                 itinerary.appendChild(el('summary', null, '查看行程摘要'));
                 var names = el('ul', 'ph-reports-item-heritages');
-                Array.from(new Set(plan.heritage_names)).forEach(function (name) {
+                plan.heritage_names.forEach(function (name) {
                     names.appendChild(el('li', null, name));
                 });
                 itinerary.appendChild(names);

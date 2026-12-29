@@ -6,6 +6,7 @@ import json
 from typing import Mapping, Sequence
 
 from Agent.core.contracts import HarnessRuntimeError
+from Agent.domain.itinerary.place_identity import parse_coordinate_pair
 from Agent.domain.itinerary.travel_planning import (
     HeritageProjectLocation, HeritageProjectProfile, HeritageQuerySpec,
     LocationPrecision, LocationSource, validate_heritage_id, validate_media_path,
@@ -94,17 +95,14 @@ def profile_from_row(row: Mapping) -> HeritageProjectProfile | None:
         return None
 
 
-def _format_coord(value) -> str:
-    """坐标 → 领域字符串（原值浮点化；不做静默舍入）。"""
-    return str(float(value))
-
-
 def location_from_row(row: Mapping) -> HeritageProjectLocation | None:
     """Map a curated location without inventing missing coordinates."""
     heritage_id = f"heritage-{row['id']}"
-    longitude = row.get("longitude")
-    latitude = row.get("latitude")
-    has_coords = longitude is not None and latitude is not None
+    # 文化分布点绝不能成为导航坐标。只有显式核实的目的地可进入距离与路线工具。
+    coords = None
+    if (row.get("navigation") is True and row.get("precision") == "exact"
+            and row.get("coordinate_system") == "GCJ-02"):
+        coords = parse_coordinate_pair(row.get("longitude"), row.get("latitude"))
     try:
         return HeritageProjectLocation(
             heritage_id=heritage_id,
@@ -112,12 +110,9 @@ def location_from_row(row: Mapping) -> HeritageProjectLocation | None:
             region=str(row.get("region") or ""),
             category=str(row.get("category") or ""),
             source=LocationSource.KNOWLEDGE_BASE,
-            longitude=_format_coord(longitude) if has_coords else None,
-            latitude=_format_coord(latitude) if has_coords else None,
-            precision=(
-                LocationPrecision.EXACT if has_coords
-                else LocationPrecision.REGION
-            ),
+            longitude=str(coords[0]) if coords else None,
+            latitude=str(coords[1]) if coords else None,
+            precision=LocationPrecision.EXACT if coords else LocationPrecision.REGION,
         )
     except (HarnessRuntimeError, KeyError, TypeError, ValueError):
         # 单行数据不合法不炸整体：缺席处理（调用方生成待确认项）。

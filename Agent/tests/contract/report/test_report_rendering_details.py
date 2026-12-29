@@ -188,7 +188,7 @@ def _movement_days():
 def _single_place_facts():
     return {"places": {"渭南皮影博物馆": {
         "name": "渭南皮影博物馆", "longitude": 109.77, "latitude": 34.51,
-        "precision": "exact"}}}
+        "precision": "exact", "navigation": True, "coordinate_system": "GCJ-02"}}}
 
 
 def test_single_coordinate_falls_back_to_text_movement_not_svg():

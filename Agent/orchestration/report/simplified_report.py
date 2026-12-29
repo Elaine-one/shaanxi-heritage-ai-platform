@@ -33,6 +33,7 @@ from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening
 from Agent.domain.itinerary.route_timing import (
     date_in_evidence, route_schedule_issues, schedule_evidence_issues,
 )
+from Agent.domain.itinerary.place_identity import parse_coordinate_pair, parse_place_name
 from Agent.domain.research.usability import (
     coarse_route_endpoint, normalize_route_transport_mode, record_evidence_text,
     route_endpoint_compatible, route_evidence_purpose, route_query_endpoints,
@@ -897,7 +898,7 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
     """报告展示用的地点坐标索引（仅用于位置示意与地图跳转，不参与事实判定）。
 
     来源与优先级：地图详情/地点解析（精确坐标）> 已核验路线 provider 端点
-    （仅精确/近似精度；城市/区域中心点不当作具体地点坐标）。只按计划
+    （只接受精确地点，城市及区域中心点不能用作导航）。只按计划
     地点全名匹配；同一名称出现多个相距较远的坐标时不猜、不生成坐标。
     """
     wanted: set[str] = set()
@@ -911,38 +912,47 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
                 wanted.add(item.place.name.strip())
     if not wanted:
         return {}
-    ranks = {"exact": 3, "approximate": 2, "region": 1}
+
+    def navigable(row, payload, *, amap_detail=False):
+        # 只有已识别的高德结果可沿用来源契约，不能把未知坐标系默认为高德。
+        capability = payload.get("capability")
+        provider = capability.get("provider") if isinstance(capability, Mapping) else None
+        amap = amap_detail or provider in ("amap_geocoding", "amap_route", "amap_transit")
+        crs = [item[key] for item in (payload, row)
+               for key in ("coordinate_system", "crs") if key in item]
+        return (
+            (amap or bool(crs)) and all(value == "GCJ-02" for value in crs)
+            and payload.get("navigation", True) is True
+            and row.get("navigation", payload.get("navigation", amap)) is True
+            and row.get("precision", "exact" if amap_detail else None) == "exact"
+            and payload.get("precision", "exact") == "exact"
+        )
+
     coords: dict[str, dict] = {}
     candidates: dict[str, list[tuple[float, float]]] = {}
 
-    def add(name, lon, lat, precision, region=""):
+    def add(name, lon, lat, region=""):
         name = str(name or "").strip()
-        precision = str(precision or "exact").strip().lower() or "exact"
-        if name not in wanted or precision not in {"exact", "approximate", "region"}:
+        if name not in wanted or not parse_place_name(name).core:
             return
-        try:
-            lon_f, lat_f = float(lon), float(lat)
-        except (TypeError, ValueError):
+        pair = parse_coordinate_pair(lon, lat)
+        if pair is None:
             return
-        if not (-180.0 <= lon_f <= 180.0 and -90.0 <= lat_f <= 90.0):
-            return
-        candidates.setdefault(name, []).append((lon_f, lat_f))
-        current = coords.get(name)
-        if current is not None and current["_rank"] >= ranks[precision]:
+        lon_f, lat_f = pair
+        candidates.setdefault(name, []).append(pair)
+        if name in coords:
             return
         coords[name] = {"name": name, "longitude": round(lon_f, 6),
-                        "latitude": round(lat_f, 6), "precision": precision,
-                        "admin_region": str(region or ""), "_rank": ranks[precision]}
+                        "latitude": round(lat_f, 6), "precision": "exact",
+                        "coordinate_system": "GCJ-02", "navigation": True,
+                        "admin_region": str(region or "")}
 
     def parse_location_text(value):
         text = str(value or "").strip()
         if "," not in text:
             return None
         lon, _, lat = text.partition(",")
-        try:
-            return float(lon), float(lat)
-        except ValueError:
-            return None
+        return lon, lat
 
     for record in (records or {}).values():
         source = _record_source(record)
@@ -956,8 +966,8 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
                     continue
                 name = str(row.get("name") or "").strip()
                 pair = parse_location_text(row.get("location"))
-                if name in wanted and pair is not None:
-                    add(name, pair[0], pair[1], "exact",
+                if name in wanted and pair is not None and navigable(row, payload, amap_detail=True):
+                    add(name, pair[0], pair[1],
                         str(row.get("city") or row.get("district") or ""))
         elif source == "lookup_travel_location":
             node = payload.get("location") if isinstance(payload.get("location"), Mapping) else payload
@@ -968,9 +978,8 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
             lon = node.get("longitude", node.get("lon"))
             lat = node.get("latitude", node.get("lat"))
             if name and lon not in (None, "") and lat not in (None, ""):
-                precision = str(node.get("precision") or "approximate")
-                if not coarse_route_endpoint({"origin": node}, name, None):
-                    add(name, lon, lat, precision, node.get("admin_region") or "")
+                if navigable(node, payload) and not coarse_route_endpoint({"origin": node}, name, None):
+                    add(name, lon, lat, node.get("admin_region") or "")
     for day in plan.days:
         for item in day.items:
             if item.kind != "transport" or not item.route_record_id:
@@ -986,13 +995,12 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
                 node = endpoints.get(side)
                 if place is None or not isinstance(node, Mapping):
                     continue
-                precision = str(node.get("precision") or "unknown").lower()
-                if precision not in {"exact", "approximate"}:
+                if not navigable(node, payload):
                     continue
                 lon = node.get("longitude", node.get("lon"))
                 lat = node.get("latitude", node.get("lat"))
                 if lon not in (None, "") and lat not in (None, ""):
-                    add(place.name, lon, lat, precision, node.get("admin_region") or "")
+                    add(place.name, lon, lat, node.get("admin_region") or "")
     result = {}
     for name, row in coords.items():
         points = candidates.get(name) or []
@@ -1001,7 +1009,7 @@ def _place_coordinates(plan, records: dict, verified_route_records) -> dict[str,
         if any(abs(lon - points[0][0]) > 0.02 or abs(lat - points[0][1]) > 0.02
                for lon, lat in points[1:]):
             continue
-        result[name] = {key: value for key, value in row.items() if key != "_rank"}
+        result[name] = row
     return result
 
 
