@@ -59,11 +59,13 @@ from Agent.runtime.model_provider import (
     ModelTokenUsage,
     ProviderRuntimeModel,
 )
+from Agent.runtime.session.conversation_context import ConversationContextModel
 from Agent.threads import (
     InMemoryThreadRepository,
     InMemoryTranscriptRepository,
     MemoryRecoveryStore,
 )
+from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
 from _identity_stub import SessionIdentityProviderStub
 
 pytestmark = pytest.mark.asyncio
@@ -170,9 +172,15 @@ def _build_app(model, *, knowledge=None):
         checkpoint_provider=rs._provider,
         knowledge_retrieval=knowledge,
     )
+    # 与生产装配同构：模型经会话投影层包装（每步从 Transcript owner 重建
+    # 窗口；初装配只承载引用声明）。
+    run_model = ConversationContextModel(
+        model, thread_repo=trepo, transcript_repo=tr,
+        summary_store=InMemoryConversationSummaryStore(trepo, tr),
+    )
     harness = InMemoryHeritageHarness(
         deps=deps_h, thread_repo=trepo, transcript_repo=tr,
-        recovery_store=rs, model=model, executor=ToolExecutor(
+        recovery_store=rs, model=run_model, executor=ToolExecutor(
             [tool], default_timeout_seconds=10,
         ),
     )

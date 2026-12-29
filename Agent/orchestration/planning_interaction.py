@@ -1,18 +1,28 @@
 # -*- coding: utf-8 -*-
 """交互答案的规划落库。
 
-``ask_user`` 用 ``field`` 声明本问题对应的规划字段时，用户的回答由
-**服务端**写入草稿——草稿写入不依赖模型自行调用 ``update_draft``，避免
-模型时写时不写导致的重问闭环。
+``ask_user`` 用 ``field`` 声明本问题对应的规划字段时，受控枚举/整数、
+``interests`` 与 ``heritage_interests`` 的回答由**服务端**无歧义写入草稿
+并按既有 profile 策略沉淀长期记忆；开放文本字段与 ``plan_date`` 不由
+服务端猜测，答案留在上下文由模型按命题调用 ``update_draft`` / ``defer``
+写入（``special_requests`` 在验证为明确用户需求后同样沉淀长期记忆）。
 
 边界与原则：
 
-- **只做无歧义转换**：``field`` 缺省、字段未知、答案映射不到受控值时
-  一律不写（``resolve_field_answer`` 返回 False）。答复照常回给模型，
-  不阻断 resume——本模块不猜测、不伪造。
-- **失败降级**：写入抛错（值非法 / 版本冲突 / 存储未就绪）只记录，
-  **不阻断 resume**。resume 是主操作、草稿写入是增强；未写入时模型
-  仍走既有 ``update_draft`` 路径。
+- **只做无歧义转换**：仅受控枚举/整数、``interests`` 与
+  ``heritage_interests`` 在答案可无歧义映射时自动写入（``resolve_field_answer``
+  返回 False 时一律不写）。开放文本字段（出发地/预算/特殊限制）与
+  ``plan_date`` 不由服务端猜测自由文本语义：答案留在上下文与证据域，
+  由模型结合对话用 ``update_draft`` 按命题写入，或按用户意图用 ``defer``
+  暂置。答复照常回给模型，不阻断 resume。
+- **同一验证流水**：自动写入复用 ``propositions.validate_field_updates``
+  的命题验证面（quote 证据域、受控值域、时间重算）后再经
+  ``TravelPlanningCoordinator.apply_updates`` 落库，与 ``update_draft``
+  工具同一套契约，不自建第二套写入口径。答案以字段绑定证据参与验证，
+  区分点选与自由输入来源。
+- **失败降级**：解析失败 / 验证拒绝 / 写入抛错（值非法 / 版本冲突 /
+  存储未就绪）只记录，**不阻断 resume**。resume 是主操作、草稿写入是
+  增强；未写入时模型仍走既有 ``update_draft`` 路径。
 - **owner 边界**：经 ``get_by_thread(thread_id, actor)`` 强制，与 PATCH
   端点同一存储语义（跨用户不可见）。
 - **写入路径同源**：复用 ``TravelPlanningCoordinator.apply_updates`` 与
@@ -26,32 +36,113 @@ runtime 包对草稿存储零引用）。通用 resume 端点只调用注入的�
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, Awaitable, Callable
 
 from Agent.core.contracts import ErrorCode, HarnessRuntimeError
+from Agent.core.contracts.clock import beijing_today
+from Agent.core.contracts.events import utc_now
+from Agent.domain.planning_draft import propositions
 from Agent.domain.planning_draft.planning import (
     FIELD_LABELS, TravelPlanningCoordinator, resolve_field_answer,
 )
 from Agent.domain.planning_draft.heritage_selection import selection_entries
-from Agent.personalization import UserMemoryFact
+from Agent.personalization.profile_memory import (
+    PROFILE_MEMORY_FIELDS, put_profile_fact,
+)
 
 __all__ = ["build_interaction_answer_sink", "build_interaction_answer_validator"]
 
 _LOGGER = logging.getLogger(__name__)
 
-#: 有资格沉淀为长期记忆的字段：仅语义上跨行程稳定的用户特质
-#: （节奏偏好、主题偏好、特殊限制如饮食/行动约束，其答案本质是
-#: "这个人是怎样的"，而非"这次怎么走"）。出行方式、预算档位、
-#: 同行人群、出发地等看似偏好、实则逐行程可变的字段刻意排除：
-#: 误沉淀的代价是污染每个后续行程的上下文，漏沉淀的代价只是下次
-#: 在 Ask 里重新确认一次——不对称，取保守一侧。任务参数类字段
-#: （行程天数/出发日期/本次人数/本次总预算）同理只入草稿。
-_PROFILE_FIELDS = frozenset({
-    "pace", "interests", "special_requests",
-})
+def _answer_source(options: Any, answer: str) -> str:
+    """答案来源标注：点选卡片 vs 自由输入（受控值域见命题更新来源）。
+
+    仅用于审计语义，不参与值校验——值本身仍由领域校验把关。``options``
+    必须是**本题**的选项：批量题的选项在 ``spec.options``（顶层 options
+    为空，用顶层会把点选答案误标成自由输入）；旧单题现场的题目选项即
+    顶层 ``interaction.options``。
+    """
+    return "choice_card" if answer in tuple(options or ()) else "user_input"
+
+
+def _plan_answer(field: str, answer: str,
+                 options: Any) -> tuple[str, Any, str, str] | None:
+    """单条答案 → 写入计划（单题/批量共用）。
+
+    返回 ``(field, value, source, answer_text)``；``None`` 表示不自动写
+    （开放文本字段、plan_date、未知字段或答案无法无歧义映射），答案进入
+    上下文由模型用 ``update_draft`` / ``defer`` 处理。
+    """
+    text = answer.strip()
+    source = _answer_source(options, text)
+    applied, value = resolve_field_answer(field, answer, options=options)
+    if not applied:
+        return None
+    return (field, value, source, text)
+
+
+def _persist_answer_plans(planning_repo: Any, draft: Any,
+                          plans: list[tuple[str, Any, str, str]], *,
+                          actor: str, run_id: str,
+                          working_plan_reconciler: Any = None,
+                          manual_entries: Any = None,
+                          favorite_entries: Any = None,
+                          ) -> tuple[list[tuple[str, Any, str]], dict[str, Any] | None]:
+    """写入计划 → 命题验证流水 → 一次原子落库（单题/批量共用）。
+
+    答案以字段绑定证据参与 ``validate_field_updates``：quote 即答案原文，
+    绑定到本题字段；来源按点选/自由输入标注（受控来源词表校验）。
+    未通过命题验证的项不写入，答案仍在上下文中由模型处理。
+    """
+    evidence_texts: list[str] = []
+    evidence_fields: list[str] = []
+    fields_props: dict[str, dict[str, Any]] = {}
+    update_sources: dict[str, str] = {}
+    for field, value, source, answer_text in plans:
+        evidence_texts.append(answer_text)
+        evidence_fields.append(field)
+        prop: dict[str, Any] = {"value": value, "quote": answer_text}
+        if field == "travel_days":
+            # 天数答案是经 resolve_field_answer 无歧义解析的整数值：
+            # 命题按单值天数（day_count）形态过同一验证流水（裸数字
+            # 答案由字段绑定证据放行）。
+            prop["kind"] = "day_count"
+        fields_props[field] = prop
+        update_sources[field] = source
+    proposal = propositions.validate_field_updates(
+        evidence_texts=evidence_texts, evidence_fields=evidence_fields,
+        fields=fields_props,
+        current=draft.requirements, today=_interaction_today(),
+        update_sources=update_sources or None,
+    )
+    updates = list(proposal.updates)
+    if not updates and manual_entries is None and favorite_entries is None:
+        return [], None
+    updated = TravelPlanningCoordinator.apply_updates(
+        draft, updates,
+        # ``None`` = 本次未涉及偏好选择，必须保持既有快照；空集合才是
+        # “明确清空”（与批量项目选择的语义一致）。
+        manual_entries=manual_entries, favorite_entries=favorite_entries,
+    )
+    stored = planning_repo.update(updated, expected_version=draft.version)
+    outcome = _reconcile_after_answer(
+        working_plan_reconciler, previous=draft, updated=stored,
+        actor=actor, run_id=run_id)
+    # 同批可能有多个题目绑定同字段。只有验证实际选中的答案可以写偏好。
+    written = [
+        (field, value, answer_text)
+        for index, (field, value, _source, answer_text) in enumerate(plans)
+        if proposal.provenance.get(field) == index
+    ]
+    return written, outcome
+
+
+def _interaction_today() -> date:
+    """命题流水基准日（服务端时钟单一来源；无 I/O）。"""
+    return beijing_today()
 
 
 def build_interaction_answer_validator(
@@ -114,26 +205,17 @@ def build_interaction_answer_validator(
     return _validate
 
 
-def _answer_source(options: Any, answer: str) -> str:
-    """答案来源标注：点选卡片 vs 自由输入（受控值域见 ``_FIELD_SOURCES``）。
-
-    仅用于审计语义，不参与值校验——值本身仍由领域校验把关。``options``
-    必须是**本题**的选项：批量题的选项在 ``spec.options``（顶层 options
-    为空，用顶层会把点选答案误标成自由输入）；旧单题现场的题目选项即
-    顶层 ``interaction.options``。
-    """
-    return "choice_card" if answer in tuple(options or ()) else "user_input"
-
-
 def build_interaction_answer_sink(
     planning_repo: Any,
     user_memory: Any = None,
     *,
     working_plan_reconciler: Callable[..., Any] | None = None,
-) -> Callable[[Any, str, str, str], Awaitable[None]]:
+) -> Callable[..., Awaitable[dict[str, Any] | None]]:
     """构造 resume 前的答案落库处理器（由组合根装配进 ``CanonicalDeps``）。
 
-    返回的可调用签名：``async (harness, run_id, answer, actor) -> None``。
+    返回的可调用签名：``async (harness, run_id, answer, actor, *,
+    answers=None) -> dict | None``；``answer`` 为单题答案，``answers`` 为
+    批量答案列表。返回工作稿核对结论（未涉及或降级时为 ``None``）。
     需要 harness 是因为「本 Run 当前挂起的 interaction（含 ``field`` 与
     ``thread_id``）」只能从 Run 快照反查；处理器自行取用，通用端点在调用
     点不知情。
@@ -141,6 +223,7 @@ def build_interaction_answer_sink(
 
     async def _sink(harness: Any, run_id: str, answer: str | None, actor: str,
                     *, answers: Any = None) -> dict[str, Any] | None:
+        answered_at = utc_now().isoformat()
         if planning_repo is None:
             return None
         try:
@@ -156,15 +239,16 @@ def build_interaction_answer_sink(
             applied, outcome = _apply_batch_answers(
                 planning_repo, interaction, answers, actor, run_id=run_id,
                 working_plan_reconciler=working_plan_reconciler)
-            await _emit_memory_facts(user_memory, actor, interaction, applied)
+            await _emit_memory_facts(user_memory, actor, interaction, applied, answered_at)
             return outcome
         if answer is None:
             return None
         field = str(getattr(interaction, "field", "") or "")
         if not field:
             return None
-        applied, value = resolve_field_answer(field, answer)
-        if not applied and field != "selected_heritage_ids":
+        plan = _plan_answer(field, str(answer),
+                            getattr(interaction, "options", ()))
+        if plan is None and field != "selected_heritage_ids":
             return None
         outcome = None
         try:
@@ -172,7 +256,7 @@ def build_interaction_answer_sink(
             if draft is None:
                 return None
             if field == "selected_heritage_ids":
-                entries = selection_entries(draft, interaction, answer)
+                entries = selection_entries(draft, interaction, str(answer))
                 if entries is None:
                     return None
                 updated = TravelPlanningCoordinator.apply_updates(
@@ -182,27 +266,16 @@ def build_interaction_answer_sink(
                 return _reconcile_after_answer(
                     working_plan_reconciler, previous=draft, updated=stored,
                     actor=actor, run_id=run_id)
-            updated = TravelPlanningCoordinator.apply_updates(
-                draft,
-                [{
-                    "field": field,
-                    "value": value,
-                    "source": _answer_source(
-                        getattr(interaction, "options", ()), answer),
-                }],
-            )
-            stored = planning_repo.update(updated, expected_version=draft.version)
-            outcome = _reconcile_after_answer(
-                working_plan_reconciler, previous=draft, updated=stored,
-                actor=actor, run_id=run_id)
+            written, outcome = _persist_answer_plans(
+                planning_repo, draft, [plan], actor=actor,
+                run_id=run_id, working_plan_reconciler=working_plan_reconciler)
         except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume
             _LOGGER.warning(
                 "交互答案落库失败（已降级，不阻断 resume）：run=%s field=%s err=%s",
                 run_id, field, type(exc).__name__,
             )
             return None
-        await _emit_memory_facts(user_memory, actor, interaction,
-                                 [(field, value, str(answer).strip())])
+        await _emit_memory_facts(user_memory, actor, interaction, written, answered_at)
         return outcome
 
     return _sink
@@ -213,45 +286,31 @@ async def _emit_memory_facts(
     actor: str,
     interaction: Any,
     applied: list[tuple[str, Any, str]],
+    answered_at: str,
 ) -> None:
     """草稿回写成功后，把结构化偏好答案沉淀为长期记忆（失败降级不阻断）。
 
-    只写已通过 ``resolve_field_answer`` 且属 ``_PROFILE_FIELDS`` 的答案
-    （与草稿落库同源）；任务参数字段不进入长期记忆。
-    ``fact_id`` 由用户+字段确定性派生（不含值）：同字段复答为覆盖更新，
-    保证每字段至多一条现行事实，不累积自相矛盾的旧值；
-    正文存用户原话（受控值可能是英文枚举，模型上下文里应读中文原话）；
-    provenance 指向产生该答案的 interaction 与 thread。
+    只写已通过 ``resolve_field_answer`` 且属 ``PROFILE_MEMORY_FIELDS`` 的
+    答案（与草稿落库同源）；任务参数字段不进入长期记忆。事实构造、
+    同字段覆盖更新与降级日志复用 ``personalization.profile_memory``。
     """
     if user_memory is None or not applied or not actor:
         return
     thread_id = str(getattr(interaction, "thread_id", "") or "")
     interaction_id = str(getattr(interaction, "interaction_id", "") or "")
-    for field, value, display in applied:
-        if field not in _PROFILE_FIELDS:
+    for field, _value, display in applied:
+        if field not in PROFILE_MEMORY_FIELDS:
             continue
-        label = FIELD_LABELS.get(field, field)
-        fact_id = "field-" + hashlib.sha256(
-            f"{actor}|{field}".encode("utf-8")
-        ).hexdigest()[:32]
-        try:
-            fact = UserMemoryFact(
-                fact_id=fact_id,
-                user_id=actor,
-                content=f"{label}：{display}",
-                confidence=1.0,
-                # 证据是产生答案的 interaction(本层无 transcript 消息 id),
-                # 显式记入 source_interaction_id,不冒充消息引用;
-                # 删除回收按 source_thread_id 判定。
-                source_interaction_id=interaction_id or None,
-                source_thread_id=thread_id or None,
-            )
-            await user_memory.put_fact(fact)
-        except Exception as exc:  # noqa: BLE001 — 记忆是增强项，不阻断 resume
-            _LOGGER.warning(
-                "长期记忆写入失败（已降级）：user=%s field=%s fact=%s thread=%s err=%s",
-                actor, field, fact_id, thread_id, type(exc).__name__,
-            )
+        await put_profile_fact(
+            user_memory,
+            user_id=actor,
+            field=field,
+            label=FIELD_LABELS.get(field, field),
+            display=str(display),
+            thread_id=thread_id,
+            source_interaction_id=interaction_id or None,
+            answered_at=answered_at,
+        )
 
 
 def _reconcile_after_answer(working_plan_reconciler: Any, *, previous: Any,
@@ -297,32 +356,32 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                          ) -> tuple[list[tuple[str, Any, str]], dict[str, Any] | None]:
     """批量答案 → 一次原子多字段草稿提交。
 
-    只有带 ``field`` 的题目参与回写。**解析粒度**：单题答案解析失败（无法
-    映射为受控值）→ 跳过该题、其余照常（与单题路径"未识别则不写"一致）；
-    **写入粒度**：一次 ``apply_updates`` + 一次 ``update(expected_version)``
-    ——写入失败整批不落（原子）。降级语义与单题路径同（不阻断 resume）。
+    只有带 ``field`` 且属于受控自动写入范围的题目参与回写，逐题走与
+    单题路径共用的写入计划（``_plan_answer``：受控解析）。**解析粒度**：
+    单题答案解析失败（开放文本/无法映射为受控值）→ 跳过该题、其余照常
+    （与单题路径"未识别则不写"一致）；**写入粒度**：一次命题流水验证 +
+    ``apply_updates`` + 一次 ``update(expected_version)``——写入失败整批
+    不落（原子）。降级语义与单题路径同（不阻断 resume）。
     返回 ``(已写答案, 工作稿核对结论)``。
     """
     from Agent.runtime.execution.interaction_batch import question_specs
 
     try:
-        specs = {spec.id: spec for spec in question_specs(interaction)}
+        specs = question_specs(interaction)
     except Exception:  # noqa: BLE001 — 题目形态非法交回 harness 校验报错
         return [], None
-    entries: list[dict[str, Any]] = []
+    plans: list[tuple[str, Any, str, str]] = []
     manual: Any = None
     favorite: Any = None
-    for item in answers:
-        question_id = str(item.get("id") or "")
-        text = str(item.get("answer") or "").strip()
-        spec = specs.get(question_id)
-        if spec is None or not spec.field:
+    # 以题目顺序为准，与 Harness 生成证据的顺序一致。最新回答即使需要
+    # 模型消歧，也不能回退到较早的受控答案并将它写入长期记忆。
+    by_id = {item["id"]: str(item.get("answer") or "").strip() for item in answers}
+    latest = {spec.field: spec.id for spec in specs if spec.id in by_id}
+    for spec in specs:
+        if not spec.field or latest.get(spec.field) != spec.id:
             continue
-        applied, value = resolve_field_answer(spec.field, text)
-        if not applied and spec.field != "selected_heritage_ids":
-            # 无法映射为受控值的自由文本：跳过该题（其余题目照常回写），
-            # 与单题路径"未识别则不写"一致。
-            continue
+        question_id = spec.id
+        text = by_id[question_id]
         if spec.field == "selected_heritage_ids":
             draft = planning_repo.get_by_thread(interaction.thread_id, actor)
             if draft is None:
@@ -342,9 +401,13 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
                 continue
             manual, favorite = pairs
             continue
-        entries.append({"field": spec.field, "value": value, "display": text,
-                        "source": _answer_source(tuple(spec.options), text)})
-    if not entries and manual is None:
+        plan = _plan_answer(spec.field, text, tuple(spec.options))
+        if plan is None:
+            # 开放文本字段或答案无法映射为受控值：跳过该题（其余题目
+            # 照常回写），答案留在上下文由模型处理。
+            continue
+        plans.append(plan)
+    if not plans and manual is None:
         return [], None
     try:
         draft = planning_repo.get_by_thread(interaction.thread_id, actor)
@@ -354,29 +417,16 @@ def _apply_batch_answers(planning_repo: Any, interaction: Any, answers: Any,
             _LOGGER.warning(
                 "批量答案未落库：草稿不存在（thread=%s run=%s 待写字段=%s）",
                 getattr(interaction, "thread_id", "") or "", run_id,
-                [entry["field"] for entry in entries])
+                [plan[0] for plan in plans])
             return [], None
-        # display 只供记忆发射读用户原话,不进领域层契约({field,value,source})。
-        apply_entries = [
-            {"field": e["field"], "value": e["value"], "source": e["source"]}
-            for e in entries
-        ]
-        updated = TravelPlanningCoordinator.apply_updates(
-            draft, apply_entries,
-            # ``None`` = 本次未涉及偏好选择，必须保持既有快照；空集合才是
-            # “明确清空”。此前 ``manual or {}`` 会把未传选择误判成全量清空，
-            # 批量回答普通条件后收藏快照即丢失。
-            manual_entries=manual, favorite_entries=favorite,
-        )
-        stored = planning_repo.update(updated, expected_version=draft.version)
-        outcome = _reconcile_after_answer(
-            working_plan_reconciler, previous=draft, updated=stored,
-            actor=actor, run_id=run_id)
+        written, outcome = _persist_answer_plans(
+            planning_repo, draft, plans, actor=actor,
+            run_id=run_id, working_plan_reconciler=working_plan_reconciler,
+            manual_entries=manual, favorite_entries=favorite)
     except Exception as exc:  # noqa: BLE001 — 降级：草稿未写入不阻断 resume
         _LOGGER.warning(
             "批量答案落库失败（已降级，不阻断 resume）：run=%s fields=%d err=%s",
-            run_id, len(entries), type(exc).__name__,
+            run_id, len(plans), type(exc).__name__,
         )
         return [], None
-    return ([(entry["field"], entry["value"], entry["display"]) for entry in entries],
-            outcome)
+    return written, outcome

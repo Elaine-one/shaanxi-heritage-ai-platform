@@ -21,7 +21,7 @@ import asyncio
 import threading
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,9 +35,13 @@ from Agent.core.contracts import (
     for_testing,
     utc_now,
 )
+# 默认 plan_date 的唯一口径是北京日历日（core.contracts.clock）：断言不得用
+# 本地 date.today()——CI 为 UTC，UTC 16-24 点期间二者相差一天会假红。
+from Agent.core.contracts.clock import beijing_today
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
 from Agent.domain.planning_draft.planning import (
     PlanningDraft,
+    TravelPlanningCoordinator,
     UserFavoriteEntry,
     validate_status_transition,
 )
@@ -459,7 +463,7 @@ class TestCreateDraft:
         assert payload["version"] == 1
         plan_date = payload["requirements"]["plan_date"]
         assert plan_date["source"] == "default"
-        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        tomorrow = (beijing_today() + timedelta(days=1)).isoformat()
         assert plan_date["value"] == tomorrow
         assert payload["readiness"]["ready"] is False
 
@@ -582,6 +586,34 @@ class TestCreateDraft:
 # ── 读取草稿 ─────────────────────────────────────────────────────────────
 
 class TestGetDraft:
+    def test_deferred_fields_do_not_change_requirements_shape(self):
+        repo = InMemoryPlanningDraftStore()
+        app, _, _ = _build_app(planning_repo=repo)
+        with TestClient(app) as client:
+            created = _create_draft(client, _create_thread(client))
+            assert created["deferred_fields"] == []
+            draft = repo.get(created["draft_id"], "u1")
+            deferred = TravelPlanningCoordinator.apply_updates(draft, [
+                {"field": "departure_location", "action": "defer"}])
+            repo.update(deferred, expected_version=draft.version)
+            path = f"/api/v1/planning/drafts/{draft.draft_id}"
+            headers = SessionIdentityProviderStub.headers("u1")
+            response = client.get(path, headers=headers)
+            assert response.status_code == 200, response.text
+            payload = response.json()
+            assert payload["requirements"] == {"plan_date": created["requirements"]["plan_date"]}
+            assert payload["deferred_fields"] == ["departure_location"]
+            assert payload["readiness"]["ready"] is False
+            assert "departure_location" not in payload["readiness"]["missing_fields"]
+            assert "出发地" not in payload["readiness"]["missing_labels"]
+            assert "travel_days" in payload["readiness"]["missing_fields"]
+            assert "card_departure_location" not in [c["card_id"] for c in payload["choice_cards"]]
+            released = client.patch(path, headers=headers, json={"set_fields": [
+                {"field": "departure_location", "value": "西安", "source": "user_input"}]})
+            assert released.status_code == 200, released.text
+            assert released.json()["deferred_fields"] == []
+            assert released.json()["requirements"]["departure_location"]["value"] == "西安"
+
     def test_owner_read_returns_snapshot_and_cards(self, env):
         client, _ = env
         thread_id = _create_thread(client)
@@ -890,9 +922,9 @@ class TestPatchDraft:
 class TestSelectionClearingEndToEnd:
     """取消全部手动勾选（空数组全量替换）端到端。
 
- 缺陷回归背景：旧实现领域层以空序列真假值代替业务语义，提交
- ``selected_heritage_ids: []`` 后旧手动勾选被保留，且同一项目同时
- 落入手动与其余收藏两层。
+ ``selected_heritage_ids: []`` 表示显式清空手动勾选：领域层按业务语义
+ 处理空数组而非按序列真假值忽略，清空后同一项目不得同时落入
+ 手动与其余收藏两层。
  """
 
     def _setup(self, client):
@@ -992,7 +1024,7 @@ class TestSelectionClearingEndToEnd:
         assert payload["version"] == version
 
     def test_set_fields_only_does_not_clear_selection(self, env):
-        """API 默认值缺陷回归：仅更新字段时不得误清手动勾选。"""
+        """仅更新字段而未传勾选时，不得误清手动勾选。"""
         client, _ = env
         created = self._setup(client)
         r = client.patch(

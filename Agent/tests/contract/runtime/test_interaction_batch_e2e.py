@@ -94,8 +94,8 @@ class TestMultiQuestionSuspend:
     def test_run_question_limit_cumulative(self):
         """两轮各 4 题：第二轮累计 8 > 上限 6 → RUN_LIMIT_EXCEEDED。
 
- 走真实 resume 路径（不手工改 state——伪造挂起态会被悬空调用检测
- 先行拦截，那是 的正确行为）。
+ 走真实 resume 路径（不手工改 state——伪造挂起态会先被悬空调用检测
+ 拦截）。
  """
         from Agent.runtime.loop.loop import ControlledLoop
 
@@ -244,13 +244,18 @@ class TestToolRoundRecoveryGuard:
 
 
 class TestAskEvidenceToDraftChain:
-    """批量 Ask 答案经结构化证据 → 模型提交 → 需求草稿最终状态。"""
+    """批量 Ask 答案经结构化证据 → 模型命题提交 → 需求草稿最终状态。
 
-    @pytest.mark.parametrize("submitted,expected_source", [
-        (2, "user_input"),
-        (3, "inferred"),
+    同一引文不能把已解析的人数改成其他题目中的数字。
+    """
+
+    @pytest.mark.parametrize("quote,value,expected_written", [
+        ("2", 2, True),
+        ("2", 3, False),
+        ("5个人", 2, False),
     ])
-    def test_answers_scope_to_question_and_reach_final_draft(self, submitted, expected_source):
+    def test_answers_scope_to_question_and_reach_final_draft(
+            self, quote, value, expected_written):
         from datetime import date
 
         from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
@@ -273,7 +278,7 @@ class TestAskEvidenceToDraftChain:
                 return draft
 
         draft = TravelPlanningCoordinator.create_draft(
-            draft_id="draft-1", thread_id="t-b5", actor_user_id="u1",
+            draft_id="draft-1", thread_id="t-people", actor_user_id="u1",
             favorites=[], selected_ids=[], today=date(2026, 9, 21))
         store = Store(draft)
         questions = (
@@ -284,7 +289,8 @@ class TestAskEvidenceToDraftChain:
             _multi_question_response(*questions),
             ModelResponse(tool_calls=[tool_call(
                 "u1", "update_draft", draft_id="draft-1",
-                fields={"companion_count": submitted})], token_usage=1),
+                fields={"companion_count": {"value": value, "quote": quote}})],
+                token_usage=1),
             ModelResponse(content="已记录。", done=True, token_usage=1),
         ])
         loop = ControlledLoop(
@@ -295,14 +301,61 @@ class TestAskEvidenceToDraftChain:
             limits=for_testing(), is_cancelled=lambda: False,
             actor_user_id="u1", checkpointer=InMemorySaver())
         first = asyncio.run(loop.run(
-            run_id=f"r-b5-{submitted}", thread_id="t-b5",
+            run_id=f"r-people-{expected_written}", thread_id="t-people",
             user_input="想去西安看非遗"))
         assert first.status.value == "waiting_for_user"
         second = asyncio.run(loop.run(
-            run_id=f"r-b5-{submitted}", thread_id="t-b5", user_input="",
+            run_id=f"r-people-{expected_written}", thread_id="t-people", user_input="",
             resume_answers=({"id": "people", "answer": "2"},
                             {"id": "room", "answer": "3人间"})))
         assert second.status.value == "completed"
-        entry = store.draft.requirements.entries["companion_count"]
-        assert entry["value"] == submitted
-        assert entry["source"] == expected_source
+        entry = store.draft.requirements.entries.get("companion_count")
+        if expected_written:
+            assert entry is not None
+            assert entry["value"] == 2
+            assert entry["source"] == "user_input"
+        else:
+            assert entry is None
+
+
+def test_same_offset_with_new_call_id_is_applied_once_per_user_turn():
+    from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
+    from Agent.runtime.loop.loop import ControlledLoop
+    from Agent.tests.contract._runtime_fakes import tool_call
+    from Agent.tests.contract.runtime.test_agent_tools import FakeDraftStore, _make_draft
+    from Agent.tools.agent_tools import build_update_draft_tool
+
+    draft = TravelPlanningCoordinator.apply_updates(_make_draft(), [
+        dict(field="travel_days", value=1, source="user_input")])
+    store = FakeDraftStore(draft)
+    observed = []
+
+    def submit(call_id, days):
+        return ModelResponse(tool_calls=[tool_call(call_id, "update_draft", draft_id="draft-1",
+            fields={"travel_days": dict(kind="relative_offset", value=days, quote="多玩一天")})],
+            token_usage=1)
+
+    def observe(request):
+        observed.extend(r.content for r in (request.pending_tool_results or ()) if r.ok)
+
+    async def run():
+        for rid, script, expected in [
+                ("first", [submit("a", 2), submit("b", 2), submit("c", 3)], 2),
+                ("next", [submit("d", 3)], 3)]:
+            model = FakeModel([*script, ModelResponse(content="行程已调整", done=True,
+                                                     token_usage=1)], on_step=observe)
+            loop = ControlledLoop(model=model, executor=ToolExecutor(
+                [build_update_draft_tool(lambda: store)], default_timeout_seconds=10),
+                projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+                limits=for_testing(), is_cancelled=lambda: False,
+                actor_user_id="u1", checkpointer=InMemorySaver())
+            result = await loop.run(run_id=rid, thread_id="t1", user_input="多玩一天")
+            assert result.status.value == "completed"
+            assert store._draft.requirements.value_of("travel_days") == expected
+            assert store._draft.version == draft.version + expected - 1
+
+    asyncio.run(run())
+    assert observed[0]["changed"] and not observed[1]["changed"]
+    assert observed[2]["rejected"][0]["reason"] == "offset_already_applied"
+    assert "server_value" not in observed[2]["rejected"][0]
+    assert observed[-1]["changed"]

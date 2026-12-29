@@ -18,6 +18,7 @@ from Agent.runtime.models.model import ModelRequest, ModelResponse, ToolCallRequ
 from Agent.runtime.tooling.tools import ToolExecutor
 from Agent.runtime.execution.types import StartRunCommand
 from Agent.tests.contract.runtime.test_agent_tools import FakeDraftStore
+from Agent.tests.support.propositions import quote_fields
 
 
 def context(actor="u1", status="available"):
@@ -28,6 +29,17 @@ def context(actor="u1", status="available"):
 
 
 def create(store, fields=None, ctx=None):
+    """标量 fields → 命题对象 + 匹配证据（命题契约迁移 helper）。
+
+    无 ctx 时补一个空收藏快照，保持旧 ``execution_context=None`` 的
+    空收藏语义（上下文一旦提供，收藏快照必须可用）。
+    """
+    if fields:
+        fields, quotes = quote_fields(fields)
+        ctx = dict(ctx) if ctx else {}
+        ctx.setdefault("_user_input", quotes)
+        ctx.setdefault("planning_favorites", {
+            "actor_user_id": "u1", "status": "available", "items": []})
     return asyncio.run(build_start_planning_tool(lambda: store).func(
         actor_user_id="u1", thread_id="t1", fields=fields, execution_context=ctx,
     ))
@@ -53,12 +65,18 @@ def test_full_initial_conditions_and_favorites_are_recorded():
     assert store._draft is latest
 
 
-@pytest.mark.parametrize("fields", [{"travel_days": True}, {"departure_location": "成都", "bogus": 5}, []])
-def test_invalid_initial_conditions_have_zero_writes(fields):
+def test_invalid_initial_conditions_rejected_per_field():
+    """非法初值逐字段拒绝（有意行为变更：旧契约整批失败零写入，新契约
+    逐字段回执可自纠）；非 Mapping 的 fields 仍是结构性失败、零写入。"""
     store = FakeDraftStore()
+    out = create(store, {"travel_days": True}, context())
+    assert out["created"] is True
+    assert {item["field"] for item in out["rejected"]} == {"travel_days"}
+    assert store._draft.requirements.value_of("travel_days") is None
+    store2 = FakeDraftStore()
     with pytest.raises(HarnessRuntimeError):
-        create(store, fields, context())
-    assert store._draft is None
+        create(store2, [])
+    assert store2._draft is None
 
 
 @pytest.mark.parametrize("ctx", [context("u2"), context(status="unavailable"), {}])
@@ -73,18 +91,28 @@ def test_compound_answer_is_one_atomic_update_and_selection_is_controlled():
     store = FakeDraftStore()
     created = create(store, ctx=context())
     update = build_update_draft_tool(lambda: store)
-    result = asyncio.run(update.func(created["draft_id"],
-        {"companion_count": 2, "travel_mode": "self_driving"}, actor_user_id="u1"))
+    fields, evidence = quote_fields(
+        {"companion_count": 2, "travel_mode": "self_driving"})
+    result = asyncio.run(update.func(created["draft_id"], fields,
+        actor_user_id="u1", execution_context={"_user_input": evidence}))
     assert result["version"] == created["version"] + 1
     assert "自驾" in "|".join(result["summary"])
+    # 有意行为变更：未知字段按新契约逐字段拒绝（回执可自纠），
+    # 同批合法字段照常落库；不再整批失败。
     before = store._draft
-    with pytest.raises(HarnessRuntimeError):
-        asyncio.run(update.func(created["draft_id"], {"travel_days": 3, "bogus": 1}, actor_user_id="u1"))
-    assert store._draft is before
+    bad_fields, bad_evidence = quote_fields({"travel_days": 3})
+    bad_fields["bogus"] = {"value": 1, "quote": "bogus"}
+    bad = asyncio.run(update.func(created["draft_id"], bad_fields,
+        actor_user_id="u1", execution_context={"_user_input": bad_evidence}))
+    assert {item["field"] for item in bad["rejected"]} == {"bogus"}
+    assert store._draft.requirements.value_of("travel_days") == 3
+    assert store._draft is not before
+    # 非法勾选（收藏外的 ID）在勾选验证即失败：草稿不被改动（零副作用）。
+    unchanged = store._draft
     with pytest.raises(HarnessRuntimeError):
         asyncio.run(update.func(created["draft_id"], {}, actor_user_id="u1",
             selected_heritage_ids=["heritage-999"], execution_context=context()))
-    assert store._draft is before
+    assert store._draft is unchanged
     asyncio.run(update.func(created["draft_id"], {}, actor_user_id="u1",
         selected_heritage_ids=["heritage-1"], execution_context=context()))
     assert len(store._draft.manual_preferences) == 1
@@ -117,6 +145,11 @@ def test_authoritative_working_view_keeps_favorite_identity_after_tool_history_e
 
 
 def test_latest_owner_scoped_state_replaces_old_guide_each_step():
+    """每步投影从 Run 初装配重建：guidance 随权威状态刷新，旧注入不复存。
+
+    装配器不产出引导段，步骤投影按 typed ``prompt_kind`` 区分引导段与初装配
+    段，初装配段原样保留（这里以无标记的初装配段替身验证"不被步骤投影改写"）。
+    """
     store = FakeDraftStore()
     store.get_by_thread = lambda thread, actor: store._draft if actor == "u1" else None
     seen = []
@@ -126,7 +159,7 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
             return ModelResponse(content="ok", done=True)
     wrapped = PlanningStateModel(Model(), _planning_guidance_provider(store))
     ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[
-        {"source": "system_instruction", "text": "old", "provenance": {"planning_draft": True}},
+        {"source": "system_instruction", "text": "old", "provenance": {"kind": "core"}},
     ])
     req = ModelRequest(thread_id="t1", run_id="r1", context=ctx, actor_user_id="u1")
     asyncio.run(wrapped.step(req))
@@ -135,8 +168,10 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
                    "companion_count": 2, "travel_mode": "self_driving", "budget_range": "暂不确定"})
     asyncio.run(wrapped.step(req))
     assert "出行偏好" in _system_text(seen[-1])
+    interest_fields, interest_evidence = quote_fields({"interests": ["crafts"]})
     asyncio.run(build_update_draft_tool(lambda: store).func(store._draft.draft_id,
-        {"interests": ["crafts"]}, actor_user_id="u1"))
+        interest_fields, actor_user_id="u1",
+        execution_context={"_user_input": f"我对{interest_evidence}感兴趣"}))
     asyncio.run(wrapped.step(req))
     assert compute_readiness(store._draft).ready
     assert "已记录：" in _system_text(seen[-1])
@@ -146,11 +181,14 @@ def test_latest_owner_scoped_state_replaces_old_guide_each_step():
         execution_context=context()))
     asyncio.run(wrapped.step(req))
     assert "手选 1 项" in _system_text(seen[-1])
-    # 分段形态：静态核 + 日期 reminder + guidance reminder（各一段）
-    assert len(seen[-1].context.sections) == 3
+    # 分段形态：静态核 + 日期 reminder + guidance reminder + 初装配段（保留在尾）
+    assert len(seen[-1].context.sections) == 4
     assert seen[-1].context.sections[0]["provenance"]["prompt_kind"] == "system_core"
-    assert all(section["provenance"]["prompt_kind"] == "dynamic_reminder"
-               for section in seen[-1].context.sections[1:])
+    assert seen[-1].context.sections[1]["provenance"]["prompt_kind"] == "dynamic_reminder"
+    assert seen[-1].context.sections[2]["provenance"]["prompt_kind"] == "dynamic_reminder"
+    assert seen[-1].context.sections[3]["text"] == "old"  # 初装配段原样保留
+    assert not any("planning_draft" in section.get("provenance", {})
+                   for section in seen[-1].context.sections)
     assert req.context.sections[0]["text"] == "old"
 
 
@@ -415,8 +453,38 @@ def test_report_task_skips_planning_guidance_but_keeps_core_and_date():
     wrapped = PlanningStateModel(Model(), forbidden_provider)
     ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[])
     request = ModelRequest(thread_id="t1", run_id="r1", context=ctx,
-                           actor_user_id="u1", task_key="report")
+                           actor_user_id="u1", task_key="report",
+                           guidance_mode="none")
     asyncio.run(wrapped.step(request))
     text = _system_text(seen[-1])
     assert "旅行顾问" in text and "今天是" in text
     assert "当前草稿编号" not in text
+
+
+def test_guidance_injection_follows_declared_mode():
+    """引导注入由任务声明驱动（TaskContract.guidance_mode → ModelRequest）。
+
+    缺省与 "planning" 注入规划 guidance；"none"（报告任务声明）与未来
+    新抑制值一律不注入——planning_model 按"非 planning 即抑制"消费，
+    新任务取值无需改判本层。
+    """
+    seen = []
+
+    class Model:
+        async def step(self, request):
+            seen.append(request)
+            return ModelResponse(content="ok", done=True)
+
+    wrapped = PlanningStateModel(Model(), lambda thread_id, actor: "〔规划引导〕marker")
+    ctx = ContextOutput(thread_id="t1", total_tokens=3, sections=[])
+    cases = ({}, {"guidance_mode": "planning"}, {"guidance_mode": "none"},
+             {"guidance_mode": "suppress"},
+             # task_key 只是审计标识：单独出现（未声明抑制）不再触发隔离。
+             {"task_key": "report"})
+    for extra in cases:
+        request = ModelRequest(thread_id="t1", run_id="r1", context=ctx,
+                               actor_user_id="u1", **extra)
+        asyncio.run(wrapped.step(request))
+        injected = "〔规划引导〕marker" in _system_text(seen[-1])
+        expect = extra.get("guidance_mode", "planning") == "planning"
+        assert injected is expect, extra

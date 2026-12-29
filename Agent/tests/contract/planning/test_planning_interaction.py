@@ -14,6 +14,8 @@ import logging
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator, UserFavoriteEntry
 from Agent.runtime.execution.types import InteractionRequest
@@ -128,12 +130,12 @@ class TestPlanningAnswerSink:
         assert entry["value"] == "self_driving"
         assert entry["source"] == "choice_card"
 
-    def test_free_text_field_keeps_user_input_source(self):
-        """答案不在选项里（自由输入）→ 来源标注 user_input。"""
+    def test_answer_outside_options_keeps_user_input_source(self):
+        """受控字段答案不在选项里（自由输入）→ 来源标注 user_input。"""
         store = _Store(_draft())
-        _apply(store, "departure_location", "西安市")
-        assert store.writes[0][0].requirements.entries["departure_location"] == {
-            "value": "西安市",
+        _apply(store, "travel_mode", "自驾", options=["公共交通"])
+        assert store.writes[0][0].requirements.entries["travel_mode"] == {
+            "value": "self_driving",
             "source": "user_input",
         }
 
@@ -141,6 +143,20 @@ class TestPlanningAnswerSink:
         store = _Store(_draft())
         _apply(store, "travel_days", "5")
         assert store.writes[0][0].requirements.entries["travel_days"]["value"] == 5
+
+    def test_bound_day_count_accepts_day_unit(self):
+        store = _Store(_draft())
+        _apply(store, "travel_days", "3日")
+        assert store.writes[0][0].requirements.value_of("travel_days") == 3
+
+    def test_project_name_answer_requires_declared_options(self):
+        store = _Store(_draft())
+        options = ["安塞腰鼓", "陕北说书"]
+        _apply(store, "heritage_interests", "还没想好")
+        _apply(store, "heritage_interests", "安塞腰鼓、剪纸", options=options)
+        assert store.writes == []
+        _apply(store, "heritage_interests", "安塞腰鼓、陕北说书", options=options)
+        assert store.writes[0][0].requirements.value_of("heritage_interests") == tuple(options)
 
     def test_write_uses_current_draft_version(self):
         """乐观并发凭据取自刚读到的草稿版本（与 PATCH 端点同源）。"""
@@ -293,10 +309,11 @@ def _batch_interaction(questions):
 
 
 class TestBatchSelectionByQuestionOptions:
-    """缺口：批量项目题必须按**本题 options** 校验并落草稿。
+    """批量项目题必须按**本题 options** 校验并落草稿。
 
- 此前 ``_apply_batch_answers`` 用顶层 ``interaction.options``（批量为空）
- 校验，合法选择全部被判非法后静默跳过——响应成功、草稿没写。
+ 批量题的正确选项在逐题 ``options`` 而非顶层 ``interaction.options``
+ （批量形态下顶层为空）；校验与写入都取本题选项，避免合法选择被误判
+ 为非法后静默跳过。
  """
 
     label = "陕西皮影戏 · 传统戏剧 · 陕西"
@@ -503,24 +520,94 @@ class TestBatchChoiceAnswerSourceByQuestionOptions:
         # 无选项题的答案不是点选：仍标自由输入。
         assert entries["travel_days"]["source"] == "user_input"
 
-    def test_free_text_answer_outside_options_stays_user_input(self):
+    def test_answer_outside_options_stays_user_input(self):
+        store = _Store(_draft())
+        sink = build_interaction_answer_sink(store)
+        interaction = _batch_interaction([
+            {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+             "options": ["公共交通"]},
+        ])
+        asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
+            {"id": "mode", "answer": "自驾"},
+        )))
+        entry = store.writes[0][0].requirements.entries["travel_mode"]
+        assert entry == {"value": "self_driving", "source": "user_input"}
+
+
+class TestAskTextAnswerAutoWriteScope:
+    """Ask 自动写入仅限受控字段；开放文本答案留在上下文，由模型按命题
+    写入或按用户意图 defer。"""
+
+    @pytest.mark.parametrize("field,answer", [
+        ("departure_location", "西安市"),
+        ("departure_location", "先不定"),
+        ("departure_location", "从西安出发再玩3天"),
+        ("budget_range", "3500元左右"),
+        ("budget_range", "暂不确定"),
+        ("budget_range", "不是3000"),
+        ("special_requests", "不吃辣"),
+    ])
+    def test_open_text_answers_are_not_auto_written(self, field, answer):
+        store = _Store(_draft())
+        _apply(store, field, answer)
+        assert store.writes == []
+
+    def test_controlled_field_defer_wording_is_left_to_model(self):
+        # 「先不定」不是受控枚举值：服务端不猜语义，交由模型用 defer 命题处理。
+        store = _Store(_draft())
+        _apply(store, "travel_mode", "先不定")
+        assert store.writes == []
+
+    def test_deferred_field_released_by_explicit_controlled_answer(self):
+        # 字段已暂置时用户给出明确受控值：写入并自动移出暂置（既有不变量）。
+        from Agent.domain.planning_draft.planning import (
+            PlanningDraft, PlanningDraftStatus, PlanningRequirements,
+        )
+
+        base = _draft()
+        deferred_draft = PlanningDraft(
+            draft_id=base.draft_id, thread_id=base.thread_id,
+            actor_user_id=base.actor_user_id,
+            status=PlanningDraftStatus.COLLECTING,
+            requirements=PlanningRequirements(deferred={"travel_mode"}),
+            manual_preferences=(), favorite_preferences=(),
+            version=base.version, created_at=base.created_at,
+            updated_at=base.updated_at,
+        )
+        store = _Store(deferred_draft)
+        _apply(store, "travel_mode", "自驾")
+        updated = store.writes[0][0]
+        assert updated.requirements.value_of("travel_mode") == "self_driving"
+        assert updated.requirements.deferred == frozenset()
+
+    def test_batch_writes_controlled_answers_and_skips_open_text(self):
         store = _Store(_draft())
         sink = build_interaction_answer_sink(store)
         interaction = _batch_interaction([
             {"id": "from", "prompt": "从哪里出发？", "field": "departure_location",
              "options": ["西安市", "宝鸡市"]},
+            {"id": "mode", "prompt": "怎么走？", "field": "travel_mode",
+             "options": ["自驾", "公共交通"]},
+            {"id": "days", "prompt": "玩几天？", "field": "travel_days"},
+            {"id": "budget", "prompt": "预算多少？", "field": "budget_range"},
         ])
         asyncio.run(sink(_Harness(interaction), "r1", None, _ACTOR, answers=(
-            {"id": "from", "answer": "武汉"},
+            {"id": "from", "answer": "西安市"},
+            {"id": "mode", "answer": "自驾"},
+            {"id": "days", "answer": "5"},
+            {"id": "budget", "answer": "先不定"},
         )))
-        entry = store.writes[0][0].requirements.entries["departure_location"]
-        assert entry == {"value": "武汉", "source": "user_input"}
+        updated = store.writes[0][0]
+        assert updated.requirements.value_of("travel_mode") == "self_driving"
+        assert updated.requirements.value_of("travel_days") == 5
+        assert updated.requirements.value_of("departure_location") is None
+        assert updated.requirements.value_of("budget_range") is None
+        assert updated.requirements.deferred == frozenset()
 
 
 class TestBatchMissingDraftIsNotSilent:
-    """缺口：批量答案遇「草稿不存在」曾静默 return []——用户答案无声
-    丢失且无迹可查。降级语义不变（不阻断 resume、不抛），但必须留下
-    指明 thread/run 与待写字段的告警记录。"""
+    """批量答案遇「草稿不存在」不得静默丢弃：降级语义不变（不阻断
+    resume、不抛），但必须留下指明 thread/run 与待写字段的告警记录。"""
 
     _QUESTIONS = [
         {"id": "days", "prompt": "玩几天？", "field": "travel_days"},

@@ -8,7 +8,6 @@
 当前覆盖：纯聊天意图建草稿、复合初始条件、收藏快照、显式生成、
 未决项确认、接受与最终保存分离、Markdown/XSS、两入口 ask_user、
 挂起刷新恢复、主输入自由回答、失败保留输入并重试同一 interaction。
-历史固定问卷、前端 proposals 接管与逐字段 PATCH 队列已替代，不再断言。
 """
 
 from __future__ import annotations
@@ -160,9 +159,9 @@ def e2e_env():
             db_env = support.isolated_db_env()
             comps = support.authorized_components(db_env)
         except Exception as exc:
-            # 普通收集态保持 skip（默认门不依赖浏览器）；**验收态**
-            # （HERITAGE_E2E_STRICT=1）隔离配置错误必须失败——隔离门不能用
-            # skip 换取绿色结论。
+            # 普通收集态保持 skip（默认门不依赖浏览器）；**严格模式**
+            # （HERITAGE_E2E_STRICT=1）下隔离配置错误必须失败——隔离门不能用
+            # skip 掩盖配置错误。
             detail = f"{type(exc).__name__}: {exc}"
             if os.environ.get("HERITAGE_E2E_STRICT") == "1":
                 pytest.fail(f"[STRICT] 浏览器 E2E 隔离数据库核验失败：{detail}")
@@ -213,7 +212,7 @@ def e2e_env():
         def _on_response(response):
             try:
                 if "/api/" in urlparse(response.url).path:
-                    # 第 4 项记录请求体（ 批量答案需要断言 answers[] 载荷）
+                    # 第 4 项记录请求体（批量答案需要断言 answers[] 载荷）
                     api_calls.append((
                         response.request.method, response.url, response.status,
                         (response.request.post_data or "")[:4000] or None,
@@ -334,7 +333,10 @@ def test_browser_planning_full_journey(e2e_env):
         assert page.locator("#start-planning-button").count() == 0
         assert page.locator("#planning-cards").count() == 0
         before = len(calls)
-        page.fill("#message-input", "我从西安出发，玩三天，自驾，喜欢传统技艺")
+        # 与 e2e_support.build_fake_model 的规划触发语保持一致：该句提供
+        # 同行人数与预算口径的原文，供命题 quote 校验使用。
+        page.fill("#message-input",
+                  "我和朋友两个人从西安出发，玩三天，自驾，预算暂不确定，喜欢传统技艺")
         page.click("#send-button")
         try:
             page.wait_for_selector("#transcript .message.is-assistant:not(.is-streaming)",
@@ -500,10 +502,9 @@ def test_browser_planning_full_journey(e2e_env):
                 {credentials: 'include'});
             return await response.json();
         }""", page.evaluate("() => window.__c71Debug.activeThreadId()"))
-        # 回归锁：saved 响应的 pending_count 必须真的
-        # 计算出来（该分支曾因遗留的 if False 调试开关而不可达）。
+        # 回归锁：saved 响应的 pending_count 必须由服务端实际计算（非恒 0 占位）。
         # 已知案例：假模型的三天计划有 1 条未测量交通 findings；
-        # 它是服务端核实状态、不需用户动作，按新口径不计数，故为 0。
+        # 它是服务端核实状态、不需用户动作，按当前口径不计入 pending，故为 0。
         assert latest.get("pending_count") == 0, latest
         page.locator('#c71-report-card button', has_text="生成新版本").click()
         page.wait_for_function(
@@ -764,9 +765,9 @@ def test_browser_rendering_safety(e2e_env):
 def test_first_load_and_explicit_refresh_recovery(e2e_env):
     """首载/显式刷新分离验证（不依赖 goto_and_settle 的重载重试）。
 
- marked 已本地化、FA CSS 非阻塞后，首次加载必须在单次等待内完成
- 初始化；显式刷新后从服务端恢复会话列表。任何一步超时都视为首载
- 缺陷复发，而不是靠重跑掩盖。
+ marked 本地化且 FA CSS 非阻塞时，首次加载必须在单次等待内完成
+ 初始化；显式刷新后从服务端恢复会话列表。任何一步超时都直接失败，
+ 不靠重跑掩盖。
  """
     page = e2e_env["context"].new_page()
     _attach_observers(page, e2e_env["console_errors"], e2e_env["page_errors"])

@@ -588,13 +588,63 @@ class TestResumeAnswerSinkWiring:
             assert r.status_code == 200
 
     def test_real_sink_writes_draft_through_endpoint(self):
-        """**本批功能的端到端验证**：真实处理器 + 内存草稿仓储，走完整
- HTTP 路径——模型声明 ``field`` → POST resume → 草稿出现受控值。
+        """真实处理器 + 内存草稿仓储，走完整 HTTP 路径：模型为受控枚举
+ 字段声明 ``field`` → POST resume → 草稿出现受控值。
 
- 为什么单列一条：E2E 用 fake 模型（不声明 ``field``），sink 会早退，
- 该路径覆盖不到；而它恰是本批唯一把「端点 + 真实处理器 + 草稿读写」
- 串起来的地方。
+ 开放文本字段不再由服务端自动写入（由模型按命题调用 update_draft），
+ 故此处用受控枚举字段验证端点 → 处理器 → 草稿存储的完整链路。
  """
+        from Agent.orchestration.planning_interaction import build_interaction_answer_sink
+        from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
+        from test_planning_api import InMemoryPlanningDraftStore
+
+        class _TravelModeModel:
+            def __init__(self):
+                self._step = 0
+
+            async def step(self, request):
+                self._step += 1
+                if self._step == 1:
+                    return ModelResponse(
+                        request_interaction=True,
+                        interaction_prompt="怎么走？",
+                        interaction_options=["自驾", "公共交通"],
+                        interaction_field="travel_mode",
+                        token_usage=1,
+                    )
+                return ModelResponse(content="好的", token_usage=1) \
+                    if self._step == 2 else ModelResponse(done=True, token_usage=1)
+
+        store = InMemoryPlanningDraftStore()
+        with TestClient(_build_app(
+            _TravelModeModel(),
+            interaction_answer_sink=build_interaction_answer_sink(store),
+        )) as c:
+            headers = SessionIdentityProviderStub.headers("u1")
+            tid = _create_thread(c)
+            store.create_or_get(
+                TravelPlanningCoordinator.create_draft(
+                    draft_id="draft-1", thread_id=tid, actor_user_id="u1",
+                    favorites=(), selected_ids=[], today=date(2026, 9, 16),
+                ),
+                "u1",
+            )
+            # 该 helper 自建 Thread，故此处按同一 Thread 重新挂起。
+            run_id, interaction_id = self._suspend_in(
+                c, headers, tid,
+            )
+            r = c.post(
+                f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
+                json={"answer": "自驾"}, headers=headers,
+            )
+            assert r.status_code == 200
+        entry = store.get_by_thread(tid, "u1").requirements.entries["travel_mode"]
+        assert entry["value"] == "self_driving"
+        assert entry["source"] == "choice_card"  # 「自驾」在选项内
+
+    def test_real_sink_skips_open_text_answer_for_model_followup(self):
+        """开放文本 Ask 答案不自动写入：resume 后草稿保持未写入，
+        由模型下一步按命题调用 update_draft（此处模型未提交，故条目为空）。"""
         from Agent.orchestration.planning_interaction import build_interaction_answer_sink
         from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
         from test_planning_api import InMemoryPlanningDraftStore
@@ -613,20 +663,14 @@ class TestResumeAnswerSinkWiring:
                 ),
                 "u1",
             )
-            # 该 helper 自建 Thread，故此处按同一 Thread 重新挂起。
-            run_id, interaction_id = self._suspend_in(
-                c, headers, tid,
-            )
+            run_id, interaction_id = self._suspend_in(c, headers, tid)
             r = c.post(
                 f"/api/v1/runs/{run_id}/interactions/{interaction_id}/resume",
                 json={"answer": "西安市"}, headers=headers,
             )
             assert r.status_code == 200
-        entry = store.get_by_thread(tid, "u1").requirements.entries[
-            "departure_location"
-        ]
-        assert entry["value"] == "西安市"
-        assert entry["source"] == "choice_card"  # 「西安市」在选项内
+        entries = store.get_by_thread(tid, "u1").requirements.entries
+        assert "departure_location" not in entries
 
 
 class TestActiveRunPendingInteraction:

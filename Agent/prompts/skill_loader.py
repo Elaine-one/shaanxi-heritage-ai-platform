@@ -9,7 +9,9 @@
 
 - **Level 1 目录**：只取 frontmatter 的 ``name``/``description``，常驻模型上下文
   供**模型**决定用哪套技能；
-- **Level 2 正文**：模型选定后由 ``load_skill`` 工具返回该技能的 ``SKILL.md`` 正文；
+- **Level 2 正文**：模型选定后由 ``load_skill`` 工具返回该技能的 ``SKILL.md`` 正文
+  （正文里的 ``{{fragment:名称}}`` 占位行在装配期已展开为
+  ``prompts.fragments`` 的规则文本——跨载体规则只维护一份，见 fragments 模块）；
 - **Level 3 资源**：``references/``、``assets/`` 里的文件，需要时经同一工具按相对
   路径读取（只允许一层深，与规范一致）。
 
@@ -22,11 +24,14 @@ PyYAML 解析，不自造解析器。
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from Agent.prompts.fragments import render_fragment
 
 __all__ = [
     "SKILLS_ROOT",
@@ -42,6 +47,10 @@ SKILLS_ROOT = Path(__file__).resolve().parents[1] / "skills"
 _SKILL_FILE = "SKILL.md"
 _FRONTMATTER_FENCE = "---"
 _RESOURCE_DIRS = ("references", "assets")
+
+#: 片段占位符：单独一行或行内 ``{{fragment:名称}}``，名称与
+#: ``prompts.fragments.FRAGMENTS`` 键一致（大写/下划线）。
+_FRAGMENT_PLACEHOLDER = re.compile(r"\{\{fragment:([A-Za-z0-9_]+)\}\}")
 
 
 class SkillError(RuntimeError):
@@ -96,6 +105,28 @@ def _list_resources(directory: Path) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _expand_fragments(body: str, path: Path) -> str:
+    """展开正文中的 ``{{fragment:名称}}`` 占位符（装配期，fail-closed）。
+
+    - 未注册名称 → ``SkillError``（技能写错要在启动时知道，不能把占位符
+      原样喂给模型）；
+    - 展开后仍残留 ``{{fragment:``（如名称用了非法字符没被匹配）→
+      ``SkillError``——占位符语法写坏与未知名同罪。
+    片段是纯常量、不含占位符，因此不存在递归/循环展开。
+    """
+
+    def _replace(match: "re.Match[str]") -> str:
+        try:
+            return render_fragment(match.group(1))
+        except KeyError as exc:
+            raise _fail(path, f"未知片段占位符 {match.group(0)}（{exc}）") from None
+
+    expanded = _FRAGMENT_PLACEHOLDER.sub(_replace, body)
+    if "{{fragment:" in expanded:
+        raise _fail(path, "存在未展开的片段占位符（名称只能用大写字母/数字/下划线）")
+    return expanded
+
+
 @dataclass(frozen=True)
 class SkillMetadata:
     """Level 1：常驻上下文的部分（只此两项进模型做路由）。"""
@@ -146,6 +177,7 @@ class FileSystemSkillLoader:
                 raise _fail(skill_file, "frontmatter 缺少 description（模型据此选择技能）")
             if not body.strip():
                 raise _fail(skill_file, "正文为空——技能没有可执行的指令")
+            body = _expand_fragments(body, skill_file)
             if name in skills:
                 raise _fail(skill_file, f"技能名重复：{name}")
             skills[name] = Skill(

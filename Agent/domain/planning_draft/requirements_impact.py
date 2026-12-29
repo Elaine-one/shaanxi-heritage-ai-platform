@@ -2,7 +2,7 @@
 """需求条件变更对既有行程的影响判定。
 
 需求增量更新后不一律重排行程，也不默认“软条件不影响”：
-- 仅来源/依据或等值表达变化 → 不改变行程约束，可直接同步需求版本；
+- 仅来源/依据、等值表达或空字段暂置状态变化 → 可同步已对齐的工作稿版本；
 - 任意实质值变化（包括预算、节奏、同行人数等软条件）→ 都需要先核对
   既有行程是否仍符合最新条件；是否无需调整由 Agent 读取核对后显式确认，
   或按影响范围局部调整并保存。
@@ -52,11 +52,16 @@ def _equivalent_values(field: str, old: Any, new: Any) -> bool:
 def requirement_changes(previous, current) -> dict[str, Any]:
     """比较前后草稿需求，返回变更字段与影响分组。
 
-    只有来源/依据变化和等值表达变化可以自动同步；任何实质值变化都
-    返回 ``requires_itinerary_review=True``（未知字段同样 fail-closed）。
+    暂置或解除暂置只在没有增删实际约束时可自动同步。
+    实质值变化均返回 ``requires_itinerary_review=True``。
     """
-    before = getattr(getattr(previous, "requirements", None), "entries", None) or {}
-    after = getattr(getattr(current, "requirements", None), "entries", None) or {}
+    previous_req = getattr(previous, "requirements", None)
+    current_req = getattr(current, "requirements", None)
+    before = getattr(previous_req, "entries", None) or {}
+    after = getattr(current_req, "entries", None) or {}
+    lifecycle_only = sorted(
+        set(getattr(previous_req, "deferred", ())).symmetric_difference(
+            getattr(current_req, "deferred", ())).difference(before, after))
     changed_values: list[str] = []
     source_only: list[str] = []
     for field in sorted(set(before) | set(after)):
@@ -79,7 +84,8 @@ def requirement_changes(previous, current) -> dict[str, Any]:
     return {
         "changed_fields": changed_values,
         "source_only_fields": source_only,
-        "auto_synced_fields": list(source_only),
+        "lifecycle_only_fields": lifecycle_only,
+        "auto_synced_fields": sorted(source_only + lifecycle_only),
         "review_fields": list(changed_values),
         "soft_review_fields": soft_review,
         "structural_review_fields": structural_review,

@@ -5,7 +5,11 @@ configuration. This is not a real weather-provider or full itinerary E2E test.
 """
 import asyncio
 import os
-from datetime import date, timedelta
+from datetime import timedelta
+
+# 北京日历日口径（core.contracts.clock）：断言不得用本地 date.today()——
+# CI 为 UTC，UTC 16-24 点期间二者相差一天会假红。
+from Agent.core.contracts.clock import beijing_today
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +21,10 @@ from Agent.domain.itinerary.travel_planning import (
     CapabilityState, CapabilityStatus, InformationStatus, LocationPrecision,
     LocationRef, LocationResolution, LocationSource, WeatherSnapshot, WeatherWindow,
 )
-from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+from Agent.prompts.travel_assistant_v1 import (
+    travel_assistant_core_instruction,
+    travel_assistant_date_reminder,
+)
 from Agent.runtime.models.model import ModelRequest
 from Agent.runtime.model_provider import build_canonical_production_model
 from Agent.runtime.tooling.tool_catalog import StaticToolCatalog
@@ -57,7 +64,8 @@ def test_real_model_uses_weather_and_adapts_advice_without_draft():
         env = load_local_dev_environment()
         model = build_canonical_production_model(env, limits=load_runtime_limits(env),
             tool_catalog=StaticToolCatalog([tool.descriptor]))
-        instruction = travel_assistant_instruction()
+        instruction = (travel_assistant_core_instruction()
+                       + "\n" + travel_assistant_date_reminder())
         context = ContextOutput(thread_id="advisor-smoke", total_tokens=len(instruction),
             sections=[{"source": "system_instruction", "text": instruction}])
         request = ModelRequest(run_id="advisor-smoke", thread_id="advisor-smoke", context=context,
@@ -76,7 +84,7 @@ def test_real_model_uses_weather_and_adapts_advice_without_draft():
             assert "雨" in answer.content
             assert any(word in answer.content for word in ("室内", "避雨", "休息", "调整时段", "改时间"))
             assert queries[0][0].name == "西安市"
-            assert queries[0][1] == (date.today() + timedelta(days=1)).isoformat()
+            assert queries[0][1] == (beijing_today() + timedelta(days=1)).isoformat()
         finally:
             await model.aclose()
     asyncio.run(asyncio.wait_for(probe(), timeout=180))

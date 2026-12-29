@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from Agent.core.contracts import (
     ArtifactStatus,
-    ErrorCode,
     RunStatus,
     ThreadStatus,
     validate_id,
@@ -38,7 +37,6 @@ __all__ = [
     "ResumeRequest",
     "ArtifactRequest",
     "ArtifactResponse",
-    "ErrorResponse",
     "PlanningFieldUpdate",
     "PlanningDraftCreateRequest",
     "PlanningDraftUpdateRequest",
@@ -48,7 +46,6 @@ __all__ = [
     "PlanningDraftSummaryResponse",
     "PlanningDraftResponse",
     "PlanningBootstrapResponse",
-    "PlanningSavedPlanArtifactResponse",
 ]
 
 
@@ -375,14 +372,6 @@ class ResumeRequest(BaseModel):
         return self
 
 
-
-
-
-
-
-
-
-
 class ArtifactRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -404,17 +393,6 @@ class ArtifactResponse(BaseModel):
     @classmethod
     def _aid(cls, v: str) -> str:
         return validate_id("artifact_id", v)
-
-
-class ErrorResponse(BaseModel):
-    """统一错误 payload（``HarnessError`` 的 HTTP 表示）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    code: ErrorCode
-    message: str
-    retryable: bool = False
-    details: dict[str, Any] | None = None
 
 
 # ── 交互式非遗旅行规划 ─────────────────────────────────────────────────
@@ -535,7 +513,8 @@ class PlanningDraftResponse(BaseModel):
     version: int
     created_at: str
     updated_at: str
-    requirements: dict[str, Any]
+    requirements: dict[str, dict[str, Any]]
+    deferred_fields: list[str] = Field(default_factory=list, description="已暂置的条件字段名")
     manual_preferences: list[PlanningFavoriteItemResponse] = Field(
         default_factory=list
     )
@@ -551,23 +530,6 @@ class PlanningBootstrapResponse(BaseModel):
 
     favorites: list[PlanningFavoriteItemResponse]
     drafts: list[PlanningDraftSummaryResponse] = Field(default_factory=list)
-
-
-class PlanningSavedPlanArtifactResponse(BaseModel):
-    """我的规划列表行的报告 artifact 引用。
-
-    列表行不携带 format（finalize 联动 artifact 恒 html）；无 artifact
-    的行（早期已提交数据）为 null，前端如实不渲染报告入口。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    artifact_id: str = Field(pattern="^[0-9a-f-]{36}$")
-    status: str
-
-
-
-
 
 
 class PlanningReportRowResponse(BaseModel):
@@ -644,7 +606,3 @@ class PlanningReportVersionListResponse(BaseModel):
     plan_id: str
     reports: list[PlanningReportVersionResponse] = Field(default_factory=list)
     next_cursor: str | None = None
-
-
-
-

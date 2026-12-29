@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""技能（skills）撰写与加载守卫（正式规格 §7.2 / 决策 ）。
+"""技能（skills）撰写与加载守卫。
 
 规范见 ``Agent/skills/README.md``：**技能是文件系统资产**——每个技能一个目录，
 内含 ``SKILL.md``（YAML frontmatter + markdown 正文），可选 ``references/``、
@@ -9,8 +9,8 @@
 本文件钉三件事：
 
 1. **撰写约束**——description 要同时写"做什么"和"何时用"（含用户真实说法），
- ``allowed-tools`` 必须是**真实工具名**（曾发生：工具改名后技能仍写旧名，
- 声明变成空话）；
+ ``allowed-tools`` 必须是**真实工具名**（技能声明的工具名必须与注册
+ 工具同步，失效工具名会使声明无效）；
 2. **加载语义**——目录稳定排序、正文按名取、资源只在登记清单内可读（防越界）；
 3. **渐进披露**——常驻上下文里的只有目录，**正文不得**预先进入；模型经
  ``load_skill`` 才拿到正文；未装配技能时不伪造。
@@ -45,7 +45,7 @@ from Agent.threads import (
 )
 from Agent.tools.skill_tools import build_load_skill_tool
 
-#: 规格 §7.2 固定的四类技能（不做 marketplace，不得增删）。
+#: 固定的四类内置技能（不做 marketplace，不得增删）。
 _SPEC_SKILLS = {
     "travel-planning", "plan-revision", "heritage-knowledge", "export-preview",
 }
@@ -141,8 +141,8 @@ class TestSkillAuthoring:
     def test_allowed_tools_are_real_tool_names(self):
         """``allowed-tools`` 必须逐名存在于工具层——改名即红。
 
- 这条针对真实发生过的缺陷：工具早已改名，技能里仍写着旧名，
- "本技能会用到这些工具"变成空话。
+ 技能声明必须随工具名同步：若工具改名而技能仍写旧名，
+ "本技能会用到这些工具"就会变成无效声明。
  """
         declared = _declared_tool_names()
         assert declared, "工具名扫描为空——守卫本身失效，不是技能定义正确"
@@ -261,7 +261,7 @@ class TestLoadSkillTool:
 
 
 class TestProgressiveDisclosure:
-    """§7.2：常驻的只有目录，正文不得预先进入模型输入。"""
+    """常驻的只有技能目录，正文不得预先进入模型输入。"""
 
     def _assemble(self, user_input, skill_loader):
         thread_repo = InMemoryThreadRepository()
@@ -314,9 +314,9 @@ class TestCorePromptSplit:
  """
 
     def test_core_keeps_tool_use_rules(self):
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         for phrase in (
             "天气查游览地点与对应行程日期",   # 单独问天气也适用
             "internet_search",               # 联网查询规则
@@ -328,14 +328,13 @@ class TestCorePromptSplit:
     def test_core_tells_the_model_how_to_get_workflow_sop(self):
         """常驻提示词必须说明技能正文的取用方式。
 
- 真实教训：常驻提示词写着"按本轮注入的对应流程说明执行"，
- 但技能正文**没有任何自动注入路径**——唯一入口是模型主动调 `load_skill`，
- 而常驻提示词**零次提到它**。模型据此可能认为 SOP 已在上下文而不去取，
- 或以为无事可做。
+ 技能正文没有自动注入路径，唯一入口是模型主动调 `load_skill`；
+ 若常驻提示词声称流程说明已注入却未提及 `load_skill`，模型可能误以为
+ SOP 已在上下文而不去读取技能正文。
  """
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         assert "load_skill" in core, (
             "常驻提示词未提及 load_skill——模型无从知道技能正文要自己取"
         )
@@ -350,9 +349,9 @@ class TestCorePromptSplit:
  的说明句用了英文，用户在对话流里直接看到 "I'll start by reviewing..."。
  这不是模型自选风格的小事——产品面向中文用户，语言是交互契约。
  """
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         assert "简体中文" in core, "常驻提示词未约束回复语言"
 
     def test_core_bans_internal_identifiers_in_user_facing_text(self):
@@ -361,9 +360,9 @@ class TestCorePromptSplit:
  模型曾把 heritage-22、草稿编号、"知识库/图谱"写进面向用户的
  回复——内部定位词汇不该让用户看到（来源明细由界面"参考来源"承载）。
  """
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         assert "项目编号" in core and "不出现" in core, (
             "常驻提示词未约束内部标识复述"
         )
@@ -371,21 +370,21 @@ class TestCorePromptSplit:
     def test_core_pins_answer_structure_rules(self):
         """常驻提示词须约束"标题独立成行 / 过程不进正文 / 受控块入口"。
 
- 真实缺陷：模型把标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##"
- 以字面显示；并把"我先读取……接口超时了我重试一次"这类过程叙述写进
- 正文。前端已有兜底修复，但根因侧要靠这里压住。
+ 若标题粘在句尾（"……我重试一次。## 陕西皮影戏"），"##" 会以字面显示；
+ 模型也可能把"我先读取……接口超时了我重试一次"这类过程叙述写进正文。
+ 除前端展示兜底外，常驻提示词须从源头约束输出结构。
  """
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         for phrase in ("独立成行", "受控块", "代码围栏", "导语",
                        "==动作==", "flow", "choice", "load_skill"):
             assert phrase in core, f"结构纪律缺失：{phrase}"
 
     def test_core_carries_no_workflow_sop(self):
-        from Agent.prompts.travel_assistant_v1 import travel_assistant_instruction
+        from Agent.prompts.travel_assistant_v1 import travel_assistant_core_instruction
 
-        core = travel_assistant_instruction()
+        core = travel_assistant_core_instruction()
         for tool_name in ("refresh_working_itinerary", "prepare_travel_report",
                           "save_travel_report", "replace_itinerary_days", "update_activity"):
             assert tool_name not in core, (

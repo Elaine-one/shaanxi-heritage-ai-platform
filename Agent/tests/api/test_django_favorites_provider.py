@@ -15,10 +15,7 @@
  畸形 200 → ``AUTH_PROVIDER_UNAVAILABLE``（retryable）；
 - ``load_user_favorites`` 交叉断言：bridge ``user_id`` 与 actor 不符/
  缺失 → 不可用；空收藏为正常结果；
-- ``rebuild_preference_snapshot``：manual 提交序 + rest heritage_id 升序；
-- ``PlanningAwareContextAssembler``：无草稿不注入；有草稿在头部插入
- ``system_instruction`` section（provenance ``planning_draft``）并累计
- token；provider 异常按组装失败 fail-closed 上抛。
+- ``rebuild_preference_snapshot``：manual 提交序 + rest heritage_id 升序。
 
 不连接真实 Django/数据库。Django 侧真实行为由 backend Django 测试覆盖。
 """
@@ -33,12 +30,10 @@ from Agent.api_v1.favorites import (
     UserFavoritesSnapshot,
     load_user_favorites,
 )
-from Agent.context.planning_aware import PlanningAwareContextAssembler
-from Agent.core.contracts import ContextRequest, ContextSource, ErrorCode
-from Agent.core.contracts.context import AssemblyBudget, ContextOutput
+from Agent.core.contracts import ContextRequest, ErrorCode
+from Agent.core.contracts.context import AssemblyBudget
 from Agent.domain.planning_draft.planning import UserFavoriteEntry, rebuild_preference_snapshot
 from Agent.runtime import HarnessRuntimeError
-from Agent.runtime.models.token_estimation import estimate_text_tokens
 
 FAVORITES_URL = "http://django.test/api/agent-auth/favorites/"
 
@@ -242,69 +237,35 @@ class TestRebuildPreferenceSnapshot:
             rebuild_preference_snapshot(self._favorites(), ["heritage-999"])
 
 
-class _FakeInnerAssembler:
-    def __init__(self, sections=(), total_tokens=7):
-        self._sections = list(sections)
-        self._total_tokens = total_tokens
-        self.calls = []
+class TestPlanningGuidanceSingleInjection:
+    """guidance 单次注入契约：初装配不注入 guidance。
 
-    def assemble(self, request):
-        self.calls.append(request)
-        return ContextOutput(
-            thread_id=request.thread_id,
-            sections=self._sections, total_tokens=self._total_tokens,
-        )
+    Run 初装配不注入 guidance；每步投影由 ``PlanningStateModel`` 注入一次
+    （provenance 使用 typed ``prompt_kind``，不使用 ``planning_draft`` 魔法键）。
+    注入/刷新语义的完整覆盖在 ``test_planning_agent_state.py``；这里锁定
+    装配层事实——初装配输出不含 guidance、不含 planning_draft 标记。
+    """
 
-
-class TestPlanningAwareContextAssembler:
     _THREAD_ID = "11111111-1111-1111-1111-111111111111"
 
-    def _request(self, thread_id=None, actor="u1"):
-        return ContextRequest(
-            thread_id=thread_id or self._THREAD_ID, actor_user_id=actor,
+    def test_initial_assembly_carries_no_guidance_and_no_magic_key(self):
+        from Agent.context.v1_context import PriorityContextAssembler
+
+        class _Resolver:
+            def resolve(self, *, thread_id, actor_user_id, references):
+                return []
+
+        request = ContextRequest(
+            thread_id=self._THREAD_ID, actor_user_id="u1",
             user_input="你好",
             budget=AssemblyBudget(total_tokens=8000, per_source_tokens={}),
         )
-
-    def test_no_guidance_passthrough(self):
-        inner = _FakeInnerAssembler()
-        assembler = PlanningAwareContextAssembler(inner, lambda t, a: None)
-        output = assembler.assemble(self._request())
-        assert output.total_tokens == 7
-        # ContextOutput 冻结后 sections 是 tuple：None 引导不产生空 section。
-        assert list(output.sections) == []
-        assert len(inner.calls) == 1
-
-    def test_guidance_inserted_at_head_with_provenance(self):
-        inner = _FakeInnerAssembler(
-            sections=[{"source": ContextSource.USER_INPUT, "text": "你好"}],
-            total_tokens=7,
+        output = PriorityContextAssembler(
+            system_instruction="", transcript_resolver=_Resolver(),
+        ).assemble(request)
+        assert all(
+            section.get("provenance", {}).get("planning_draft") is None
+            for section in output.sections
         )
-        assembler = PlanningAwareContextAssembler(
-            inner, lambda t, a: f"引导文本-{t}-{a}",
-        )
-        thread_id, actor = self._THREAD_ID, "u42"
-        output = assembler.assemble(self._request(thread_id, actor))
-        guidance = f"引导文本-{thread_id}-{actor}"
-        assert output.sections[0]["source"] is ContextSource.SYSTEM_INSTRUCTION
-        assert output.sections[0]["text"] == guidance
-        assert output.sections[0]["provenance"] == {"planning_draft": True}
-        assert output.sections[1] == {
-            "source": ContextSource.USER_INPUT, "text": "你好",
-        }
-        # token 计入引导文本的统一估算值。
-        assert output.total_tokens == 7 + estimate_text_tokens(guidance)
-
-    def test_empty_guidance_not_injected(self):
-        inner = _FakeInnerAssembler()
-        assembler = PlanningAwareContextAssembler(inner, lambda t, a: "")
-        output = assembler.assemble(self._request())
-        assert list(output.sections) == []
-
-    def test_provider_exception_propagates_fail_closed(self):
-        def provider(thread_id, actor):
-            raise RuntimeError("draft store unavailable")
-
-        assembler = PlanningAwareContextAssembler(_FakeInnerAssembler(), provider)
-        with pytest.raises(RuntimeError):
-            assembler.assemble(self._request())
+        assert not any("当前规划状态" in str(section.get("text") or "")
+                       for section in output.sections)

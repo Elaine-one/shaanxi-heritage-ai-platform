@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import date
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
@@ -20,7 +19,9 @@ from Agent.core.contracts import (
     new_draft_id,
     validate_id,
 )
+from Agent.core.contracts.clock import beijing_today
 from Agent.domain.planning_draft.planning import (
+    FIELD_LABELS,
     FieldSpecError as PlanningFieldSpecError,
     TravelPlanningCoordinator,
 )
@@ -226,11 +227,12 @@ def _card_payload(cards):
 
 
 def _readiness_payload(readiness):
+    pending = readiness.pending_fields
     return PlanningReadinessResponse(
         ready=readiness.ready,
         stage=("requirements_collected" if readiness.ready else "collecting_requirements"),
-        missing_fields=list(readiness.missing_fields),
-        missing_labels=list(readiness.missing_labels),
+        missing_fields=list(pending),
+        missing_labels=[FIELD_LABELS[field] for field in pending],
         has_preference_source=readiness.has_preference_source,
         summary_lines=list(readiness.summary_lines),
     )
@@ -241,7 +243,8 @@ def _draft_payload(draft, cards):
         draft_id=draft.draft_id, thread_id=draft.thread_id,
         status=draft.status.value, version=draft.version,
         created_at=draft.created_at, updated_at=draft.updated_at,
-        requirements=draft.requirements.as_storage_dict(),
+        requirements={field: dict(entry) for field, entry in draft.requirements.entries.items()},
+        deferred_fields=sorted(draft.requirements.deferred),
         manual_preferences=_favorites_payload(
             draft.manual_preferences, with_priority=True
         ),
@@ -309,7 +312,7 @@ async def create_planning_draft(
     draft = TravelPlanningCoordinator.create_draft(
         draft_id=new_draft_id(), thread_id=body.thread_id,
         actor_user_id=actor, favorites=favorites,
-        selected_ids=body.selected_heritage_ids, today=date.today(),
+        selected_ids=body.selected_heritage_ids, today=beijing_today(),
     )
     stored, created = _planning_repo(deps).create_or_get(draft, actor)
     payload = _draft_payload(

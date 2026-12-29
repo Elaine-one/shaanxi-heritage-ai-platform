@@ -976,9 +976,26 @@ class TestPersistentHarnessInteraction:
         assert record["field"] == "companion_count"
         assert record["prompt"] == "几个人出行（例如2人或3人）？"
         assert record["answer"] == "2"
-        from Agent.domain.planning_draft.explicit_input import field_evidence_state
-        assert field_evidence_state("companion_count", 2, captured["_user_evidence"]) == "explicit"
-        assert field_evidence_state("companion_count", 3, captured["_user_evidence"]) == "unsupported"
+        # 命题验证面按用户原话校验：
+        # 引用答案原文 → user_input；引用题干（非用户原话）→ quote_not_found。
+        from datetime import date
+
+        from Agent.domain.planning_draft.explicit_input import evidence_quote_texts
+        from Agent.domain.planning_draft.planning import PlanningRequirements
+        from Agent.domain.planning_draft.propositions import validate_field_updates
+        texts = evidence_quote_texts(captured["_user_evidence"])
+        accepted = validate_field_updates(
+            evidence_texts=texts,
+            fields={"companion_count": {"value": 2, "quote": "2"}},
+            current=PlanningRequirements(), today=date(2026, 12, 19))
+        assert [(u["field"], u["source"]) for u in accepted.updates] == [
+            ("companion_count", "user_input")]
+        prompt_quoted = validate_field_updates(
+            evidence_texts=texts,
+            fields={"companion_count": {"value": 3, "quote": "3人"}},
+            current=PlanningRequirements(), today=date(2026, 12, 19))
+        assert prompt_quoted.updates == ()
+        assert prompt_quoted.rejected[0]["reason"] == "quote_not_found"
 
     def test_single_date_question_negative_does_not_become_user_input(self):
         captured = {}
@@ -1008,9 +1025,19 @@ class TestPersistentHarnessInteraction:
         record = captured["_user_evidence"][-1]
         assert record["answer"] == "不要"
         assert record["prompt"] == "要安排2026-12-25出发吗？"
-        from Agent.domain.planning_draft.explicit_input import field_evidence_state
-        assert field_evidence_state(
-            "plan_date", "2026-12-25", captured["_user_evidence"]) != "explicit"
+        # 题干隔离不变：日期只出现在题干（非用户原话），命题引用被拒。
+        from datetime import date
+
+        from Agent.domain.planning_draft.explicit_input import evidence_quote_texts
+        from Agent.domain.planning_draft.planning import PlanningRequirements
+        from Agent.domain.planning_draft.propositions import validate_field_updates
+        result = validate_field_updates(
+            evidence_texts=evidence_quote_texts(captured["_user_evidence"]),
+            fields={"plan_date": {"value": "2026-12-25",
+                                  "quote": "2026-12-25", "kind": "iso_date"}},
+            current=PlanningRequirements(), today=date(2026, 12, 19))
+        assert result.updates == ()
+        assert result.rejected[0]["reason"] == "quote_not_found"
 
     def test_batch_answer_message_ids_fit_column(self):
         """批量卡的 question_id 由模型自报、长度不可控：答案行 ``message_id``
@@ -2411,6 +2438,40 @@ def test_research_digest_provider_wires_from_constructor_store():
     """规划侧研究 digest 提供方从构造参数注入的研究存储装配，不为 None。"""
     harness, *_ = _build_harness(research_store=SimpleNamespace())
     assert harness._research_digest_provider is not None
+
+
+@pytest.mark.parametrize("name, field, invalid", [
+    ("replace_itinerary_days", "days", 3),
+    ("add_activities", "activities", 1),
+    ("replace_itinerary_days", "days", []),
+])
+def test_invalid_edit_arguments_reach_the_next_model_step_without_a_write(name, field, invalid):
+    from Agent.tools.working_draft import build_edit_working_draft_tools
+
+    def unexpected_execution():
+        pytest.fail("未通过契约预检的编辑不得访问工作稿")
+
+    requests = []
+    model = FakeModel([
+        ModelResponse(tool_calls=[tool_call("bad", name, **{field: invalid})]),
+        ModelResponse(content="未执行修改。", done=True),
+    ], on_step=requests.append)
+    saver = InMemorySaver()
+    harness, store, trepo, _, _ = _build_harness(
+        model=model, tools=build_edit_working_draft_tools(unexpected_execution), checkpointer=saver)
+    tid = _seed_thread(trepo)
+    handle, snapshot = _run(_start_and_wait(harness, StartRunCommand(
+        thread_id=tid, user_input="调整行程", actor_user_id="u1")))
+    assert snapshot.status is RunStatus.COMPLETED and len(requests) == 2
+    result, = requests[1].pending_tool_results
+    assert not result.ok and result.attempt_count == 0 and result.tool_call_id == "bad"
+    assert result.details["executed"] is False and result.details["next_step"]
+    assert result.details["violations"][0]["path"] == [field]
+    loop = harness._make_loop(store.get(handle.run_id), checkpointer=saver)
+    state = _run(loop._safe_state(loop._config(run_id=handle.run_id, thread_id=tid)))
+    assert state["tool_rounds"] == 1
+    receipts = state.get("working_receipts") or {}
+    assert not receipts.get("edit_attempts") and not receipts.get("unresolved_edit_failures")
 
 
 def test_ask_resume_tool_surface_through_harness():

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from test_working_draft import (
-    ACTOR, THREAD, Composition, DraftStore, ResearchStore, _draft, saved,
-    submit,
+    ACTOR, THREAD, Composition, DraftStore, ResearchStore, _draft,
+    _shrunk_days_composition, saved, submit,
 )
 from Agent.core.contracts import ErrorCode
 from Agent.domain.itinerary.activity_plan import ActivityPlan
@@ -113,6 +113,7 @@ def test_budget_equivalence_distinguishes_qualifiers():
     for left, right in (
         ("1万元", "10000"), ("1W预算吧", "1万元"), ("3000元", "3千"),
         ("1万5", "15000"), ("预算一万五", "1.5万元"),
+        ("一百零五", "105"),
         ("1万元以内", "1万元以下"), ("大约1万元", "1万元左右"),
         ("人均1万元", "每人1万元"), ("不含交通1万元", "不包含交通1万元"),
         ("全程1万元", "1万元"), ("预算1万元吧", "10000元"),
@@ -123,6 +124,10 @@ def test_budget_equivalence_distinguishes_qualifiers():
         ("1万元", "不含交通1万元"), ("1万元以内", "1万元左右"),
         ("1万元", "1万元左右"), ("不含税1万元", "不含交通1万元"),
         ("1万元", "1万5"), ("不设上限", "1万"),
+        ("3000元含住宿", "3000元含住宿和保险"),
+        ("3000元", "约3000元"),
+        ("一百零五", "150"), ("3000+", "3000"), ("<3000", "3000"),
+        ("每人3000元、每日200元", "每人200元、每日3000元"),
     ):
         assert budget_values_equivalent(left, right) is False, (left, right)
 
@@ -210,6 +215,60 @@ async def test_structural_change_before_any_plan_is_not_applicable(composition):
 
 
 @pytest.mark.asyncio
+async def test_empty_field_defer_and_withdraw_keep_itinerary_synced(composition):
+    before = saved(composition, await _save_one_day(composition))
+    store = _tool_store(composition.persistence.planning_store)
+    plan_store = composition.persistence.plan_store
+    tool = build_update_draft_tool(
+        lambda: store,
+        working_plan_reconciler=lambda **kwargs: reconcile_working_plan(
+            plan_store=plan_store, **kwargs),
+    )
+    for action, quote in (("defer", "预算先不定"), ("withdraw", "取消预算暂置")):
+        previous_version = store.draft.version
+        out = await tool.func(
+            draft_id=store.draft.draft_id, fields={}, actor_user_id=ACTOR,
+            execution_context={"_user_input": quote},
+            **{action: {"budget_range": quote}},
+        )
+        assert out["ok"] and out["changed"]
+        sync = out["working_plan_sync"]
+        assert sync["status"] == "reconciled"
+        assert sync["lifecycle_only_fields"] == ["budget_range"]
+        assert sync["changed_fields"] == sync["source_only_fields"] == []
+        assert sync["delivery"]["can_generate_report"] is True
+        draft, plan, revision, itinerary = working_snapshot(store, plan_store, THREAD, ACTOR)
+        assert ("budget_range" in draft.requirements.deferred) == (action == "defer")
+        assert revision.payload["requirements_version"] == draft.version == previous_version + 1
+        assert revision.payload["days"] == before.payload["days"]
+        assert working_view(draft, plan, revision, itinerary)["delivery"]["blockers"] == []
+
+
+@pytest.mark.asyncio
+async def test_defer_cannot_bypass_pending_review_or_drop_an_existing_budget(composition):
+    before = saved(composition, await _save_one_day(composition))
+    store = composition.persistence.planning_store
+    plan_store = composition.persistence.plan_store
+    previous = store.draft
+    budget = _apply_requirements(previous, [
+        {"field": "budget_range", "value": "1万元", "source": "user_input"}])
+    store.update(budget, expected_version=previous.version)
+    for field, reason in (("pace", "existing_requirements_unsynced"), ("budget_range", None)):
+        previous = store.draft
+        deferred = _apply_requirements(previous, [{"field": field, "action": "defer"}])
+        stored = store.update(deferred, expected_version=previous.version)
+        outcome = reconcile_working_plan(
+            plan_store=plan_store, draft=stored, previous_draft=previous, actor_user_id=ACTOR)
+        assert outcome["status"] == "needs_itinerary_review"
+        if reason:
+            assert outcome["reason"] == reason
+        else:
+            assert outcome["review_fields"] == ["budget_range"]
+            assert outcome["lifecycle_only_fields"] == []
+        assert plan_store.list_plans_by_thread(THREAD, ACTOR)[0].working_revision_id == before.revision_id
+
+
+@pytest.mark.asyncio
 async def test_update_draft_tool_soft_change_review_then_confirm(composition):
     await _save_one_day(composition)
     store = _tool_store(composition.persistence.planning_store)
@@ -220,7 +279,8 @@ async def test_update_draft_tool_soft_change_review_then_confirm(composition):
             plan_store=plan_store, **kwargs),
     )
     out = await tool.func(
-        draft_id=store.draft.draft_id, fields={"budget_range": "1万元"},
+        draft_id=store.draft.draft_id,
+        fields={"budget_range": {"value": "1万元", "quote": "1W预算吧"}},
         actor_user_id=ACTOR,
         execution_context={"_user_input": "1W预算吧"},
     )
@@ -256,7 +316,9 @@ async def test_update_draft_tool_structural_change_guides_partial_adjustment(com
             plan_store=plan_store, **kwargs),
     )
     out = await tool.func(
-        draft_id=store.draft.draft_id, fields={"travel_days": 2},
+        draft_id=store.draft.draft_id,
+        fields={"travel_days": {"value": 2, "quote": "改成两天",
+                                "kind": "day_count"}},
         actor_user_id=ACTOR, execution_context={"_user_input": "改成两天"},
     )
     assert out["ok"] is True and out["changed"] is True
@@ -302,7 +364,8 @@ def test_confirm_itinerary_requires_isolated_call(composition):
     tool = build_update_draft_tool(lambda: store)
     with pytest.raises(HarnessRuntimeError) as exc:
         asyncio.run(tool.func(
-            draft_id=store.draft.draft_id, fields={"budget_range": "1万元"},
+            draft_id=store.draft.draft_id,
+            fields={"budget_range": {"value": "1万元", "quote": "1W预算吧"}},
             actor_user_id=ACTOR, confirm_itinerary=True,
         ))
     assert exc.value.code is ErrorCode.VALIDATION_ERROR
@@ -326,6 +389,26 @@ def test_multiple_working_plans_conflict_instead_of_guessing(composition):
     )
     assert outcome["status"] == "needs_itinerary_review"
     assert outcome["reason"] == "multiple_plans"
+
+
+@pytest.mark.asyncio
+async def test_confirm_rejects_extra_activities_until_shorter_itinerary_is_saved():
+    composition, plan_store, before = _shrunk_days_composition()
+    draft = composition.persistence.planning_store.draft
+    blocked = reconcile_working_plan(
+        plan_store=plan_store, draft=draft, actor_user_id=ACTOR, confirm=True)
+    assert blocked["status"] == "needs_itinerary_review"
+    assert blocked["reason"] == "itinerary_exceeds_requested_days"
+    assert "4" in blocked["message"]
+    assert plan_store.list_plans_by_thread(THREAD, ACTOR)[0].working_revision_id == before.revision_id
+    updated = await submit(composition, "replace_days", revision=before.revision_id, days=[
+        {"day_index": day, "items": [{"kind": "rest", "title": f"第{day}天休息"}]}
+        for day in (1, 2, 3)])
+    assert updated.ok, updated.error_message
+    confirmed = reconcile_working_plan(
+        plan_store=plan_store, draft=draft, actor_user_id=ACTOR, confirm=True)
+    assert confirmed["status"] == "reconciled"
+    assert confirmed["working_revision_id"] == updated.content["working_revision_id"]
 
 
 @pytest.mark.asyncio
@@ -361,7 +444,7 @@ async def test_start_planning_existing_draft_reconciles_soft_change(composition)
     )
     out = await tool.func(
         actor_user_id=ACTOR, thread_id=THREAD,
-        fields={"budget_range": "1万元"},
+        fields={"budget_range": {"value": "1万元", "quote": "1W预算吧"}},
         execution_context={
             "_user_input": "1W预算吧",
             "planning_favorites": {
@@ -377,3 +460,24 @@ async def test_start_planning_existing_draft_reconciles_soft_change(composition)
     plan = plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
     assert working_snapshot(
         store, plan_store, THREAD, ACTOR)[2].payload["requirements_version"] == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_rejects_explicit_plan_date_not_aligned_on_itinerary(composition):
+    """用户明确给出新出发日期而工作稿尚未对齐日期时不得确认已核对。"""
+    await _save_one_day(composition)
+    before = composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
+    store = composition.persistence.planning_store
+    draft = store.draft
+    updated = _apply_requirements(draft, [{
+        "field": "plan_date", "value": "2026-12-31", "source": "user_input"}])
+    stored = store.update(updated, expected_version=draft.version)
+    outcome = reconcile_working_plan(
+        plan_store=composition.persistence.plan_store, draft=stored,
+        actor_user_id=ACTOR, confirm=True,
+    )
+    assert outcome["status"] == "needs_itinerary_review"
+    assert outcome["reason"] == "itinerary_date_mismatch"
+    assert "2026-12-31" in outcome["message"]
+    after = composition.persistence.plan_store.list_plans_by_thread(THREAD, ACTOR)[0]
+    assert after.working_revision_id == before.working_revision_id

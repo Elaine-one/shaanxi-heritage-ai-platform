@@ -132,7 +132,8 @@ def build_fake_model():
     # 报告卡按钮的代发消息已改成用户话术（帮我生成攻略 /
     # 根据最新行程更新攻略），假模型触发词同步放宽为两个动作词。
     _REPORT_TRIGGER = "生成攻略"
-    _PLANNING_TRIGGER = "我从西安出发，玩三天，自驾，喜欢传统技艺"
+    _PLANNING_TRIGGER = (
+        "我和朋友两个人从西安出发，玩三天，自驾，预算暂不确定，喜欢传统技艺")
     _OP_ID_PATTERN = _re.compile(r"操作 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
     class _FakeRuntimeModel:
@@ -206,13 +207,22 @@ def build_fake_model():
                     result = request.pending_tool_results[0]
                     assert result.ok, result.error_code
                     draft_id = result.content["draft_id"]
+                    # 命题契约：fields 为 {value, quote, kind?}，
+                    # quote 逐字摘自触发消息原文。
                     return ModelResponse(tool_calls=[ToolCallRequest(
                         "update-1", "update_draft",
                         {"draft_id": draft_id, "fields": {
-                            "departure_location": "西安", "travel_days": 3,
-                            "travel_mode": "self_driving",
-                            "companion_count": 2, "budget_range": "暂不确定",
-                            "interests": ["crafts"],
+                            "departure_location": {"value": "西安",
+                                                   "quote": "从西安出发"},
+                            "travel_days": {"value": 3, "quote": "玩三天",
+                                            "kind": "day_count"},
+                            "travel_mode": {"value": "self_driving",
+                                            "quote": "自驾"},
+                            "companion_count": {"value": 2, "quote": "两个人"},
+                            "budget_range": {"value": "暂不确定",
+                                             "quote": "预算暂不确定"},
+                            "interests": {"value": ["crafts"],
+                                          "quote": "传统技艺"},
                         }},
                     )], token_usage=1)
                 if step == 2:
@@ -282,7 +292,7 @@ def build_fake_model():
                 self.report_steps[step_key] = step + 1
                 # 第三次更新请求起：如实结束（业务未完成），最新成功版本必须
                 # 保留。第 1/2 次分别产生 v1 首次生成与 v2 成功更新——
-                # 浏览器验收必须同时覆盖"成功更新确实产生新版本"与
+                # 浏览器用例必须同时覆盖"成功更新确实产生新版本"与
                 # "失败不覆盖最新成功版本"，不能只测后者。
                 if attempt >= 3:
                     return ModelResponse(
@@ -641,7 +651,7 @@ def build_fake_travel_providers():
     """``AGENT_DEV_TRAVEL_PROVIDER_FACTORY`` 指向的确定性旅行能力工厂。
 
  fake 地点解析：零网络、零 Key、不写业务库。行程规划由主 Agent 模型经
- 工作稿工具承担，本工厂只提供 geocoding 能力（候选引擎已退役删除）。
+ 工作稿工具承担，本工厂只提供 geocoding 能力。
  """
     geocoding = _FakeGeocoding()
     return _FakeTravelProviderBundle(geocoding=geocoding)
@@ -661,7 +671,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
  Agent/.env 中的 ``AGENT_DB_*`` 一律剥离，防止组合根把迁移落到开发库）。
  默认注入 fake 旅行能力工厂（候选行程本地确定性完成、零网络）；
  ``travel_provider_factory=None`` 时不覆盖，使用 Agent/.env 配置的真实
- provider（仅用于需要真实地点归属的受控验收）。
+ provider（仅用于需要真实地点归属的联调用例）。
  """
     env = dict(os.environ)
     if not db_env:
@@ -687,7 +697,7 @@ def spawn_canonical(log_path: Path, live_port: int = LIVE_PORT,
     env["AGENT_DEV_IDENTITY_VERIFY_URL"] = (
         f"http://127.0.0.1:{live_port}/api/agent-auth/verify/"
     )
-    # 真实模型验收（B6 LIVE）：显式 opt-in 时不注入假模型工厂，走 LLM_*
+    # 真实模型模式（显式 opt-in）：开启时不注入假模型工厂，走 LLM_*
     # 生产工厂；默认（浏览器旅程）仍用确定性假模型，零额度消耗。
     if model_factory:
         # 显式注入（离线故障注入）：优先于默认假模型。

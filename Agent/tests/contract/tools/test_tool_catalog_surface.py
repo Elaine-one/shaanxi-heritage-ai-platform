@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""工具目录的装配表面（原 test_guide_builder 的活用例）。
+"""工具目录的装配表面契约：延迟工具目录与 ``search_tools``。
 
-GuideBuilder 已随 退役（组合根 generation_runner=None；模块零生产引用），
-原文件里它的 7 个用例是 false green，已删除；这里只保留仍被生产使用的两组：
-延迟工具目录、search_tools。
+只锁定当前生产使用的工具目录能力：延迟工具注册/检索、目录元数据与
+``search_tools`` 的暴露范围及描述一致性。
 """
 import asyncio
 import json
@@ -139,3 +138,16 @@ def test_search_tools_in_mixed_catalog_only_searches_deferred_tools():
     names = [row["name"] for row in result["matches"]]
     assert "query_heritage" in names
     assert "ask_user" not in names
+
+
+def test_search_tools_description_declares_deferred_scope():
+    """描述与实现一致：混合目录下只搜延迟工具，常驻工具无需搜索。
+
+    描述若宣称"搜索可用工具"会诱导模型搜索常驻工具名而零命中、多耗一轮。
+    """
+    from Agent.tools.skill_tools import build_search_tools_descriptor
+
+    description = build_search_tools_descriptor().description
+    assert "延迟" in description
+    assert "常驻" in description
+    assert "按关键词搜索可用工具" not in description

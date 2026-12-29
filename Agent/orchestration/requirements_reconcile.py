@@ -3,7 +3,7 @@
 
 职责：在草稿需求版本已推进后，判断既有工作稿是否仍可作为最新条件的
 基线：
-- 仅来源/依据或等值表达变化 → 同步需求版本，不改行程内容；
+- 仅来源/依据、等值表达或空字段暂置状态变化 → 同步需求版本，不改行程内容；
 - 任意实质条件值变化（含预算、节奏、同行人数等软条件）→ 保持
   ``needs_itinerary_review``，由 Agent 读取工作稿核对后局部调整并保存，
   或确认无需修改（``confirm=True``）后再生成攻略。
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date, timedelta
 
 from Agent.core.contracts import ErrorCode, RevisionStatus
 from Agent.core.contracts.errors import HarnessRuntimeError
@@ -27,6 +28,7 @@ def _summary(impact: dict) -> dict:
     return {
         "changed_fields": list(impact["changed_fields"]),
         "source_only_fields": list(impact["source_only_fields"]),
+        "lifecycle_only_fields": list(impact["lifecycle_only_fields"]),
         "auto_synced_fields": list(impact["auto_synced_fields"]),
         "review_fields": list(impact["review_fields"]),
         "soft_review_fields": list(impact.get("soft_review_fields") or ()),
@@ -37,7 +39,7 @@ def _summary(impact: dict) -> dict:
 
 def _empty_impact() -> dict:
     return {
-        "changed_fields": [], "source_only_fields": [],
+        "changed_fields": [], "source_only_fields": [], "lifecycle_only_fields": [],
         "auto_synced_fields": [], "review_fields": [],
         "soft_review_fields": [], "structural_review_fields": [],
         "requires_itinerary_review": False,
@@ -65,8 +67,61 @@ def _delivery_for(draft, plan_store, plan_id: str, revision, itinerary) -> dict 
     }
 
 
-def _confirmation_blocker(delivery: dict | None, base: dict) -> dict | None:
+def _confirmation_date_mismatch(draft, itinerary) -> tuple[str, list[str]] | None:
+    """用户明确给出出发日期时，工作稿日期必须已对齐才允许确认。"""
+    if draft is None or itinerary is None or not getattr(itinerary, "days", ()):
+        return None
+    required = draft.requirements.value_of("plan_date")
+    source = draft.requirements.source_of("plan_date")
+    if (not required or source not in {"user_input", "choice_card"}):
+        return None
+    try:
+        start = date.fromisoformat(str(required))
+    except ValueError:
+        return None
+    issues: list[str] = []
+    if itinerary.departure_date is not None and itinerary.departure_date != str(required):
+        issues.append(f"出发日记录为 {itinerary.departure_date}（应为 {required}）")
+    dated_days = [day for day in itinerary.days if day.plan_date]
+    if not dated_days and itinerary.departure_date is None:
+        issues.append("逐日日期尚未按出发日期标注")
+    for day in dated_days:
+        expected = (start + timedelta(days=day.day_index - 1)).isoformat()
+        if day.plan_date != expected:
+            issues.append(
+                f"第 {day.day_index} 天记录为 {day.plan_date}（应为 {expected}）")
+    return (str(required), issues) if issues else None
+
+
+def _confirmation_blocker(delivery: dict | None, base: dict, *,
+                          draft=None, itinerary=None) -> dict | None:
     """确认现有行程前的确定性一致性核对：日期未覆盖等事实不得说成已核对。"""
+    requested = draft.requirements.value_of("travel_days") if draft else None
+    if itinerary is not None and requested is not None:
+        extra = [day.day_index for day in itinerary.days
+                 if day.day_index > requested and day.items]
+        if extra:
+            days = "、".join(map(str, extra))
+            return {
+                "status": "needs_itinerary_review", **base,
+                "reason": "itinerary_exceeds_requested_days",
+                "message": f"最新行程为 {requested} 天，第 {days} 天仍有超出范围的活动。",
+                "next_step": "读取工作稿，核对需要保留的活动并按最新天数调整保存，再生成攻略。",
+            }
+    date_mismatch = _confirmation_date_mismatch(draft, itinerary)
+    if date_mismatch is not None:
+        required, issues = date_mismatch
+        return {
+            "status": "needs_itinerary_review", **base,
+            "reason": "itinerary_date_mismatch",
+            "message": (
+                f"最新出发日期为 {required}，但当前行程日期尚未对齐："
+                + "；".join(issues) + "。不能确认已按最新条件核对。"),
+            "next_step": (
+                f"读取当前工作稿，把每日日期按出发日期 {required} 对齐并保存"
+                "（如整日替换时带上计划日期），再生成攻略；不要直接确认或"
+                "声称日期已更新。"),
+        }
     if not delivery:
         return None
     missing = list(delivery.get("missing_day_indices") or ())
@@ -153,7 +208,8 @@ def _confirm_working_plan(*, plan_store, draft, actor_user_id: str) -> dict:
         if existing_version == draft.version:
             itinerary = ActivityPlan.from_payload(payload)
             delivery = _delivery_for(draft, plan_store, plan.plan_id, revision, itinerary)
-            blocked = _confirmation_blocker(delivery, base)
+            blocked = _confirmation_blocker(
+                delivery, base, draft=draft, itinerary=itinerary)
             if blocked is not None:
                 return blocked
             return _reconciled_result(
@@ -169,7 +225,8 @@ def _confirm_working_plan(*, plan_store, draft, actor_user_id: str) -> dict:
             created_by_user_id=actor_user_id,
         )
         delivery = _delivery_for(draft, plan_store, plan.plan_id, new_revision, itinerary)
-        blocked = _confirmation_blocker(delivery, base)
+        blocked = _confirmation_blocker(
+            delivery, base, draft=draft, itinerary=itinerary)
         if blocked is not None:
             return blocked
         plan_store.append_working_revision(
@@ -203,7 +260,7 @@ def reconcile_working_plan(*, plan_store, draft, previous_draft=None,
             plan_store=plan_store, draft=draft, actor_user_id=actor_user_id)
     impact = requirement_changes(previous_draft, draft)
     base = {**_summary(impact), "requirements_version": draft.version}
-    if not impact["changed_fields"] and not impact["source_only_fields"]:
+    if not impact["changed_fields"] and not impact["auto_synced_fields"]:
         return {"status": "no_change", **base,
                 "message": "需求条件未发生变化。"}
     if plan_store is None:
@@ -245,13 +302,13 @@ def reconcile_working_plan(*, plan_store, draft, previous_draft=None,
         existing_version = payload.get("requirements_version")
         if existing_version != previous_draft.version:
             # 既有工作稿本身还停留在更早的需求版本（例如上一次条件变更
-            # 尚未核对保存）：仅来源/等值变化也不能把它“同步”成最新版本。
+            # 尚未核对保存）：空字段暂置、来源或表达变化也不能跳过核对。
             return {"status": "needs_itinerary_review", **base,
                     "reason": "existing_requirements_unsynced",
                     "stale_requirements_version": existing_version,
                     "message": (
                         "此前的需求更新尚未按最新条件核对当前行程，"
-                        "本次来源或表达变化也不能直接视为已核对。"),
+                        "本次更新不能代替核对。"),
                     "next_step": (
                         "读取当前工作稿，按最新条件核对或局部调整受影响的内容并保存，"
                         "再生成攻略；不要直接生成报告或声称行程已核对。")}
@@ -281,5 +338,5 @@ def reconcile_working_plan(*, plan_store, draft, previous_draft=None,
     delivery = _delivery_for(draft, plan_store, plan.plan_id, new_revision, itinerary)
     return _reconciled_result(
         base=base, revision=new_revision, delivery=delivery, draft=draft,
-        message="需求来源或表达变化，已按最新需求同步现有行程。",
+        message="本次更新未改变行程约束，已同步现有行程的需求版本。",
         next_step="可以直接生成或更新攻略，无需重排行程。")
