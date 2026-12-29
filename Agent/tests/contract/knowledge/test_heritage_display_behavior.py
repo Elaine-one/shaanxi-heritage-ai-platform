@@ -250,13 +250,7 @@ def test_report_facts_and_html_keep_normal_project_data_for_any_dataset():
 
 
 def test_knowledge_feedback_copy_is_honest_about_catalog_governance():
-    """对外承诺不得超出生产可达行为。
-
-    生产检索按已发布语料词面/语义命中，未注入治理目录 → match_status
-    ∈ {matched, no_match}、missing/ambiguous 恒空。问答指令与两个技能
-    正文必须表达：未命中＝如实说明；同名多项目/部分覆盖直接说明不确定
-    或请用户澄清；结构化主体反馈仅在治理目录启用时产生。
-    """
+    """检索反馈与目录关联，未能确认主体时必须澄清。"""
     from pathlib import Path
 
     skills_root = Path(__file__).resolve().parents[3] / "skills"
@@ -269,11 +263,12 @@ def test_knowledge_feedback_copy_is_honest_about_catalog_governance():
     assert "按已发布语料的词面/语义命中" in _INSTRUCTION
     assert "未命中即未检索到可靠资料" in _INSTRUCTION
     assert "同名多项目" in _INSTRUCTION and "请用户澄清" in _INSTRUCTION
-    assert "治理目录启用时产生" in _INSTRUCTION
+    assert "missing_subjects" in _INSTRUCTION and "ambiguous_subjects" in _INSTRUCTION
+    assert "当前默认检索不会输出" not in _INSTRUCTION
     # 不得再把"检索反馈必然指出部分覆盖/歧义"写成无条件承诺。
     assert "如果检索反馈指出只覆盖部分主体" not in _INSTRUCTION
 
     for body in (heritage_skill, planning_skill):
         assert "请用户澄清" in body, "技能正文缺少歧义/部分覆盖的诚实口径"
-        assert "治理目录" in body, "技能正文缺少反馈字段条件性说明"
+        assert "发布目录" in body, "技能正文缺少反馈字段条件性说明"
     assert "部分结果 + 缺失标注" not in heritage_skill

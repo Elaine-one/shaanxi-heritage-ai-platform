@@ -117,4 +117,36 @@ def test_retrieval_query_does_not_treat_modal_words_as_pronouns():
     prior = (("陕西皮影戏有什么特色？", "资料"),)
     assert _retrieval_query("陕西皮影戏应该怎么参观？", prior) == "陕西皮影戏应该怎么参观？"
     assert _retrieval_query("安塞腰鼓尤其有名吗？", prior) == "安塞腰鼓尤其有名吗？"
-    assert _retrieval_query("它用的是什么唱腔？", prior).endswith("陕西皮影戏有什么特色？")
+    assert _retrieval_query("它用的是什么唱腔？", prior) == "陕西皮影戏有什么特色？\n它用的是什么唱腔？"
+
+
+def test_followup_preserves_current_question_for_catalog_retrieval():
+    from Agent.knowledge import CorpusKnowledgeRetriever, InMemoryVectorIndex, KnowledgeChunk, RetrievalRequest
+    from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
+    from Agent.orchestration.knowledge_answer import _retrieval_query
+
+    async def run():
+        async def embed_query(_):
+            return [1.0]
+
+        index = InMemoryVectorIndex()
+        project_id = "heritage-7"
+        catalog = EntityCatalog([EntityEntry(entity_id=project_id, name="华州皮影")])
+        chunks = [
+            KnowledgeChunk(doc_id=key, chunk_id=key + "::c0000", chunk_index=0, content=title,
+                           metadata={"scope": "public", "title": title, "heritage_id": project_id,
+                                     "catalog_digest": "test"})
+            for key, title in ((project_id, "华州皮影"), (project_id + "-lists", "华州皮影 · 名录"))
+        ]
+        await index.add(chunks, [[1.0], [1.0]])
+        retriever = CorpusKnowledgeRetriever(
+            embedding_provider=SimpleNamespace(embed_query=embed_query), index=index, catalog=catalog,
+        )
+        query = _retrieval_query("它的名录编号？", (("华州皮影", "资料"),))
+        result = await retriever.retrieve(RetrievalRequest(query=query, top_k=1))
+        assert result.evidence[0].provenance["doc_id"] == project_id + "-lists"
+        long_prior = (("华州皮影" + "甲" * 496, "资料"),)
+        query = _retrieval_query("它的\n名录编号？", long_prior)
+        assert len(query) <= 500 and catalog.split_context(query)[1] == "它的 名录编号？"
+
+    asyncio.run(run())

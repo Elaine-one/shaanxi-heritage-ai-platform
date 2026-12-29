@@ -258,6 +258,14 @@
         return '/pages/heritage-detail.html?id=' + id;
     }
 
+    function sourceLink(item) {
+        if (/^[1-9]\d*$/.test(item.project_id || '')) return projectLink(item.project_id);
+        if (!/^[1-9]\d*$/.test(item.article_id || '')) return '';
+        if (item.article_type === 'policy') return '/pages/policy.html?id=' + item.article_id;
+        if (item.article_type === 'news') return '/pages/news.html?id=' + item.article_id;
+        return '';
+    }
+
     function linkCitations(turn, sources, rows) {
         const walker = document.createTreeWalker(turn.querySelector('.answer'), NodeFilter.SHOW_TEXT);
         const nodes = [];
@@ -295,10 +303,11 @@
         const rows = new Map();
         for (const item of items) {
             const row = document.createElement('li');
-            const title = document.createElement(/^\d+$/.test(item.project_id || '') ? 'a' : 'span');
+            const href = sourceLink(item);
+            const title = document.createElement(href ? 'a' : 'span');
             title.textContent = item.title;
             if (title instanceof HTMLAnchorElement) {
-                title.href = projectLink(item.project_id);
+                title.href = href;
                 title.target = '_blank';
                 title.rel = 'noopener';
             }

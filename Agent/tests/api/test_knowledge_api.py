@@ -210,7 +210,7 @@ class TestWebsiteKnowledgeAnswer:
         assert [lines[0] for lines in frames] == ["event: content_delta", "event: content_delta", "event: done"]
         assert json.loads(frames[0][1][6:]) == {"delta": "**唱腔**"}
         assert json.loads(frames[-1][1][6:])["sources"][0]["title"] == "华州皮影"
-        assert retriever.received[0].query == "它用的是什么唱腔？\n华州皮影"
+        assert retriever.received[0].query == "华州皮影\n它用的是什么唱腔？"
         payload = json.loads(model.requests[0].user_input)
         assert payload["previous_turns"] == [turn]
         assert payload["evidence"][0]["text"] == "华州皮影使用碗碗腔。"
@@ -278,6 +278,20 @@ class TestWebsiteKnowledgeAnswer:
         assert reply.json() == {"status": "conversation", "answer": "欢迎，有什么想聊的？", "sources": []}
         assert bool(json.loads(model.requests[0].user_input)["evidence"]) is has_evidence
 
+    @pytest.mark.parametrize("doc_id,kind", [("policies-31", "policy"), ("news-31", "news"),
+                                              ("news-31/other", None)])
+    def test_article_citations_use_only_published_document_identity(self, doc_id, kind):
+        retriever = FixedKnowledgeRetrieval(evidence=(KnowledgeEvidence(
+            source_type="vector", heritage_id=None, content="示例资料",
+            provenance={"title": "示例", "doc_id": doc_id, "scope": "public"}, score=0.9,
+        ),))
+        app, *_ = _build(knowledge_retrieval=retriever)
+        with TestClient(app) as client:
+            response = client.post("/api/v1/knowledge/answer", json={"question": "示例"})
+        source = response.json()["sources"][0]
+        assert source["project_id"] is None and source["article_type"] == kind
+        assert source["article_id"] == ("31" if kind else None)
+
     def test_uses_retrieved_sources_and_leaves_the_workbench_empty(self):
         retriever = FixedKnowledgeRetrieval(evidence=(KnowledgeEvidence(
             source_type="vector", heritage_id="heritage-12", content="华州皮影采用雕刻好的影人。",
@@ -294,6 +308,7 @@ class TestWebsiteKnowledgeAnswer:
         assert answer.json()["sources"] == [{
             "number": 1, "title": "华州皮影",
             "excerpt": "华州皮影采用雕刻好的影人。", "project_id": "12",
+            "article_type": None, "article_id": None,
         }]
         assert threads.json()["threads"] == []
         assert retriever.received[0].query == "华州皮影"
