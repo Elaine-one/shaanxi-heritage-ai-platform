@@ -11,11 +11,11 @@
   heritage_id 升序）；``knowledge_fill`` 只作为候选层偏好词表，本模块
   不生成该类条目；路线可行性高于项目偏好，具体取舍由对话中的路线
   核查说明并经用户确认；
-- 状态机二态：COLLECTING（信息收集）与 READY（五项必需齐备）互转，
+- 状态机二态：COLLECTING（信息收集）与 READY（关键条件齐备）互转，
   由字段修改后 readiness 派生（见 ``validate_status_transition``）；
   行程生成本身在对话工具内完成，草稿状态不承载生成生命周期；
-- ``READY`` 最小条件：出发地、行程天数、出行方式、同行人数、全程总预算
-  范围五项必需字段 + 至少一个偏好来源（手动勾选、其余收藏或明确主题）；
+- ``READY`` 最小条件：用户已明确出发地、行程天数、出行方式；
+  同行人数、预算、偏好来源是建议项；
   日期非硬门槛（默认"明日"来源为 ``default``，可被对话覆盖）；
 - 收藏数据只接受 allow-list 投影（``UserFavoriteEntry``）：稳定
   ``heritage-<非零整数>`` ID + 展示元数据；**不接受**用户名、邮箱、
@@ -47,6 +47,7 @@ __all__ = [
     "TravelPlanningCoordinator",
     "REQUIRED_FIELD_NAMES",
     "FIELD_LABELS",
+    "FIELD_SHORT_LABELS",
     "FIELD_SOURCE_BASES",
     "INTEREST_LABELS",
     "HERITAGE_ID_PATTERN",
@@ -84,7 +85,7 @@ def validate_heritage_id(value: str) -> str:
 class PlanningDraftStatus(str, Enum):
     """规划草稿状态机词表（二态）。
 
-    COLLECTING（必需信息未齐）与 READY（五项必需齐备）互转，由字段
+    COLLECTING（关键条件未齐）与 READY（关键条件齐备）互转，由字段
     修改后的 readiness 派生；行程生成在对话内完成，不再有独立的
     生成/候选生命周期状态。
     """
@@ -133,6 +134,23 @@ FIELD_LABELS: Mapping[str, str] = {
     "heritage_interests": "具体非遗项目兴趣",
     "special_requests": "特殊限制",
     "plan_date": "出发日期",
+}
+
+#: 受控字段的规范短名/别名（领域协议词汇，用于动作 quote 的字段归属校验；
+#: 与 FIELD_LABELS 同属受控字段身份，不是开放语义同义词表）。
+FIELD_SHORT_LABELS: Mapping[str, tuple[str, ...]] = {
+    "departure_location": ("出发地", "出发"),
+    "travel_days": ("天数",),
+    "travel_mode": ("出行方式", "交通方式"),
+    "budget_range": ("预算",),
+    "companion_group": ("同行人群",),
+    "budget_tier": ("预算档位",),
+    "companion_count": ("人数",),
+    "pace": ("节奏",),
+    "interests": ("兴趣",),
+    "heritage_interests": ("非遗项目",),
+    "special_requests": ("特殊", "忌口"),
+    "plan_date": ("日期",),
 }
 
 #: budget_range 的受控「暂不确定」说法（ask_user 提示词约定值）。
@@ -197,6 +215,7 @@ FIELD_INPUT_VALUES = freeze_immutable_value({
     'interests': tuple(sorted(_INTEREST_VALUES)),
 })
 
+
 #: 建议收集的规划条件（固定展示/缺失顺序）。其中仅 _CRITICAL_ROUTE_FIELDS
 #: 阻塞就绪；同行人数、预算范围、偏好来源是非关键项，未定不阻塞规划推进。
 #: 预算“不确定/不限制/暂不想提供”等按用户原话记录，不代表引擎已核算费用。
@@ -213,9 +232,9 @@ _CRITICAL_ROUTE_FIELDS: tuple[str, ...] = (
 
 
 def critical_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
-    """缺失的**关键**条件标签（出发地/天数/出行方式）；其余按软条件处理。"""
-    return tuple(label for label in readiness.missing_labels
-                 if label in {FIELD_LABELS[field] for field in _CRITICAL_ROUTE_FIELDS})
+    """可继续询问的关键条件标签（出发地/天数/出行方式）。"""
+    return tuple(FIELD_LABELS[field] for field in readiness.pending_fields
+                 if field in _CRITICAL_ROUTE_FIELDS)
 
 #: 摘要行顺序（含非必填字段）：非必填字段一旦有值仍应出现在摘要里，
 #: 不因改为按需补充而从摘要中消失。
@@ -565,12 +584,21 @@ class PlanningRequirements:
     ``entries``：``{field: {"value": …, "source": user_input|choice_card|
     default|inferred}}``；``inferred`` 条目可附带可选 ``basis``（推测依据，
     见 ``FIELD_SOURCE_BASES``）；更新即产生新实例，不改原对象（草稿版本
-    链语义）。旧存储条目没有 ``basis``（``from_storage`` 兼容）。
+    链语义）。存量存储条目可能没有 ``basis``（``from_storage`` 兼容读取）。
+
+    ``deferred``：用户明确「暂不定」的字段集合（单一状态源存于此）。不变量：deferred 字段**无** entries
+    条目（defer 时清除既有条目）；inferred/default 不得写入 deferred
+    字段（``with_update`` 拦截）；任何显式来源（user_input/choice_card）
+    写入自动移出 deferred；``withdraw`` 经 ``with_field_cleared`` 移除
+    条目并移出 deferred（任意 source 均可清——这是显式用户撤回）。
+    就绪判定无需感知 deferred：暂置字段无条目，自然按 missing 计入
+    阻塞；摘要与引导文案在各自呈现层读取该集合，不在本类注入。
     """
 
-    __slots__ = ("_entries",)
+    __slots__ = ("_entries", "_deferred")
 
-    def __init__(self, entries: Mapping[str, Any] | None = None) -> None:
+    def __init__(self, entries: Mapping[str, Any] | None = None,
+                 deferred: frozenset[str] | None = None) -> None:
         checked: dict[str, dict[str, Any]] = {}
         for field, payload in (entries or {}).items():
             if not isinstance(payload, Mapping):
@@ -592,7 +620,34 @@ class PlanningRequirements:
                 _validate_basis(payload["source"], basis)
                 entry["basis"] = basis
             checked[field] = entry
+        deferred_set = self._checked_deferred(deferred, checked)
         object.__setattr__(self, "_entries", freeze_immutable_value(checked))
+        object.__setattr__(self, "_deferred", deferred_set)
+
+    @staticmethod
+    def _checked_deferred(deferred: frozenset[str] | None,
+                          entries: Mapping[str, Any]) -> frozenset[str]:
+        """校验 deferred 形态（fail-closed；存储形状违规同既有风格）。"""
+        if deferred is None:
+            return frozenset()
+        if isinstance(deferred, str) or not isinstance(
+                deferred, (set, frozenset, list, tuple)):
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="暂置字段集合结构不合法",
+            )
+        for field in deferred:
+            if not isinstance(field, str) or field not in FIELD_LABELS:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="暂置字段名不合法",
+                )
+            if field in entries:
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="暂置字段不得同时存在条目",
+                )
+        return frozenset(deferred)
 
     def __setattr__(self, name: str, value: Any) -> None:  # noqa: D105
         raise AttributeError("PlanningRequirements 是不可变值对象")
@@ -604,6 +659,11 @@ class PlanningRequirements:
     def entries(self) -> Mapping[str, Any]:
         return self._entries  # type: ignore[return-value]
 
+    @property
+    def deferred(self) -> frozenset[str]:
+        """用户明确「暂不定」的字段集合（只读）。"""
+        return self._deferred
+
     def value_of(self, field: str) -> Any:
         payload = self._entries.get(field)
         return payload["value"] if payload else None
@@ -614,11 +674,13 @@ class PlanningRequirements:
 
     def with_update(self, field: str, value: Any, source: str,
                     basis: str | None = None) -> "PlanningRequirements":
-        """单字段更新（返回新实例；低来源永不覆盖用户明确来源）。
+        """单字段更新（返回新实例；低来源永不覆盖用户明确来源/暂置）。
 
         覆盖优先级：``user_input`` / ``choice_card`` 是用户决定，
-        ``default`` / ``inferred``（系统建议/推测）永不覆盖它们——用户新
-        的明确值可覆盖推断，系统推测只能在无用户明确值时补充。
+        ``default`` / ``inferred``（系统建议/推测）永不覆盖它们，也永不
+        写入 deferred 字段（用户明确「暂不定」）——用户新
+        的明确值可覆盖推断并自动移出 deferred，系统推测只能在无用户
+        明确值且未暂置时补充。
         """
         if basis is not None:
             _validate_basis(source, basis)
@@ -626,19 +688,28 @@ class PlanningRequirements:
         if (existing is not None and source in _SERVER_SOURCES
                 and existing["source"] in _CONFIRMED_SOURCES):
             return self
+        if source in _SERVER_SOURCES and field in self._deferred:
+            return self  # 推断/默认不得进入暂置字段（非法状态转换=0）
         checked = _validate_field_value(field, value, source)
         merged = dict(self._entries)
         entry: dict[str, Any] = {"value": checked, "source": source}
         if basis is not None:
             entry["basis"] = basis
         merged[field] = entry
-        return PlanningRequirements(merged)
+        if source in _CONFIRMED_SOURCES and field in self._deferred:
+            # 用户给出明确值 = 改主意了：写入并移出 deferred。
+            return PlanningRequirements(
+                merged, deferred=self._deferred - {field})
+        # 其余字段的更新不得丢失既有暂置集合（暂置只随字段条目变化）。
+        return PlanningRequirements(merged, deferred=self._deferred)
 
     def without_field(self, field: str) -> "PlanningRequirements":
         """移除字段记录（返回新实例；字段不存在时返回原对象）。
 
         供"用户否定推断"路径清除 ``inferred`` 条目（如否定周末建议后
         清掉 inferred 的 plan_date/travel_days）；不删除用户明确输入。
+        用户显式撤回（含任意 source 与移出 deferred）走
+        :meth:`with_field_cleared`。
         """
         if field not in self._entries:
             return self
@@ -646,17 +717,55 @@ class PlanningRequirements:
             return self  # 用户明确输入/默认值不能经内部清除路径删除
         merged = dict(self._entries)
         del merged[field]
-        return PlanningRequirements(merged)
+        return PlanningRequirements(merged, deferred=self._deferred)
+
+    def with_field_cleared(self, field: str) -> "PlanningRequirements":
+        """用户显式撤回：移除条目（任意 source）并移出 deferred。
+
+        与 :meth:`without_field` 的差异：这是用户明确撤回路径（withdraw
+        命题 quote 命中后由上层调用），不受「仅 inferred 可清」限制，
+        同时清 deferred 标记；字段既无条目也未暂置时幂等返回原对象。
+        """
+        if field not in FIELD_LABELS:
+            raise FieldSpecError(f"未知字段: {field}")
+        if field not in self._entries and field not in self._deferred:
+            return self
+        merged = dict(self._entries)
+        merged.pop(field, None)
+        return PlanningRequirements(merged, deferred=self._deferred - {field})
+
+    def with_deferred(self, field: str) -> "PlanningRequirements":
+        """标记字段暂置（用户明确「先不定」）：清除既有条目并加入集合。
+
+        不变量：deferred 字段无 entries 条目；inferred/
+        default 后续不得写入（``with_update`` 拦截）；显式写入自动移出。
+        已暂置时幂等返回原对象。
+        """
+        if field not in FIELD_LABELS:
+            raise FieldSpecError(f"未知字段: {field}")
+        if field in self._deferred:
+            return self
+        merged = dict(self._entries)
+        merged.pop(field, None)
+        return PlanningRequirements(merged, deferred=self._deferred | {field})
 
     def as_storage_dict(self) -> dict[str, Any]:
-        """持久化投影（JSON 安全；unfreeze 后的结构；basis 仅 inferred 有）。"""
+        """持久化投影（JSON 安全；unfreeze 后的结构；basis 仅 inferred 有）。
+
+        deferred 为空时写 ``{field: entry}`` 平铺形（与存量草稿同形）；
+        非空时写 ``{"entries": {field: entry}, "deferred": [field…]}``
+        （字段名排序稳定）。``from_storage`` 兼容读取两种存储格式，
+        避免存量草稿丢失字段或暂置状态。
+        """
         projected: dict[str, Any] = {}
         for field, payload in self._entries.items():
             entry = {"value": payload["value"], "source": payload["source"]}
             if payload.get("basis") is not None:
                 entry["basis"] = payload["basis"]
             projected[field] = entry
-        return projected
+        if not self._deferred:
+            return projected
+        return {"entries": projected, "deferred": sorted(self._deferred)}
 
     @classmethod
     def from_storage(cls, data: Mapping[str, Any]) -> "PlanningRequirements":
@@ -664,34 +773,62 @@ class PlanningRequirements:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="字段记录结构不合法",
             )
+        if "entries" in data:
+            # 新形：{"entries": {...}, "deferred": [...]}；deferred 键可缺省。
+            entries = data.get("entries")
+            if not isinstance(entries, Mapping):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="字段记录结构不合法",
+                )
+            deferred = data.get("deferred")
+            if deferred is None:
+                deferred = ()
+            if isinstance(deferred, str) or not isinstance(
+                    deferred, (list, tuple, set, frozenset)):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="暂置字段集合结构不合法",
+                )
+            return cls(dict(entries), deferred=frozenset(deferred))
+        # 旧形（存量草稿为纯 entries 映射）：照旧解析。
         return cls(dict(data))
 
     def __eq__(self, other: Any) -> bool:
         return isinstance(other, PlanningRequirements) and (
             self._entries == other._entries
+            and self._deferred == other._deferred
         )
 
     def __hash__(self) -> int:  # pragma: no cover - 语义完整性
-        return hash(tuple(sorted(self._entries)))
+        return hash((tuple(sorted(self._entries)),
+                     tuple(sorted(self._deferred))))
 
     def __repr__(self) -> str:
-        return f"PlanningRequirements(fields={sorted(self._entries)})"
+        suffix = f", deferred={sorted(self._deferred)}" if self._deferred else ""
+        return f"PlanningRequirements(fields={sorted(self._entries)}{suffix})"
 
 
 class PlanningReadiness:
     """就绪判定结果（不可变；用户可见摘要不含内部细节）。"""
 
-    __slots__ = ("ready", "missing_fields", "missing_labels",
+    __slots__ = ("ready", "missing_fields", "missing_labels", "deferred",
                  "has_preference_source", "summary_lines")
 
     def __init__(self, *, ready: bool, missing_fields: Sequence[str],
                  missing_labels: Sequence[str], has_preference_source: bool,
-                 summary_lines: Sequence[str]) -> None:
+                 summary_lines: Sequence[str], deferred: frozenset[str] = frozenset()) -> None:
         object.__setattr__(self, "ready", bool(ready))
         object.__setattr__(self, "missing_fields", tuple(missing_fields))
         object.__setattr__(self, "missing_labels", tuple(missing_labels))
+        object.__setattr__(self, "deferred", frozenset(deferred))
         object.__setattr__(self, "has_preference_source", bool(has_preference_source))
         object.__setattr__(self, "summary_lines", tuple(summary_lines))
+
+    @property
+    def pending_fields(self) -> tuple[str, ...]:
+        """可提示补充的字段。暂置不解除关键条件的就绪限制。"""
+        return tuple(field for field in self.missing_fields if field not in self.deferred)
 
     def __setattr__(self, name: str, value: Any) -> None:  # noqa: D105
         raise AttributeError("PlanningReadiness 是不可变值对象")
@@ -802,13 +939,12 @@ _CUSTOM_CARD_FIELDS: tuple[tuple[str, str], ...] = (
 # 答案反查共用同一份词表，不复制第二套。
 FIELD_CHOICE_OPTIONS: Mapping[str, tuple[tuple[str, str], ...]] = _CARD_ENUM_OPTIONS
 
-# ``resolve_field_answer`` 能自动落库的字段集合。枚举/整数/文本受控表、
-# ``interests``（按标准中文标签或受控值逐项反查）与 ``heritage_interests``
-# （开放文本数组，逐项 strip/去重/长度校验）可自动写入；仅 ``plan_date``
-# （日期格式）不在其中。``ask_user`` 描述符据此如实告知模型「哪些字段可以
-# 只提问不自己写」，避免模型声明了 field 却写不进草稿。
+# ``resolve_field_answer`` 能自动落库的字段集合：仅受控枚举/整数、标准
+# 标签可反查的 ``interests`` 与本题给定选项中的 ``heritage_interests``。开放文本
+# 字段（出发地/预算/特殊限制）与 ``plan_date`` 不自动写入——语义映射由
+# 模型按命题调用 ``update_draft`` 完成，服务端不把自由文本猜成字段值。
 FIELD_ANSWER_FIELDS: frozenset[str] = frozenset(
-    set(_ENUM_FIELDS) | set(_INT_RANGES) | set(_TEXT_MAX_LENGTHS)
+    set(_ENUM_FIELDS) | set(_INT_RANGES)
     | {"interests", "heritage_interests"}
 )
 
@@ -822,24 +958,20 @@ _INT_UNIT_SUFFIXES: Mapping[str, tuple[str, ...]] = {
 }
 
 
-def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
+def resolve_field_answer(field: str, answer: str, *,
+                         options: Sequence[str] = ()) -> tuple[bool, Any]:
     """用户对受控字段提问的回答 → 可写入草稿的受控值（确定性，不猜测）。
 
-    ``ask_user`` 声明 ``field`` 时，服务端在 resume 之前用本函数把答案
-    映射为受控值并写入草稿，使草稿写入不再依赖模型自行调用
-    ``update_draft``。
+    ``ask_user`` 声明 ``field`` 时，服务端在 resume 之前只在**受控字段**
+    上自动落库：枚举字段接受受控值本身或其标准中文说法，整数字段接受
+    纯数字串或「数字+声明单位」，``interests`` 按标准中文标签或受控值
+    逐项反查，``heritage_interests`` 只接受本题选项中的项目名。
+    任一项无法无歧义确定即返回 ``(False, None)``，调用方按「本次不写」
+    降级——答复仍照常回给模型，不阻断对话。
 
-    **只做无歧义的转换**：枚举字段接受受控值本身或其标准中文说法，
-    整数字段接受纯数字串或「数字+声明单位」；无法唯一确定时返回
-    ``(False, None)``，调用方按「本次不写」降级——答复仍照常回给模型，
-    不阻断对话。
-
-    文本字段原样返回：长度与控制字符由 ``_validate_field_value`` 把关，
-    本函数不做清洗（该函数的「不清洗不猜测」原则不回退）。
-    ``interests`` 接受标准中文标签或受控值，用「、/，,/;；空白」分隔的多选
-    文本逐项反查；任一项无法识别或有重复即整体不写。``heritage_interests``
-    同样分隔，但逐项作为开放文本项目名 strip/去重/长度校验，不映射枚举。
-    日期不做转换。
+    开放文本字段（出发地/预算/特殊限制）与 ``plan_date`` 不自动转换：
+    自由文本的字段映射、否定/改口与暂置判断由模型结合上下文负责，再用
+    ``update_draft`` 按命题写入或 ``defer``；服务端不猜测自然语言语义。
     """
     if field not in FIELD_ANSWER_FIELDS:
         return False, None
@@ -858,19 +990,16 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
         return (True, tuple(values)) if values else (False, None)
 
     if field == "heritage_interests":
-        parts = [part.strip() for part in re.split(r"[、,，/;；\s]+", raw) if part.strip()]
-        values: list[str] = []
-        for part in parts:
-            if (not part or len(part) > _HERITAGE_INTERESTS_ITEM_MAX_LENGTH
-                    or part in values):
-                return False, None
-            values.append(part)
-        if not values or len(values) > _HERITAGE_INTERESTS_MAX_ITEMS:
+        # 任意自由文本都能通过项目名长度检查。只自动保存有选项依据的答案，
+        # 未匹配的原话留给模型判断其表达的是项目名、偏好变更还是暂置。
+        if not options or isinstance(options, str):
             return False, None
-        # 与 _validate_field_value 同一把尺子：这里合法才整体写入。
+        parts = [raw] if raw in options else re.split(r"[、,，/;；\s]+", raw)
+        if not all(item in options for item in parts):
+            return False, None
         try:
             return True, validate_controlled_field_value(
-                field, tuple(values), "user_input")
+                field, parts, "user_input")
         except FieldSpecError:
             return False, None
 
@@ -893,9 +1022,6 @@ def resolve_field_answer(field: str, answer: str) -> tuple[bool, Any]:
         value = int(digits)
         low, high = _INT_RANGES[field]
         return (True, value) if low <= value <= high else (False, None)
-
-    if field in _TEXT_MAX_LENGTHS:
-        return True, raw
 
     return False, None
 
@@ -976,13 +1102,17 @@ def ready_or_collecting(draft: PlanningDraft) -> PlanningDraftStatus:
 _INFERRED_NOTE = "（系统推测，尚未确认，可修改）"
 
 
+def _suggest_preference(has_source: bool, deferred: frozenset[str]) -> bool:
+    return not has_source and deferred.isdisjoint({"interests", "heritage_interests"})
+
+
 def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
     """规划就绪判定（缺失清单仍按固定字段序列出全部未填项）。
 
     ``ready`` 只取决于影响路线与排程的关键条件（出发地、行程天数、
     出行方式）。同行人数/预算/偏好等是非关键建议项：照常列入
-    ``missing_fields``/``missing_labels`` 供提示与 Ask 使用，但不阻塞
-    规划推进或草稿进入 READY。偏好来源仍用于摘要提示。
+    ``missing_fields``/``missing_labels``，但不阻塞规划推进或草稿进入 READY。
+    追问和界面只展示 ``pending_fields``，排除暂置项。
     ``inferred`` 条目在摘要中明确标注"系统推测/尚未确认，可修改"；
     日期默认次日（来源 ``default``）仍标注"建议日期，可随时修改"。
     """
@@ -1058,7 +1188,7 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         summary_lines.append(
             f"另有 {len(draft.favorite_preferences)} 项收藏将作为偏好参考"
         )
-    if not has_preference_source:
+    if _suggest_preference(has_preference_source, draft.requirements.deferred):
         summary_lines.append("还没有出行偏好：可以勾选收藏，或直接说你感兴趣的主题")
     if not draft.manual_preferences and has_preference_source:
         summary_lines.append("未指定必去项目：可按偏好推荐安排，不要求逐项勾选")
@@ -1067,6 +1197,7 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         ready=ready,
         missing_fields=tuple(missing),
         missing_labels=tuple(missing_labels),
+        deferred=draft.requirements.deferred,
         has_preference_source=has_preference_source,
         summary_lines=tuple(summary_lines),
     )
@@ -1079,11 +1210,13 @@ def build_choice_cards(
     """按缺失字段 + 收藏生成下一轮受控卡片（确定性目录；缺什么问什么）。
 
     ``favorites`` 卡始终提供（可反复调整勾选）；必需的自由字段出 custom
-    提示卡，出行方式出枚举卡；已填写字段不再出卡。出发日期仍允许默认。
+    提示卡，出行方式出枚举卡；已填写或暂置字段不再出卡。出发日期仍允许默认。
     """
     cards: list[PlanningChoiceCard] = []
     entries = draft.requirements.entries
     for field in _REQUIRED_FIELD_NAMES:
+        if field in draft.requirements.deferred:
+            continue
         if (field in entries
                 and (field not in _CRITICAL_ROUTE_FIELDS
                      or entries[field].get("source") in _CONFIRMED_SOURCES)):
@@ -1122,8 +1255,10 @@ def _normalize_companion_requirements(
     """同行人群/人数一致性：无歧义时同步派生，明确矛盾时拒绝。
 
     - ``solo``/``couple`` 对应选项文案「一个人」「情侣/夫妻」，本身就给出人数；
-      缺少 ``companion_count`` 或本次明确改选了人群时，按同源补齐/更新人数，
+      本次明确选择或改选了人群时，按同源补齐/更新人数，
       避免已答「情侣/夫妻」仍提示待确认，也允许用户改人设时直接切换；
+      但人数被本次 withdraw/defer 显式撤回/暂置、或处于用户暂置状态时
+      **不派生**（用户决定不被派生覆盖回写）；
     - 同一次更新同时给出矛盾的两个值，或只改人数导致与现有人群矛盾时拒绝；
       但**模型推测**（``inferred``）的人群不得与用户明确人数对抗：矛盾时
       保留用户人数、跳过派生（推测条目在摘要标注，可修改）；
@@ -1145,6 +1280,12 @@ def _normalize_companion_requirements(
 
     if expected is not None:
         if count is None:
+            if ("companion_group" not in updated_fields
+                    or "companion_count" in updated_fields
+                    or "companion_count" in requirements.deferred):
+                # 仅在新的人群决定到达时派生人数，避免后续无关更新或
+                # 重复撤回从保留的人群标签恢复已撤回的人数。
+                return requirements
             return requirements.with_update("companion_count", expected, _group_source())
         if count != expected:
             if not companion_touched:
@@ -1191,6 +1332,12 @@ def apply_field_updates(
       同行人群/人数做一致性归一（见 :func:`_normalize_companion_requirements`）；
     - ``{"field": …, "clear": True}`` 记录移除该字段（服务端在用户否定
       推断时清除对应 ``inferred`` 条目；API 客户端经 schema 无法提交）；
+    - ``{"field": …, "action": "withdraw"}`` 用户显式撤回：经
+      :meth:`PlanningRequirements.with_field_cleared` 移除条目（任意
+      source）并移出 deferred；``{"field": …, "action": "defer"}`` 用户
+      显式暂置：经 :meth:`PlanningRequirements.with_deferred` 清除条目并
+      加入 deferred（命题验证面 quote 命中后由工具层下发，本层不再重复
+      验证来源）；
     - ``manual_entries``/``favorite_entries``：由服务层从实时 allow-list
       构建（勾选 + 其余收藏）。三态语义：``None`` = 本次请求未更新勾选
       （保留草稿现值）；空序列 = 用户明确提交空勾选，全量清空（原手动
@@ -1202,11 +1349,15 @@ def apply_field_updates(
     """
     requirements = draft.requirements
     updated_fields: set[str] = set()
-    # 先清后写：同一批里服务端清除推断值与新写入（如「不要周末了，改
-    # 1月5日」）同时出现时，明确的新写入必须赢，不能被后执行的清除删掉。
+    # 先动作后写：清除/撤回/暂置先执行，同批明确的新写入必须赢，不能被
+    # 后执行的动作删掉（如「不要周末了，改1月5日」）。
     ordered = sorted(
         enumerate(updates),
-        key=lambda item: (0 if item[1].get("clear") is True else 1, item[0]),
+        key=lambda item: (
+            0 if (item[1].get("clear") is True
+                  or item[1].get("action") in ("withdraw", "defer")) else 1,
+            item[0],
+        ),
     )
     for _index, update in ordered:
         field = update.get("field")
@@ -1214,6 +1365,16 @@ def apply_field_updates(
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR, message="字段更新结构不合法",
             )
+        action = update.get("action")
+        if action in ("withdraw", "defer"):
+            before_requirements = requirements
+            requirements = (
+                requirements.with_field_cleared(field) if action == "withdraw"
+                else requirements.with_deferred(field)
+            )
+            if requirements is not before_requirements or field == "companion_count":
+                updated_fields.add(field)
+            continue
         if update.get("clear") is True:
             before_requirements = requirements
             requirements = requirements.without_field(field)
@@ -1272,6 +1433,7 @@ def apply_field_updates(
     new_entries = {field: _entry_key(payload)
                    for field, payload in requirements.entries.items()}
     if (status == draft.status and old_entries == new_entries
+            and requirements.deferred == draft.requirements.deferred
             and manual == draft.manual_preferences
             and favorite == draft.favorite_preferences):
         return draft
@@ -1315,8 +1477,11 @@ def render_no_draft_guidance() -> str:
 
 
 def planning_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
-    labels = tuple(readiness.missing_labels)
-    return labels if readiness.has_preference_source else labels + ('出行偏好',)
+    """可继续补充的条件。暂置仍影响就绪判定，但不进入追问提示。"""
+    labels = tuple(FIELD_LABELS[field] for field in readiness.pending_fields)
+    if _suggest_preference(readiness.has_preference_source, readiness.deferred):
+        return labels + ("出行偏好",)
+    return labels
 
 
 def render_planning_guidance(
@@ -1332,6 +1497,12 @@ def render_planning_guidance(
     lines.append(f"草稿 {draft.draft_id}，需求版本 {draft.version}")
     if readiness.summary_lines:
         lines.append("已记录：" + "；".join(readiness.summary_lines))
+    deferred = draft.requirements.deferred
+    if deferred:
+        # 用户明确「暂不定」的字段：单一状态源在 requirements.deferred；
+        # 引导文本显式告知模型勿重复追问。
+        labels = "、".join(FIELD_LABELS[field] for field in sorted(deferred))
+        lines.append(f"用户已暂置：{labels}（勿重复询问，仅暂停依赖该条件的操作）")
     missing = planning_missing_labels(readiness)
     critical = critical_missing_labels(readiness)
     if critical:
@@ -1354,14 +1525,13 @@ def assert_start_allowed(draft: PlanningDraft) -> PlanningReadiness:
     readiness = compute_readiness(draft)
     if not readiness.ready:
         details: dict[str, Any] = {
-            "missing_fields": list(readiness.missing_fields),
-            "missing_labels": list(readiness.missing_labels),
+            "missing_fields": list(readiness.pending_fields),
+            "missing_labels": list(planning_missing_labels(readiness)),
         }
-        if not readiness.has_preference_source:
-            details["missing_fields"] = list(readiness.missing_fields) + [
-                "preference_source",
-            ]
-            details["missing_labels"] = list(readiness.missing_labels) + ["出行偏好"]
+        if _suggest_preference(readiness.has_preference_source, readiness.deferred):
+            details["missing_fields"].append("preference_source")
+        if readiness.deferred:
+            details["deferred_fields"] = sorted(readiness.deferred)
         raise HarnessRuntimeError.from_error(
             code=ErrorCode.VALIDATION_ERROR,
             message="规划信息尚未齐备，暂时无法开始生成路线",

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """交互式规划草稿领域契约测试。
 
-覆盖：状态机启用边界（本批仅 COLLECTING/READY）、稳定 heritage identity
+覆盖：状态机启用边界（当前启用 COLLECTING/READY）、稳定 heritage identity
 词表反例、手动勾选逐项验证（整体拒绝）、受控字段 spec 反例（未知字段/
 非法枚举/int 类型与范围/default 来源越界/日期格式）、就绪判定最小条件
 与固定缺失序、明日默认日期（可追踪 source=default）、选择卡确定性目录
@@ -40,6 +40,7 @@ from Agent.domain.planning_draft.planning import (
     apply_field_updates,
     build_choice_cards,
     compute_readiness,
+    critical_missing_labels,
     default_plan_date,
     planning_missing_labels,
     render_no_draft_guidance,
@@ -491,7 +492,6 @@ class TestReadiness:
         assert readiness.ready is True
         assert "全程总预算范围" in readiness.missing_labels
         assert "同行人数" in readiness.missing_labels
-        from Agent.domain.planning_draft.planning import critical_missing_labels
         assert critical_missing_labels(readiness) == ()
         assert "出行偏好" in planning_missing_labels(readiness)
 
@@ -514,9 +514,9 @@ class TestReadiness:
     def test_interests_summary_uses_chinese_labels(self):
         """摘要行的主题偏好不得漏出 raw 词表值（"food"）。
 
- ：快照字段显示"主题偏好 food"——模型从 FIELD_INPUT_VALUES
- 取了英文键，展示层必须经 _INTEREST_LABELS 本地化（词表保持英文稳定键）。
- """
+        模型可能从 FIELD_INPUT_VALUES 取了英文键，展示层必须经 _INTEREST_LABELS
+        本地化为中文标签（词表键本身保持英文稳定值）。
+        """
         draft = _draft(favorites=[_entry()])
         draft = _apply(draft, ("interests", ["food", "photography"], "user_input"))
         lines = [line for line in compute_readiness(draft).summary_lines
@@ -729,11 +729,14 @@ class TestResolveFieldAnswer:
     def test_int_accepts_range_bounds(self, answer, expected):
         assert resolve_field_answer("travel_days", answer) == (True, expected)
 
-    def test_text_field_strips_outer_whitespace_only(self):
-        """文本字段仅去首尾空白：清洗与长度由领域校验把关，本函数不动手。"""
-        assert resolve_field_answer("departure_location", " 西安市 ") == (
-            True, "西安市",
-        )
+    def test_open_text_fields_are_not_auto_written(self):
+        """开放文本字段的自由答案不推测语义：由模型按命题调用 update_draft。"""
+        for field, answer in (
+            ("departure_location", " 西安市 "),
+            ("budget_range", "3500元左右"),
+            ("special_requests", "少爬山"),
+        ):
+            assert resolve_field_answer(field, answer) == (False, None), field
 
     def test_multivalue_interests_are_converted_from_standard_labels(self):
         """interests 按标准中文标签或受控值逐项反查；任一未知/重复不写。"""
@@ -744,31 +747,28 @@ class TestResolveFieldAnswer:
         assert resolve_field_answer("interests", "摄影、随便") == (False, None)
         assert resolve_field_answer("interests", "摄影、摄影") == (False, None)
 
-    def test_heritage_interests_answer_is_recorded_as_text_array(self):
-        """具体项目名逐项 strip/去重后整体写入，不映射枚举、不编造 ID。"""
-        assert resolve_field_answer("heritage_interests", "安塞腰鼓") == (
-            True, ("安塞腰鼓",))
+    def test_heritage_interests_only_recorded_from_options(self):
+        options = ("安塞腰鼓", "陕北说书")
+        assert resolve_field_answer("heritage_interests", "安塞腰鼓") == (False, None)
         assert resolve_field_answer(
-            "heritage_interests", "安塞腰鼓、陕北说书") == (
-                True, ("安塞腰鼓", "陕北说书"))
-        assert resolve_field_answer("heritage_interests", " 安塞腰鼓 , 陕北说书 ") == (
-            True, ("安塞腰鼓", "陕北说书"))
-        assert resolve_field_answer("heritage_interests", "安塞腰鼓/陕北说书") == (
-            True, ("安塞腰鼓", "陕北说书"))
-        assert resolve_field_answer("heritage_interests", "安塞腰鼓  陕北说书") == (
-            True, ("安塞腰鼓", "陕北说书"))
+            "heritage_interests", "安塞腰鼓", options=options) == (True, options[:1])
+        for answer in ("安塞腰鼓、陕北说书", " 安塞腰鼓 , 陕北说书 ",
+                       "安塞腰鼓/陕北说书", "安塞腰鼓  陕北说书"):
+            assert resolve_field_answer(
+                "heritage_interests", answer, options=options) == (True, options)
 
     @pytest.mark.parametrize("answer", [
         "", "   ", "安塞腰鼓、安塞腰鼓", "安塞腰鼓、" + "x" * 41,
         "、".join(f"项目{i}" for i in range(11)),
     ])
     def test_heritage_interests_answer_rejects_bad_values(self, answer):
-        assert resolve_field_answer("heritage_interests", answer) == (False, None)
+        assert resolve_field_answer(
+            "heritage_interests", answer, options=answer.split("、")) == (False, None)
 
     def test_declared_recordable_set_matches_actual_behaviour(self):
-        """``FIELD_ANSWER_FIELDS`` 是描述符对模型承诺的「能自动记录」集合，
- 必须与本函数实际接受的范围逐字一致——两者一旦脱节，模型就会为
- 一个写不进的字段声明 field，答案静默丢失（travel_days 曾踩过）。"""
+        """``FIELD_ANSWER_FIELDS`` 与 ``resolve_field_answer`` 的实际接受
+范围一致：仅受控枚举/整数、interests 与 heritage_interests 自动落库；
+开放文本字段与 plan_date 不自动写，由模型按命题调用 update_draft。"""
         probes = {
             "travel_mode": "自驾", "companion_group": "家庭出行",
             "budget_tier": "标准", "pace": "轻松悠闲",
@@ -780,8 +780,10 @@ class TestResolveFieldAnswer:
         }
         assert set(probes) == set(FIELD_LABELS)
         for field, answer in probes.items():
-            ok, _ = resolve_field_answer(field, answer)
+            ok, _ = resolve_field_answer(field, answer, options=(answer,))
             assert ok is (field in FIELD_ANSWER_FIELDS), field
+        assert FIELD_ANSWER_FIELDS.isdisjoint({
+            "departure_location", "budget_range", "special_requests", "plan_date"})
 
     def test_unknown_field_rejected(self):
         """自造字段名（冒烟中模型确实会写 departure_place）一律不写。"""
@@ -797,7 +799,7 @@ class TestResolveFieldAnswer:
         for field, answer in [
             ("travel_mode", "自驾"),
             ("travel_days", "3"),
-            ("departure_location", "西安市"),
+            ("interests", "摄影"),
         ]:
             ok, value = resolve_field_answer(field, answer)
             assert ok, (field, answer)
@@ -807,7 +809,7 @@ class TestResolveFieldAnswer:
             )
         assert draft.requirements.entries["travel_mode"]["value"] == "self_driving"
         assert draft.requirements.entries["travel_days"]["value"] == 3
-        assert draft.requirements.entries["departure_location"]["value"] == "西安市"
+        assert draft.requirements.entries["interests"]["value"] == ("photography",)
 
 
 class TestApplyUpdates:
@@ -893,10 +895,10 @@ class TestApplyUpdates:
 
 
 class TestSelectionReplacementSemantics:
-    """勾选全量替换三态语义（ 修正：空序列 ≠ 未提交更新）。
+    """勾选全量替换三态语义：空序列表示清空勾选，不等于未提交更新。
 
- 缺陷回归背景：旧实现以序列真假值代替业务语义，提交空数组时旧
- manual_preferences 被保留，同一项目同时落入手动与其余收藏两层。
+ 提交空数组时须清空 manual_preferences，不能按序列真假值忽略；
+ 其余收藏按当前选择重算，避免同一项目同时落入手动与其余收藏两层。
  """
 
     FAVORITES = [
@@ -971,7 +973,7 @@ class TestSelectionReplacementSemantics:
         ]
 
     def test_field_only_update_does_not_clear_selection(self):
-        """API 默认值缺陷回归：无勾选更新时不得误清手动勾选。"""
+        """仅更新字段而未传勾选时，不得误清手动勾选。"""
         draft = _draft(favorites=self.FAVORITES, selected=["heritage-1", "heritage-2"])
         updated = _apply(draft)
         assert [p.heritage_id for p in updated.manual_preferences] == [
@@ -1023,12 +1025,10 @@ class TestGuidanceAndStartGate:
         assert "requirements" not in text
 
     def test_no_draft_guidance_directs_to_start_planning(self):
-        """零草稿引导（ 规划自发起）：此前该场景**不注入任何文本**
- （``_planning_guidance_provider`` 返回 None），模型对规划链路完全
- 无感知；现在给出可行动作，并划定「仅咨询不建草稿」边界。
+        """零草稿引导（规划自发起）：给出可行动作，并划定「仅咨询不建草稿」边界。
 
- 工作流细节（何时调 start_planning、如何记录条件）已移交技能；
- domain 只留状态事实与 UI 事实。
+ 零草稿场景注入起始引导，避免模型对规划链路无感知；工作流细节（何时调
+ start_planning、如何记录条件）由技能承载，domain 只留状态事实与 UI 事实。
  """
         text = render_no_draft_guidance()
         assert text == render_no_draft_guidance()  # 确定性（无模型参与）
@@ -1044,9 +1044,8 @@ class TestGuidanceAndStartGate:
     def test_guidance_names_the_actual_ui_affordances(self):
         """模型必须知道页面上有哪些可点入口，且名字是真的。
 
- 此前引导只在规则 3/5 里顺带提到「选项卡片」「开始生成路线」，
- 模型对工作台全貌无感知，会说出页面上并不存在的操作名。这里逐个
- 核对：可点入口名称 + 「由用户点击」这一层语义边界。
+ 引导逐项列出工作台可点入口及其准确名称，避免模型说出页面上不存在的
+ 操作名；同时明确「由用户点击」这一层语义边界。
  """
         draft = _draft(favorites=[_entry()])
         text = render_planning_guidance(draft, compute_readiness(draft))
@@ -1076,16 +1075,14 @@ class TestGuidanceAndStartGate:
         workbench_js = (
             root / "frontend/js/pages/agent-workbench.js").read_text(
                 encoding="utf-8")
-        # 「生成攻略」是工作台报告卡的按钮文案（ §7）。
+        # 「生成攻略」是工作台报告卡的按钮文案。
         assert START_BUTTON_NAME in workbench_js
         # 「我的规划」是工作台侧栏与报告面板的入口名。
         assert REPORTS_PANEL_NAME in draft_js
         assert REPORTS_PANEL_NAME in workbench_html
         # 「规划快照」是右栏面板快照态的标题，由 showSnapshot 运行时写进
-        # #report-panel-title（草稿界面从对话面板顶部的草稿条迁入
-        # 右栏）。断言打在 JS 的字面量上而不是 HTML：HTML 里出现同名文字可能
-        # 只是注释，注释不构成用户看得到的入口—— 撤条时这条守卫就靠
-        # 一句注释里的「规划草稿条」维持了全绿，而页面上那个名字已经没了。
+        # #report-panel-title（草稿入口位于右栏）。断言打在 JS 的字面量上而不是
+        # HTML：HTML 里出现同名文字可能只是注释，注释不构成用户看得到的入口。
         assert DRAFT_PANEL_NAME in workbench_js
         # 报告下载能力必须在报告预览模块里真实存在。
         assert "sandbox" in reports_js
@@ -1242,6 +1239,49 @@ class TestCompanionConsistency:
     def test_family_does_not_infer_count(self):
         updated = self._updates(("companion_group", "family"))
         assert updated.requirements.value_of("companion_count") is None
+
+    def test_withdraw_count_with_solo_group_stays_cleared(self):
+        """withdraw companion_count 不得被 solo 派生覆盖回写。"""
+        two = self._updates(("companion_group", "solo"))
+        assert two.requirements.value_of("companion_count") == 1
+        cleared = apply_field_updates(two, [
+            {"field": "companion_count", "action": "withdraw"}])
+        assert cleared.requirements.value_of("companion_count") is None
+        assert cleared.requirements.source_of("companion_group") == "user_input"
+        assert cleared.requirements.deferred == frozenset()
+        repeated = apply_field_updates(cleared, [
+            {"field": "companion_count", "action": "withdraw"}])
+        assert repeated.version == cleared.version
+        later = apply_field_updates(repeated, [
+            {"field": "budget_range", "value": "1万元", "source": "user_input"}])
+        assert later.requirements.value_of("companion_count") is None
+        changed_group = apply_field_updates(later, [
+            {"field": "companion_group", "value": "couple", "source": "user_input"}])
+        assert changed_group.requirements.value_of("companion_count") == 2
+
+    def test_withdraw_count_in_same_update_blocks_derivation_even_if_absent(self):
+        changed = apply_field_updates(_draft(), [
+            {"field": "companion_group", "value": "solo", "source": "user_input"},
+            {"field": "companion_count", "action": "withdraw"}])
+        assert changed.requirements.value_of("companion_count") is None
+
+    def test_defer_count_lands_in_deferred_without_entry(self):
+        """defer companion_count：进入暂置集合且无条目（派生不回写）。"""
+        two = self._updates(("companion_group", "solo"))
+        deferred = apply_field_updates(two, [
+            {"field": "companion_count", "action": "defer"}])
+        assert deferred.requirements.deferred == frozenset({"companion_count"})
+        assert deferred.requirements.value_of("companion_count") is None
+        assert deferred.requirements.value_of("companion_group") == "solo"
+
+    def test_deferred_count_not_rederived_by_later_unrelated_update(self):
+        deferred = self._updates(("companion_group", "solo"))
+        deferred = apply_field_updates(deferred, [
+            {"field": "companion_count", "action": "defer"}])
+        later = apply_field_updates(deferred, [
+            {"field": "budget_range", "value": "1万元", "source": "user_input"}])
+        assert later.requirements.deferred == frozenset({"companion_count"})
+        assert later.requirements.value_of("companion_count") is None
 
     def test_switching_group_updates_derived_count(self):
         two = self._updates(("companion_group", "couple"))
@@ -1421,6 +1461,186 @@ class TestClearInferredEntries:
     def test_without_missing_field_returns_same_object(self):
         req = PlanningRequirements()
         assert req.without_field("travel_days") is req
+
+
+class TestDeferredFields:
+    """deferred 暂置集合（用户明确暂不定字段的单一状态源）。
+
+    不变量：deferred 字段无 entries 条目；inferred/default 不得写入；
+    显式写入自动移出；withdraw（with_field_cleared）任意 source 可清并
+    移出 deferred。
+    """
+
+    def test_with_deferred_clears_entry_and_marks(self):
+        req = PlanningRequirements().with_update(
+            "departure_location", "西安", "user_input")
+        deferred = req.with_deferred("departure_location")
+        assert deferred.deferred == frozenset({"departure_location"})
+        assert deferred.value_of("departure_location") is None
+        assert req.deferred == frozenset()  # 原对象不变
+
+    def test_with_deferred_idempotent(self):
+        req = PlanningRequirements().with_deferred("plan_date")
+        assert req.with_deferred("plan_date") is req
+
+    def test_with_deferred_unknown_field_rejected(self):
+        with pytest.raises(FieldSpecError):
+            PlanningRequirements().with_deferred("departure_place")
+
+    def test_inferred_and_default_never_write_deferred_field(self):
+        req = PlanningRequirements().with_deferred("plan_date")
+        assert req.with_update(
+            "plan_date", "2026-12-26", "inferred", "weekend_range") is req
+        assert req.with_update("plan_date", "2026-12-26", "default") is req
+        assert req.value_of("plan_date") is None
+        assert req.deferred == frozenset({"plan_date"})
+
+    def test_explicit_write_removes_from_deferred(self):
+        req = PlanningRequirements().with_deferred("plan_date")
+        updated = req.with_update("plan_date", "2026-12-25", "user_input")
+        assert updated.deferred == frozenset()
+        assert updated.value_of("plan_date") == "2026-12-25"
+        assert updated.source_of("plan_date") == "user_input"
+
+    def test_field_cleared_removes_entry_and_deferred_any_source(self):
+        req = (
+            PlanningRequirements()
+            .with_update("plan_date", "2026-12-25", "user_input")
+            .with_deferred("travel_days")
+        )
+        cleared = req.with_field_cleared("plan_date").with_field_cleared(
+            "travel_days")
+        assert cleared.value_of("plan_date") is None
+        assert cleared.deferred == frozenset()
+        assert cleared.as_storage_dict() == {}
+
+    def test_field_cleared_missing_field_idempotent(self):
+        req = PlanningRequirements()
+        assert req.with_field_cleared("plan_date") is req
+
+    def test_field_cleared_unknown_field_rejected(self):
+        with pytest.raises(FieldSpecError):
+            PlanningRequirements().with_field_cleared("departure_place")
+
+    def test_equality_and_repr_carry_deferred(self):
+        base = PlanningRequirements(
+            {"travel_days": {"value": 3, "source": "user_input"}})
+        same = PlanningRequirements(
+            {"travel_days": {"value": 3, "source": "user_input"}})
+        deferred = base.with_deferred("plan_date")
+        assert base == same
+        assert base != deferred
+        assert hash(base) == hash(same)
+        assert "deferred" in repr(deferred)
+
+    def test_update_other_field_preserves_deferred(self):
+        """更新其他字段不得丢失既有暂置集合（with_update 重建实例时保留 deferred）。"""
+        req = (
+            PlanningRequirements()
+            .with_deferred("departure_location")
+            .with_update("travel_days", 3, "user_input")
+        )
+        assert req.deferred == frozenset({"departure_location"})
+        assert req.value_of("travel_days") == 3
+        # inferred 写其他字段同样保留暂置。
+        inferred = req.with_update(
+            "plan_date", "2026-12-26", "inferred", "model_assumption")
+        assert inferred.deferred == frozenset({"departure_location"})
+
+
+class TestDeferredStorage:
+    """存储双形：deferred 非空写新形，from_storage 双读（存量迁移）。"""
+
+    def test_empty_deferred_keeps_legacy_shape(self):
+        req = PlanningRequirements(
+            {"plan_date": {"value": "2026-12-25", "source": "default"}})
+        stored = req.as_storage_dict()
+        assert set(stored) == {"plan_date"}  # 旧形 {field: entry}
+        assert PlanningRequirements.from_storage(stored) == req
+
+    def test_deferred_writes_entries_shape(self):
+        req = (
+            PlanningRequirements({"travel_days": {"value": 3, "source": "user_input"}})
+            .with_deferred("plan_date")
+            .with_deferred("departure_location")
+        )
+        stored = req.as_storage_dict()
+        assert set(stored) == {"entries", "deferred"}
+        assert stored["deferred"] == ["departure_location", "plan_date"]  # 排序稳定
+        assert set(stored["entries"]) == {"travel_days"}
+        assert PlanningRequirements.from_storage(stored) == req
+
+    def test_storage_round_trip_preserves_entries_and_basis(self):
+        req = (
+            PlanningRequirements()
+            .with_update("plan_date", "2026-12-26", "inferred", "weekend_range")
+            .with_deferred("departure_location")
+        )
+        restored = PlanningRequirements.from_storage(req.as_storage_dict())
+        assert restored == req
+        assert restored.entries["plan_date"]["basis"] == "weekend_range"
+
+    def test_new_form_without_deferred_key_loads(self):
+        restored = PlanningRequirements.from_storage({
+            "entries": {"travel_days": {"value": 3, "source": "user_input"}},
+        })
+        assert restored.value_of("travel_days") == 3
+        assert restored.deferred == frozenset()
+
+    def test_overlap_entry_and_deferred_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements(
+                {"plan_date": {"value": "2026-12-25", "source": "user_input"}},
+                deferred=frozenset({"plan_date"}))
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements.from_storage({
+                "entries": {"plan_date": {"value": "2026-12-25",
+                                          "source": "user_input"}},
+                "deferred": ["plan_date"],
+            })
+
+    def test_invalid_deferred_payload_rejected(self):
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements(deferred=frozenset({"departure_place"}))
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements.from_storage({
+                "entries": {}, "deferred": "plan_date"})
+        with pytest.raises(HarnessRuntimeError):
+            PlanningRequirements.from_storage({"entries": "not-a-mapping"})
+
+    def test_readiness_treats_deferred_as_missing(self):
+        # 暂置字段无条目：按缺失自然计入就绪阻塞。
+        draft = _draft(favorites=[_entry()])
+        with_location = apply_field_updates(draft, [
+            {"field": "departure_location", "value": "西安", "source": "user_input"},
+        ])
+        staged = PlanningDraft(
+            draft_id=with_location.draft_id, thread_id=with_location.thread_id,
+            actor_user_id=with_location.actor_user_id,
+            status=PlanningDraftStatus.COLLECTING,
+            requirements=with_location.requirements.with_deferred(
+                "departure_location"),
+            manual_preferences=with_location.manual_preferences,
+            favorite_preferences=with_location.favorite_preferences,
+            version=with_location.version, created_at=with_location.created_at,
+            updated_at=with_location.updated_at,
+        )
+        assert "departure_location" in compute_readiness(staged).missing_fields
+        assert compute_readiness(staged).ready is False
+
+    def test_deferred_conditions_are_not_solicited(self):
+        draft = apply_field_updates(_draft(), [
+            {"field": field, "action": "defer"}
+            for field in ("departure_location", "budget_range", "heritage_interests")])
+        readiness = compute_readiness(draft)
+        assert not readiness.ready
+        assert FIELD_LABELS["departure_location"] not in critical_missing_labels(readiness)
+        assert FIELD_LABELS["travel_days"] in critical_missing_labels(readiness)
+        missing = planning_missing_labels(readiness)
+        assert FIELD_LABELS["budget_range"] not in missing
+        assert "出行偏好" not in missing
+        assert not any("还没有出行偏好" in line for line in readiness.summary_lines)
+        assert build_choice_cards(draft, ())[0].field == "travel_days"
 
     def test_clear_update_removes_field_and_bumps_version(self):
         draft = _draft(favorites=[_entry()])
