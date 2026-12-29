@@ -1,6 +1,15 @@
 import request from './request'
 
 export default {
+  getEditorChoices(project) {
+    return request.get('/admin/items/editor-choices/', { params: { project } })
+  },
+  getHomepage() {
+    return request.get('/admin/items/homepage/')
+  },
+  saveHomepage(slots, previous) {
+    return request.put('/admin/items/homepage/', { slots, previous })
+  },
   getList(params) {
     return request.get('/admin/items/', { params })
   },
@@ -16,14 +25,14 @@ export default {
   partialUpdate(id, data) {
     return request.patch(`/admin/items/${id}/`, data)
   },
-  delete(id) {
-    return request.delete(`/admin/items/${id}/`)
+  withdraw(id, revision) {
+    return request.delete(`/admin/items/${id}/`, { data: { revision } })
   },
   getCategories() {
-    return request.get('/items/categories/')
+    return request.get('/items/categories/', { params: { include_empty: 1 } })
   },
   getLevels() {
-    return request.get('/items/levels/')
+    return request.get('/items/levels/', { params: { include_empty: 1 } })
   },
   getRegions() {
     return request.get('/items/regions/')

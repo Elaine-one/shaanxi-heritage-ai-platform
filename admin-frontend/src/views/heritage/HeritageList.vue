@@ -16,7 +16,7 @@
         ><el-input
           id="heritage-keyword"
           v-model="draft.q"
-          placeholder="项目名称或档案内容"
+          placeholder="名称、别名、名录编号或关联人物"
           clearable
           ><template #prefix
             ><el-icon><Search /></el-icon></template
@@ -60,6 +60,7 @@
           }}</span>
         </div>
         <div class="toolbar-actions">
+          <HomepageEditor />
           <el-button type="primary" @click="router.push(editLink('create'))"
             ><el-icon><Plus /></el-icon>新增项目</el-button
           ><el-tooltip content="刷新当前查询结果"
@@ -78,44 +79,36 @@
         row-key="id"
         class="management-table heritage-table"
       >
-        <el-table-column
-          prop="id"
-          label="ID"
-          width="76"
-          class-name="id-column"
-        />
-        <el-table-column label="项目名称" min-width="260" show-overflow-tooltip
-          ><template #default="{ row }"
-            ><RouterLink class="record-link" :to="editLink(row.id)">{{
-              row.name
-            }}</RouterLink></template
-          ></el-table-column
-        >
+        <el-table-column prop="name" label="项目名称" min-width="222">
+          <template #default="{ row }">
+            <div class="catalog-record">
+              <RouterLink class="record-link" :to="editLink(row.id)" :title="row.name">{{ row.name }}</RouterLink>
+              <span>ID {{ row.id }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column
           prop="category"
           label="类别"
-          width="122"
+          width="104"
           show-overflow-tooltip
         />
-        <el-table-column prop="level" label="级别" width="104" />
+        <el-table-column prop="level" label="最高国内级别" width="116" />
         <el-table-column
           prop="region"
           label="地区"
-          width="118"
+          width="106"
           show-overflow-tooltip
         />
-        <el-table-column
-          prop="batch"
-          label="入选批次"
-          min-width="310"
-          show-overflow-tooltip
-          ><template #default="{ row }"
-            ><span class="batch-value">{{
-              row.batch || '未填写'
-            }}</span></template
-          ></el-table-column
-        >
-        <el-table-column label="操作" width="140" fixed="right"
+        <el-table-column label="名录认定" min-width="156" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.levels.join('、') || '暂无' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '已发布' : '未发布' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right"
           ><template #default="{ row }"
             ><div class="row-actions">
               <RouterLink class="record-link" :to="editLink(row.id)"
@@ -123,9 +116,10 @@
               ><el-button
                 type="danger"
                 link
+                :disabled="!row.is_active"
                 :loading="deletingId === row.id"
-                @click="handleDelete(row)"
-                >删除</el-button
+                @click="handleWithdraw(row)"
+                >撤回</el-button
               >
             </div></template
           ></el-table-column
@@ -158,6 +152,7 @@ import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import heritageApi from '@/api/heritage'
+import HomepageEditor from './HomepageEditor.vue'
 import ManagementEmpty from '@/components/ManagementEmpty.vue'
 import { useManagementList } from '@/composables/useManagementList'
 import { useManagementScroll } from '@/composables/useManagementScroll'
@@ -226,21 +221,21 @@ async function loadFilters() {
     filterError.value = true
   }
 }
-async function handleDelete(row) {
+async function handleWithdraw(row) {
   if (deletingId.value) return
   try {
     await ElMessageBox.confirm(
-      '确定删除「' + row.name + '」？删除后不可恢复。',
-      '删除项目档案',
+      '确定撤回「' + row.name + '」？撤回后不再展示，可通过编辑重新发布。',
+      '撤回项目档案',
       {
         type: 'warning',
-        confirmButtonText: '确认删除',
+        confirmButtonText: '确认撤回',
         cancelButtonText: '取消',
       },
     )
     deletingId.value = row.id
-    await heritageApi.delete(row.id)
-    ElMessage.success('项目已删除')
+    await heritageApi.withdraw(row.id, row.revision)
+    ElMessage.success('项目已撤回')
     await refresh()
   } catch {
     /* cancellation or request interceptor */
@@ -263,13 +258,13 @@ onMounted(loadFilters)
   gap: 20px;
 }
 .heritage-table :deep(td.el-table__cell) {
-  padding-block: 13px;
+  padding-block: 10px;
 }
 .heritage-table :deep(.cell) {
   white-space: nowrap;
 }
-.batch-value {
-  color: #667085;
+.heritage-query .query-actions > :first-child {
+  min-width: 84px;
 }
 .filter-load-error {
   grid-column: 1/-1;
@@ -290,6 +285,18 @@ onMounted(loadFilters)
   }
 }
 @media (max-width: 760px) {
+  .heritage-management .management-toolbar {
+    flex-wrap: wrap;
+  }
+  .heritage-management .toolbar-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toolbar-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+  .heritage-management .toolbar-title { white-space: nowrap; }
+  .heritage-query .query-field:nth-child(4) { grid-column: 1 / -1; }
   .heritage-management .heritage-query {
     grid-template-columns: 1fr 1fr;
   }
