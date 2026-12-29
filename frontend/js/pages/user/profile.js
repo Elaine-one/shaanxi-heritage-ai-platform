@@ -40,6 +40,8 @@ document.addEventListener('DOMContentLoaded', async function() {
     
     fetchUserInfo();
 
+    let favoritesVersion = 0;
+    let favoritesLoaded = false;
     fetchUserFavorites();
 
     clearHistoryBtn?.addEventListener('click', clearBrowsingHistory);
@@ -74,18 +76,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     });
     
-    // 添加收藏排序事件
-    if (favoritesSort) {
-        favoritesSort.addEventListener('change', function() {
-            sortFavorites(this.value);
-        });
-    }
-
-
-
-
-        
-    
+    favoritesSort?.addEventListener('change', fetchUserFavorites);
     
     // 添加设置保存事件
     if (saveSettingsBtn) {
@@ -244,45 +235,23 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     }
     
-    // 获取用户收藏列表
-    function fetchUserFavorites() {
-        // 始终从API获取最新收藏列表
-        fetch('/api/favorites/', {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            credentials: 'include'
-        })
-        .then(response => {
-            if (!response.ok) {
-                throw new Error('获取收藏列表失败');
-            }
-            return response.json();
-        })
-        .then(data => {
-            // 清空加载提示
-            favoritesContainer.innerHTML = '';
-            
-            // 处理分页响应格式
-            let favorites = data;
-            if (data && data.results && Array.isArray(data.results)) {
-                favorites = data.results;
-            }
-            
-            // 检查是否有收藏项目
-            if (!favorites || !Array.isArray(favorites) || favorites.length === 0) {
-                favoritesContainer.innerHTML = '<div class="no-favorites">您还没有收藏任何非遗项目</div>';
-                return;
-            }
-            
-            // 渲染收藏列表
+    // 多页请求完成的顺序不固定，只显示最近一次选择的排序。
+    async function fetchUserFavorites() {
+        const version = ++favoritesVersion;
+        favoritesContainer.setAttribute('aria-busy', 'true');
+        try {
+            const favorites = await window.API.heritage.getUserCollections(favoritesSort?.value);
+            if (version !== favoritesVersion) return;
             renderFavorites(favorites);
-        })
-        .catch(error => {
+            favoritesLoaded = true;
+            favoritesCount.textContent = favorites.length;
+        } catch (error) {
+            if (version !== favoritesVersion) return;
             console.error('获取收藏列表错误:', error);
             favoritesContainer.innerHTML = '<div class="no-favorites">获取收藏列表失败，请稍后重试</div>';
-        });
+        } finally {
+            if (version === favoritesVersion) favoritesContainer.removeAttribute('aria-busy');
+        }
     }
 
     // 渲染收藏列表
@@ -298,18 +267,17 @@ document.addEventListener('DOMContentLoaded', async function() {
         
         // 渲染每个收藏项目
         favorites.forEach(favorite => {
-            // 处理不同格式的收藏数据
-            let heritage = favorite.heritage || favorite;
+            const heritage = favorite.heritage || { name: '该项目已撤回', is_active: false };
             
             const favoriteItem = document.createElement('div');
             favoriteItem.className = 'favorite-item';
-            favoriteItem.setAttribute('data-id', heritage.id || (typeof favorite === 'number' ? favorite : 0));
+            favoriteItem.setAttribute('data-id', heritage.id || 0);
             
             // 确保heritage对象有必要的属性
-            const itemId = heritage.id || (typeof favorite === 'number' ? favorite : 0);
+            const itemId = heritage.id;
             const itemName = heritage.name || heritage.title || '未命名项目';
-            const itemCategory = heritage.category || '未分类';
-            const itemRegion = heritage.region || '未知地区';
+            const available = Boolean(itemId) && heritage.is_active !== false;
+            const meta = available ? [heritage.category, heritage.region].filter(Boolean).join(' · ') : '';
             
             // 确保图片路径直接使用后端返回的 main_image_url 字段
             let imageUrl = '/static/common/default-heritage.jpg';
@@ -333,10 +301,10 @@ document.addEventListener('DOMContentLoaded', async function() {
                 <div class="favorite-image" data-bg-image="${safeMediaUrl(imageUrl)}"></div>
                 <div class="favorite-info">
                     <h4>${escapeHtml(itemName)}</h4>
-                    <p>${escapeHtml(itemCategory)} · ${escapeHtml(itemRegion)}</p>
+                    ${meta ? `<p>${escapeHtml(meta)}</p>` : ''}
                     <div class="favorite-actions">
-                        <button class="view-btn" data-id="${Number(itemId) || ''}">查看详情</button>
-                        <button class="remove-btn" data-id="${Number(favorite.id || itemId) || ''}">取消收藏</button>
+                        <button class="view-btn" ${available ? '' : 'disabled'} data-id="${Number(itemId) || ''}">查看详情</button>
+                        <button class="remove-btn" data-id="${Number(favorite.id) || ''}">取消收藏</button>
                     </div>
                 </div>
             `;
@@ -356,13 +324,14 @@ document.addEventListener('DOMContentLoaded', async function() {
             // 添加取消收藏按钮事件
             favoriteItem.querySelector('.remove-btn').addEventListener('click', function() {
                 const favoriteId = this.getAttribute('data-id');
-                removeFavorite(favoriteId, favoriteItem);
+                return removeFavorite(favoriteId, this);
             });
         });
     }
     
     // 取消收藏
-    async function removeFavorite(favoriteId, favoriteItem) {
+    async function removeFavorite(favoriteId, button) {
+        button.disabled = true;
         // 确保在发出DELETE请求之前设置了CSRF cookie
         try {
             await fetch('/api/auth/csrf/');
@@ -371,7 +340,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             // 即使此操作失败，也要继续，因为cookie可能已经设置
         }
         
-        fetch(`/api/favorites/${favoriteId}/`, {
+        return fetch(`/api/favorites/${favoriteId}/`, {
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json',
@@ -383,15 +352,19 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (!response.ok) {
                 throw new Error('取消收藏失败');
             }
-            // 从DOM中移除该收藏项
-            favoriteItem.remove();
-            
-            // 检查是否还有收藏项
-            if (favoritesContainer.children.length === 0) {
+            // 排序可能已替换原卡片，按收藏记录定位当前卡片。
+            const current = favoritesContainer.querySelector(`.remove-btn[data-id="${favoriteId}"]`);
+            if (!current) return fetchUserFavorites();
+            current.closest('.favorite-item').remove();
+            const remaining = favoritesContainer.querySelectorAll('.favorite-item').length;
+            favoritesCount.textContent = remaining;
+            if (!remaining) {
                 favoritesContainer.innerHTML = '<div class="no-favorites">您还没有收藏任何非遗项目</div>';
             }
+            if (favoritesContainer.hasAttribute('aria-busy')) return fetchUserFavorites();
         })
         .catch(error => {
+            button.disabled = false;
             console.error('取消收藏错误:', error);
             if (typeof NotificationManager !== 'undefined') {
                 NotificationManager.error('取消收藏失败，请稍后重试');
@@ -413,14 +386,13 @@ document.addEventListener('DOMContentLoaded', async function() {
             });
             if (response.ok) {
                 const stats = await response.json();
-                favoritesCount.textContent = stats.favorites_count;
+                if (!favoritesLoaded) favoritesCount.textContent = stats.favorites_count;
                 visitsCount.textContent = stats.visits_count;
                 commentsCount.textContent = stats.comments_count;
                 followingTotal.textContent = stats.following_count;
                 followersTotal.textContent = stats.followers_count;
             } else {
                 // 如果API请求失败，使用默认值
-                favoritesCount.textContent = '0';
                 visitsCount.textContent = '0';
                 commentsCount.textContent = '0';
                 followingTotal.textContent = '0';
@@ -429,7 +401,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         } catch (error) {
             console.error('获取用户统计数据失败:', error);
             // 如果发生错误，使用默认值
-            favoritesCount.textContent = '0';
             visitsCount.textContent = '0';
             commentsCount.textContent = '0';
             followingTotal.textContent = '0';
@@ -543,18 +514,24 @@ document.addEventListener('DOMContentLoaded', async function() {
                 }
             }
             
+            const meta = item.is_active === false ? '' : [item.category, item.region].filter(Boolean).join(' · ');
             historyItem.innerHTML = `
                 <div class="history-image" data-bg-image="${safeMediaUrl(imageUrl)}"></div>
                 <div class="history-info">
                     <h4>${escapeHtml(item.name || '未知项目')}</h4>
                     <div class="history-meta">
-                        <span>${escapeHtml(item.category || '未分类')} · ${escapeHtml(item.region || '未知地区')}</span>
+                        ${meta ? `<span>${escapeHtml(meta)}</span>` : ''}
                         <span class="history-date">${formattedDate}</span>
                     </div>
                 </div>
             `;
             
             // 添加点击事件
+            if (item.is_active === false) {
+                historyItem.setAttribute('aria-disabled', 'true');
+                historyList.appendChild(historyItem);
+                return;
+            }
             historyItem.addEventListener('click', function() {
                 if (item.id && item.id > 0) {
                     window.location.href = `heritage-detail.html?id=${item.id}`;
@@ -1064,31 +1041,6 @@ document.addEventListener('DOMContentLoaded', async function() {
             document.body.removeChild(defaultAvatarDialog);
             document.head.removeChild(style);
         });
-    }
-    
-    // 排序收藏列表
-    async function sortFavorites(sortType) {
-        try {
-            // 从API获取排序后的收藏列表
-            const response = await fetch(`/api/favorites/?sort=${sortType}`, {
-                method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                credentials: 'include'
-            });
-            
-            if (!response.ok) {
-                throw new Error('获取收藏列表失败');
-            }
-            
-            const data = await response.json();
-            
-            // 重新渲染收藏列表
-            renderFavorites(data.results);
-        } catch (error) {
-            console.error('排序收藏列表失败:', error);
-        }
     }
     
     // 退出登录

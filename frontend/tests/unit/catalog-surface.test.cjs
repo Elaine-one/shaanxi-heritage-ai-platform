@@ -155,6 +155,62 @@ test('catalog keeps current cards while filtering and ignores older responses', 
     assert.equal(list['aria-busy'], undefined);
 });
 
+test('favorites discard late sort results and cancel by favorite id even for withdrawn projects', async () => {
+    const waiting = [], calls = [];
+    const user = { id: 3, username: 'reader', profile: {} };
+    const element = () => ({
+        style: {}, addEventListener(key, fn) { this[key] = fn; },
+        setAttribute(key, value) { this[key] = value; },
+        getAttribute(key) { return this[key]; },
+        removeAttribute(key) { delete this[key]; },
+        hasAttribute(key) { return key in this; },
+    });
+    const sort = { ...element(), value: 'date-desc' };
+    const count = element();
+    const remove = { ...element(), 'data-id': '47' };
+    const list = {
+        ...element(), appendChild(row) { this.row = row; },
+        querySelector(selector) { return selector === '.remove-btn[data-id="47"]' ? remove : null; },
+        querySelectorAll() { return this.row ? [this.row] : []; }
+    };
+    remove.closest = () => ({ remove() { delete list.row; } });
+    const fields = { 'favorites-sort': sort, 'favorites-count': count, 'favorites-container': list };
+    const document = {
+        ...element(), getElementById: id => fields[id] || element(),
+        querySelectorAll: () => [], querySelector: () => null,
+        createElement: () => ({ ...element(), querySelector: key => key === '.remove-btn' ? remove : element() })
+    };
+    page('pages/user/profile.js', {
+        document, location: { hash: '#favorites' }, addEventListener() {},
+        localStorage: { setItem() {}, getItem: () => null },
+        getCookie: () => '', checkBackendAuth: async () => user,
+        fetch: async (url, options) => {
+            if (options?.method === 'DELETE') calls.push(url);
+            return { ok: true, json: async () => [] };
+        },
+        ForumAPI: { getFollowingList: async () => null, getFollowersList: async () => null },
+        API: {
+            userProfile: { getUserProfile: async () => user },
+            heritage: { getUserCollections: order => new Promise(resolve => waiting.push({ order, resolve })) }
+        }
+    });
+    await document.DOMContentLoaded();
+    sort.value = 'name-asc';
+    const sorted = sort.change();
+    assert.deepEqual(waiting.map(job => job.order), ['date-desc', 'name-asc']);
+    waiting[1].resolve([{ id: 47, heritage: { id: 7, name: '已撤回', is_active: false } }]);
+    await sorted;
+    waiting[0].resolve([]);
+    await Promise.resolve();
+    assert.equal(count.textContent, 1);
+    assert.match(list.row.innerHTML, /view-btn" disabled/);
+    assert.match(list.row.innerHTML, /remove-btn" data-id="47"/);
+    await remove.click();
+    assert.deepEqual(calls, ['/api/favorites/47/']);
+    assert.equal(count.textContent, 0);
+    assert.match(list.innerHTML, /还没有收藏/);
+});
+
 test('detail shows verified protection pairs and hides internal catalog annotations', () => {
     const view = page('pages/heritage/heritage-detail.js');
     const html = view.catalogBody({

@@ -51,22 +51,12 @@
         return user && (user.userId || user.id) ? (user.userId || user.id) : null;
     }
 
-    function emitFavoriteChanged(heritageId, action) {
-        if (window.heritageEvents) {
-            window.heritageEvents.emit('favoriteChanged', { id: heritageId, action });
-        }
-    }
-
     async function addFavorite(heritageId) {
-        const result = await coreHeritage().addFavorite(heritageId);
-        emitFavoriteChanged(heritageId, 'add');
-        return result;
+        return coreHeritage().addFavorite(heritageId);
     }
 
     async function removeFavorite(heritageId) {
-        const result = await coreHeritage().removeFavorite(heritageId);
-        emitFavoriteChanged(heritageId, 'remove');
-        return result;
+        return coreHeritage().removeFavorite(heritageId);
     }
 
     async function checkFavoriteStatus(heritageId) {
@@ -75,9 +65,7 @@
     }
 
     async function getUserFavorites() {
-        const data = await coreHeritage().getUserCollections();
-        if (Array.isArray(data)) return data;
-        return data && Array.isArray(data.results) ? data.results : [];
+        return coreHeritage().getUserCollections();
     }
 
     function loadHeritageData(filters = {}) {
@@ -95,50 +83,6 @@
     window.heritageAPI.getAllItems = loadHeritageData;
     window.heritageAPI.isUserLoggedIn = isUserLoggedIn;
     window.heritageAPI.getCurrentUserId = getCurrentUserId;
-
-    // 事件系统实现
-    if (!window.heritageEvents) {
-        window.heritageEvents = {
-            listeners: {},
-            on: function (event, callback) {
-                if (!this.listeners[event]) {
-                    this.listeners[event] = [];
-                }
-                this.listeners[event].push(callback);
-            },
-            emit: function (event, data) {
-                if (this.listeners[event]) {
-                    this.listeners[event].forEach(callback => callback(data));
-                }
-            }
-        };
-    }
-
-    function updateFavoriteButtonsState() {
-        const collectButtons = document.querySelectorAll('.collect-btn');
-        collectButtons.forEach(button => {
-            const itemId = parseInt(button.dataset.id);
-            if (!isNaN(itemId)) {
-                checkFavoriteStatus(itemId)
-                    .then(isFavorited => {
-                        button.classList.toggle('collected', isFavorited);
-                        button.innerHTML = isFavorited
-                            ? '<i class="fa-solid fa-heart"></i>'
-                            : '<i class="fa-regular fa-heart"></i>';
-                    })
-                    .catch(error => {
-                        console.error('更新收藏按钮状态失败:', error);
-                    });
-            }
-        });
-    }
-
-    window.heritageEvents.on('favoriteChanged', function () {
-        updateFavoriteButtonsState();
-        if (window.updateCollectionButtonsState) {
-            window.updateCollectionButtonsState();
-        }
-    });
 
     // 图片资源管理
     const heritageImages = {

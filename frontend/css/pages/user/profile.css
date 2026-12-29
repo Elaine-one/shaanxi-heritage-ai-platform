@@ -507,7 +507,7 @@ textarea.form-control {
     border-radius: 6px;
 }
 
-.history-item:hover {
+.history-item:not([aria-disabled="true"]):hover {
     background-color: #f9f9f9;
     transform: translateY(-2px);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
@@ -526,6 +526,7 @@ textarea.form-control {
 }
 
 .history-info {
+    min-width: 0;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -546,6 +547,8 @@ textarea.form-control {
 
 .history-meta {
     display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
     justify-content: space-between;
     align-items: center;
     font-size: 12px;
