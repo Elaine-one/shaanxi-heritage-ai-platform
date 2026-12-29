@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
@@ -23,30 +23,38 @@ from ..services.visibility import visible_creations
 @permission_classes([AllowAny])
 def media_access(request):
     uri = request.headers.get('X-Original-URI', '')
-    path = unquote(urlsplit(uri).path or '')
-    if not path.startswith('/media/'):
+    if not uri.startswith('/media/'):
         return Response(status=403)
-    rel = path[len('/media/'):]
+    path = unquote(uri.partition('?')[0])
+    return Response(status=200 if can_read_media(request.user, path[len('/media/'):]) else 403)
+
+
+def can_read_media(user, rel):
+    """开发静态文件入口和 Nginx 子请求执行相同的目录与业务授权。"""
     segments = rel.split('/')
     if (not rel or "\\" in rel
             or any(seg in ('', '.', '..') for seg in segments)):
-        return Response(status=403)
+        return False
+    if segments[0] in ('heritage_images', 'news_images', 'policy_attachments'):
+        from ..services.catalog import public_asset
+        preview = user.is_authenticated and user.is_active and user.is_staff
+        return public_asset(rel, include_inactive=preview)
     if rel.startswith('user_avatars/'):
         profile = UserProfile.objects.select_related('user').filter(avatar=rel).first()
         if profile is None or not profile.user.is_active:
-            return Response(status=403)
-        return Response(status=200)
+            return False
+        return True
     if rel.startswith('user_creations/') or rel.startswith('creation_thumbnails/'):
-        allowed = visible_creations(request.user).filter(
+        allowed = visible_creations(user).filter(
             Q(media_file=rel) | Q(thumbnail=rel)
         ).exists()
-        return Response(status=200 if allowed else 403)
+        return allowed
     if rel.startswith('forum_images/'):
         # 上传前预览尚无内容引用时允许；一旦出现在被禁用账号的内容中即拒绝。
         hidden = (
             ForumPost.objects.filter(author__is_active=False, content__contains=rel).exists()
             or ForumComment.objects.filter(author__is_active=False, content__contains=rel).exists()
         )
-        return Response(status=403 if hidden else 200)
-    # 非遗项目图片等公共静态媒体允许（文件存在性由 Nginx alias 判定）。
-    return Response(status=200)
+        return not hidden
+    # 未登记的目录可能包含旧部署遗留文件。
+    return False

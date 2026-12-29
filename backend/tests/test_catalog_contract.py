@@ -114,3 +114,8 @@ class CatalogContractTests(TestCase):
         self.assertEqual([x['value'] for x in self.api.get('/api/policies/policy_types/').json()], ['notice'])
         self.assertEqual(self.api.get('/api/policies/issuing_authorities/').json(), ['发布单位'])
         self.assertEqual(self.api.get('/api/news/sources/').json(), ['来源'])
+
+    def test_unregistered_media_folders_are_not_public(self):
+        for path in ('old/file.jpg', 'catalog/preview.jpg', 'heritage_images/missing.jpg'):
+            resp = self.api.get('/api/media/auth/', HTTP_X_ORIGINAL_URI='/media/' + path)
+            self.assertEqual(resp.status_code, 403)

@@ -72,7 +72,17 @@ urlpatterns = [
 # 开发环境：Django 静态文件和媒体文件服务
 # 生产环境由 nginx 直接处理，不走 Django
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    from heritage_api.api.media_access import can_read_media
+
+    from django.views.decorators.cache import never_cache
+
+    @never_cache
+    def serve_media(request, path):
+        if not can_read_media(request.user, path):
+            return HttpResponseNotFound()
+        return serve(request, path, document_root=settings.MEDIA_ROOT)
+
+    urlpatterns += [re_path(r'^media/(?P<path>.*)$', serve_media)]
     urlpatterns += static(settings.STATIC_URL, document_root=settings.BASE_DIR / 'static')
 
 # 前端文件服务（放在最后，作为兜底）
