@@ -9,6 +9,10 @@ services:
       - "127.0.0.1:6379:6379"
 
   neo4j:
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
     ports:
       - "127.0.0.1:7687:7687"
       - "127.0.0.1:7474:7474"
@@ -87,3 +91,16 @@ services:
     ports:
       - "127.0.0.1:80:80"
       - "127.0.0.1:443:443"
+
+# 开发库和对象存储与部署数据分卷，切换配置时不会共用持久化数据。
+volumes:
+  mysql-data:
+    name: ${COMPOSE_PROJECT_NAME}_dev-mysql
+  neo4j-data:
+    name: ${COMPOSE_PROJECT_NAME}_dev-neo4j
+  minio-data:
+    name: ${COMPOSE_PROJECT_NAME}_dev-minio
+  backend-staticfiles:
+    name: ${COMPOSE_PROJECT_NAME}_dev-staticfiles
+  nginx-logs:
+    name: ${COMPOSE_PROJECT_NAME}_dev-nginx-logs

@@ -12,13 +12,20 @@ mkdir -p \
     /writable/agent-logs \
     /writable/backend-media \
     /writable/backend-logs \
+    /writable/catalog \
+    /writable/backups \
+    /writable/agent-data/knowledge \
     /writable/staticfiles
+
+# 只授权目录本身，不递归更改已有备份、索引与模型。
+chown "$APP_UID:$APP_GID" /writable/backups /writable/agent-data/knowledge
 
 chown -R "${APP_UID}:${APP_GID}" \
     /writable/agent-data/runtime \
     /writable/agent-logs \
     /writable/backend-media \
     /writable/backend-logs \
+    /writable/catalog \
     /writable/staticfiles
 
 # Agent/data 顶层需可创建 runtime/ 子目录（无 runtime 时上面的 mkdir 已创建并属主化）

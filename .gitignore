@@ -7,7 +7,8 @@ test.env.*
 # 集成测试使用的本机数据库配置路径
 Agent/tests/integration/.db_env_file
 
-# 本地离线数据、评测材料与快照
+# 业务包、原始资料、目录快照与备份仅本地保存。旧路径继续防误收。
+/data/
 /private-data/
 
 # 日志文件
@@ -19,9 +20,6 @@ logs/
 # 仅忽略子项，允许下方的 README 例外生效
 Agent/data/*
 !/Agent/data/README.md
-
-# 项目数据目录（仓库根）
-/data/
 
 # 根目录仅跟踪共享脚本。忽略规则限定在指定目录，保留 Agent/scripts 下的运维工具。
 /scripts/*

@@ -25,7 +25,11 @@ jobs:
             test ! -e "$file"
             cp "$file.example" "$file"
           done
-          for path in private-data/probe.json Agent/tests/e2e/test.env \
+          if test -n "$(git ls-files -- data/ private-data/ backend/media/)"; then
+            echo "本地业务资料或媒体已被 Git 跟踪"
+            exit 1
+          fi
+          for path in data/probe.json data/nested/probe.zip private-data/probe.json Agent/tests/e2e/test.env \
               backend/media/new.jpg backend/staticfiles/probe.css docker/nginx/certs/privkey.pem; do
             git check-ignore -q "$path"
           done
@@ -52,8 +56,9 @@ jobs:
           test ! -e "$certs/fullchain.pem"
       - name: Check the effective Docker context without installing dependencies
         run: |
-          mkdir -p Agent/.venv backend/admin_static private-data
+          mkdir -p Agent/.venv backend/admin_static private-data data/nested
           touch Agent/.venv/probe.py backend/admin_static/probe.js private-data/probe.json
+          touch data/probe.json data/nested/probe.zip
           destination="$RUNNER_TEMP/image-inputs"
           docker build --network=none --output "type=local,dest=$destination" -f - . <<'EOF'
           FROM scratch
@@ -157,7 +162,8 @@ jobs:
         run: npm run build
       - name: Check web image inputs without downloading a base image
         run: |
-          mkdir -p frontend/tests frontend/previews
+          mkdir -p frontend/tests frontend/previews data/nested
+          touch data/probe.json data/nested/probe.zip
           touch frontend/.env.local frontend/tests/probe.cjs frontend/previews/probe.html
           context="$(mktemp -d)"
           cp docker/nginx/Dockerfile.dockerignore "$context/Dockerfile.dockerignore"

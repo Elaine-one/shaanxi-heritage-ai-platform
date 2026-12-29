@@ -75,6 +75,8 @@ services:
       - ./Agent/logs:/writable/agent-logs
       - ./backend/media:/writable/backend-media
       - ./backend/logs:/writable/backend-logs
+      - ./data/snapshot:/writable/catalog
+      - ./data/backups:/writable/backups
       - backend-staticfiles:/writable/staticfiles
 
   agent:
@@ -90,6 +92,7 @@ services:
       AGENT_DB_PORT: "3306"
       AGENT_DB_USER: ${MYSQL_APP_USER:-heritage}
       AGENT_DB_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
+      AGENT_CATALOG_SNAPSHOT: /catalog/published.json
       AGENT_CHECKPOINT_DB: Agent/data/runtime/checkpoint.db
       AGENT_DEV_IDENTITY_VERIFY_URL: http://backend:8000/api/agent-auth/verify/
       NEO4J_URI: bolt://neo4j:7687
@@ -100,6 +103,7 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?根 .env 未设置 MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: heritage-reports
     volumes:
+      - ./data/snapshot:/catalog:ro
       - ./Agent/data:/app/Agent/data
       - ./Agent/logs:/app/Agent/logs
     depends_on:
@@ -135,6 +139,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}
+      AGENT_CATALOG_SNAPSHOT: /catalog/published.json
       CANONICAL_AGENT_SERVICE_URL: http://agent:8010
       # 本地默认值可直接使用；对外部署时在根 .env 中设置实际域名与来源。
       ALLOWED_HOSTS: ${HERITAGE_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
@@ -150,6 +155,7 @@ services:
       HERITAGE_SECURE_COOKIES: "1"
     # 应用写入媒体和日志目录，Nginx 只读访问媒体与 collectstatic 填充的静态卷。
     volumes:
+      - ./data/snapshot:/catalog
       - ./backend/media:/app/backend/media
       - ./backend/logs:/app/backend/logs
       - backend-staticfiles:/app/backend/staticfiles

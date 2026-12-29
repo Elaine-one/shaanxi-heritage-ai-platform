@@ -12,6 +12,12 @@
 **/.env*
 **/*.key
 **/*.pem
+# 业务资料和运行资源只可按需挂载，不能随镜像分发。
+data/**
+private-data/**
+backend/media/**
+Agent/data/**
+.agent-local/**
 **/node_modules/**
 **/tests/**
 **/previews/**

@@ -71,7 +71,7 @@ cp -n Agent/.env.example Agent/.env
 | [业务服务](backend/.env.example) | Django 签名密钥、站点域名、地图与邮件服务 |
 | [Agent 服务](Agent/.env.example) | 模型接口、地图与天气服务、知识检索配置 |
 
-启动前请设置独立的服务口令和 Django 签名密钥。Django 要求 `BAIDU_MAP_AK` 非空，地图展示还需有效密钥与匹配的域名配置。启动 Agent 需要有效的模型配置。已有配置文件不会被上述命令覆盖。
+启动前请设置独立的服务口令和 Django 签名密钥。百度在线底图需要配置与当前域名匹配的浏览器端 `BAIDU_MAP_AK`，留空时显示本地文化分布图。启动 Agent 需要有效的模型配置。已有配置文件不会被上述命令覆盖。
 
 ### 2. 构建管理后台并生成本地证书
 
@@ -83,6 +83,8 @@ bash scripts/generate-local-cert.sh
 
 ### 3. 启动开发环境
 
+以下构建命令用于首次准备镜像。启用本地检索时，启动 Agent 前需先完成[知识发布](Agent/docs/features/knowledge.md#语料维护与发布)。
+
 ```bash
 docker compose --project-directory . \
   -f docker/compose.yaml \
@@ -92,6 +94,7 @@ docker compose --project-directory . \
   -f docker/compose.yaml \
   -f docker/compose.dev.yaml \
   build agent backend
+
 docker compose --project-directory . \
   -f docker/compose.yaml \
   -f docker/compose.dev.yaml \
