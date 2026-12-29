@@ -65,3 +65,42 @@ test('core auth exposes the object-returning session API', async () => {
   assert.equal(current.id, 7);
   assert.equal(current.username, 'owner');
 });
+
+test('header follows session changes and clears the previous avatar on sign-out', async () => {
+  const vars = new Map();
+  const icon = {
+    classList: { toggle(key, value) { icon[key] = value; } },
+    setAttribute(key, value) { this[key] = value; },
+  };
+  let user = { id: 7, username: 'owner' };
+  let avatar = '';
+  const context = vm.createContext({
+    window: { location: { origin: 'https://localhost' } },
+    document: {
+      documentElement: { style: { setProperty: (key, value) => vars.set(key, value) } },
+      querySelector: () => icon, addEventListener() {}, dispatchEvent() {},
+    },
+    CustomEvent: class {},
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    fetch: async url => ({
+      ok: Boolean(user),
+      json: async () => url === '/api/auth/user/' ? user : { profile: { avatar } },
+    }),
+  });
+  vm.runInContext(fs.readFileSync(path.join(root, 'frontend/js/core/auth.js'), 'utf8'), context);
+  await context.window.updateUserIcon();
+  assert.equal(icon.href, '/pages/profile.html');
+  assert.equal(icon['is-signed-in'], true);
+  assert.equal(vars.get('--ph-user-initial'), '"O"');
+  avatar = '/media/user_avatars/example.jpg';
+  await context.window.updateUserIcon();
+  assert.ok(vars.get('--ph-user-avatar').includes(avatar));
+  assert.equal(vars.get('--ph-user-initial'), '""');
+  user = null;
+  await context.window.updateUserIcon();
+  assert.equal(icon.href, '/pages/login.html');
+  assert.equal(icon['aria-label'], '登录/注册');
+  assert.equal(icon['is-signed-in'], false);
+  assert.equal(vars.get('--ph-user-avatar'), 'none');
+  assert.equal(vars.get('--ph-user-initial'), '""');
+});

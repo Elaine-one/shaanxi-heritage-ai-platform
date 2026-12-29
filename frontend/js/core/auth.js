@@ -67,7 +67,6 @@ async function checkBackendAuth(forceRefresh = false) {
  * 变量，并派发 heritage:user-avatar 事件供晚加载的消费者订阅：
  *   --ph-user-avatar   有头像时为 url("...")，否则 none
  *   --ph-user-initial  无头像时的首字母（带引号，可直接用于 content）
- * 返回有头像时的 URL；空字符串表示应回退首字母。
  */
 async function resolveAndPublishUserAvatar(user) {
     let avatarUrl = '';
@@ -121,70 +120,20 @@ async function resolveAndPublishUserAvatar(user) {
         '--ph-user-initial', JSON.stringify(avatarUrl ? '' : initial));
     window.HeritageUserAvatar = { username: user && user.username ? user.username : '', initial, url: avatarUrl };
     document.dispatchEvent(new CustomEvent('heritage:user-avatar', { detail: window.HeritageUserAvatar }));
-    return avatarUrl;
 }
 
 async function updateUserIcon() {
     const user = await checkBackendAuth();
     // 先解析并发布共享头像，再渲染图标——图标只是它的一个消费者。
-    const avatarUrl = await resolveAndPublishUserAvatar(user);
-
+    await resolveAndPublishUserAvatar(user);
     const userIcon = document.querySelector('.user-icon');
-    if (!userIcon) {
-        return;
-    }
+    if (!userIcon) return;
 
-    if (user && user.username) {
-        if (avatarUrl) {
-            userIcon.textContent = '';
-            userIcon.style.backgroundImage = `url(${avatarUrl})`;
-            userIcon.style.backgroundSize = 'cover';
-            userIcon.style.backgroundPosition = 'center';
-            userIcon.style.backgroundColor = '';
-            userIcon.style.color = '';
-        } else {
-            userIcon.textContent = user.username.charAt(0).toUpperCase();
-            userIcon.style.backgroundImage = '';
-            userIcon.style.backgroundSize = '';
-            userIcon.style.backgroundPosition = '';
-            userIcon.style.backgroundColor = '#8c2e2e';
-            userIcon.style.color = 'white';
-        }
-
-        userIcon.title = `${user.username} (点击查看个人中心)`;
-        userIcon.style.borderRadius = '50%';
-        userIcon.style.width = '30px';
-        userIcon.style.height = '30px';
-        userIcon.style.display = 'flex';
-        userIcon.style.justifyContent = 'center';
-        userIcon.style.alignItems = 'center';
-        
-        userIcon.onclick = function() {
-            const isInPagesDir = window.location.pathname.includes('/pages/');
-            const profilePath = isInPagesDir ? 'profile.html' : 'pages/profile.html';
-            window.location.href = profilePath;
-        };
-    } else {
-        userIcon.textContent = '👤';
-        userIcon.title = '登录/注册';
-        userIcon.style.backgroundColor = ''; 
-        userIcon.style.color = '';
-        userIcon.style.borderRadius = '';
-        userIcon.style.width = '';
-        userIcon.style.height = '';
-        userIcon.style.display = '';
-        userIcon.style.justifyContent = '';
-        userIcon.style.alignItems = '';
-        userIcon.style.backgroundImage = '';
-        userIcon.style.backgroundSize = '';
-        userIcon.style.backgroundPosition = '';
-        
-        userIcon.onclick = function() {
-            const isInPagesDir = window.location.pathname.includes('/pages/');
-            const loginPath = isInPagesDir ? 'login.html' : 'pages/login.html';
-            window.location.href = loginPath;
-        };
-    }
+    const signedIn = Boolean(user?.username);
+    userIcon.classList.toggle('is-signed-in', signedIn);
+    userIcon.href = signedIn ? '/pages/profile.html' : '/pages/login.html';
+    userIcon.title = signedIn ? `${user.username} 的个人中心` : '登录/注册';
+    userIcon.setAttribute('aria-label', userIcon.title);
 }
 
 /**

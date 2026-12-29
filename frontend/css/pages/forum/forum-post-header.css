@@ -1,9 +1,5 @@
 /* 详情页布局、文章标题和作者信息的唯一样式入口。 */
 html { scrollbar-gutter: stable; }
-.forum-detail-page > header .user-icon {
-    display: flex; align-items: center; justify-content: center;
-    width: 30px; height: 30px; border-radius: 50%; background: #8c2e2e; color: #fff;
-}
 .main-content {
     display: block;
     width: 100%;

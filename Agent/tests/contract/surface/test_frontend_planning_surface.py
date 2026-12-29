@@ -480,7 +480,7 @@ def test_c19_workbench_does_not_load_site_shell_stylesheet():
  本断言只约束工作台。
  """
     shell_link = re.compile(
-        r"<link\b[^>]*href\s*=\s*[\"'][^\"']*css/base/common\.css[\"']", re.I
+        r"<link\b[^>]*href\s*=\s*[\"'][^\"']*css/base/common\.css(?:[?#][^\"']*)?[\"']", re.I
     )
     assert not shell_link.search(_read(WORKBENCH_HTML)), (
         "agent-workbench.html 仍以 <link> 加载站点外壳样式表 css/base/common.css："

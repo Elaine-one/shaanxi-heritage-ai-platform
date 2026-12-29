@@ -64,8 +64,53 @@ header {
     gap: 15px;
 }
 
-.search-icon, .message-icon, .refresh-icon, .user-icon {
+.search-icon, .message-icon, .refresh-icon {
     cursor: pointer;
+}
+
+/* 访客和已登录用户使用相同的点击区域，头像加载时顶栏高度保持不变。 */
+.header-right .user-icon {
+    display: flex;
+    flex: 0 0 30px;
+    height: 30px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border-radius: 50%;
+    color: #fff;
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.header-right .user-icon:not(.is-signed-in)::before,
+.header-right .user-icon:not(.is-signed-in)::after {
+    content: "";
+    background: currentColor;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.header-right .user-icon:not(.is-signed-in)::after {
+    width: 18px;
+    height: 8px;
+    border-radius: 9px 9px 2px 2px;
+}
+
+.header-right .user-icon.is-signed-in {
+    background: #8c2e2e var(--ph-user-avatar, none) center / cover;
+}
+
+.header-right .user-icon.is-signed-in::before {
+    content: var(--ph-user-initial, "");
+}
+
+.header-right .user-icon:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .date {
@@ -103,8 +148,9 @@ nav {
     font-weight: bold;
     padding: 15px 15px;
     border-radius: 4px;
-    transition: all 0.3s ease;
+    transition: color .2s, background-color .2s;
     display: block;
+    white-space: nowrap;
     text-align: center;
 }
 
@@ -484,6 +530,23 @@ footer::before {
     padding-top: 20px;
     border-top: 1px solid rgba(255, 255, 255, 0.2);
     font-size: 14px;
+}
+
+/* 顶栏在窄屏保留单行，横向滚动只发生在导航栏内。 */
+@media (max-width: 1200px) {
+    body > nav:has(.main-nav) { overflow-x: auto; scrollbar-width: none; }
+    .main-nav { width: max-content; min-width: 100%; gap: clamp(4px, 1vw, 12px); padding: 0 10px; }
+    .main-nav li a { padding-inline: 12px; font-size: 15px; }
+}
+@media (max-width: 900px) {
+    .header-right .date { display: none; }
+}
+@media (max-width: 760px) {
+    body > header:has(.logo-container) { padding: 10px 14px; gap: 8px; }
+    .logo-container h1 { font-size: 14px; line-height: 1.5; }
+    .header-right { gap: 10px; }
+    .main-nav { justify-content: flex-start; gap: 0; padding-inline: 6px; }
+    .main-nav li a { font-size: 14px; padding: 12px; }
 }
 
 /* 响应式设计 */
