@@ -62,7 +62,7 @@ function surface() {
         },
         HeritageFilters: {},
         heritageImages: { getMainImageUrl: item => item.main_image_url || '/static/common/default-heritage.jpg' },
-        MapCore: { selectProject(item) { moves.push(item.id); return true; } },
+        MapCore: { preview(item) { moves.push(item.id); context.showHeritagePreview(item); } },
     };
     context.window = context;
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,
@@ -85,12 +85,38 @@ test('map list click delegates the stable project identity and opens details out
     assert.ok(page.content.innerHTML.includes('凤翔木版年画'));
 });
 
+test('map favorites keep their text and pressed state after a successful request', async () => {
+    const { context } = surface();
+    const button = element();
+    button.dataset.id = item.id;
+    context.document.querySelectorAll = () => [button];
+    const requests = [];
+    context.API = { heritage: {
+        checkFavoriteStatus: async id => { requests.push(['check', id]); return { is_favorited: false }; },
+        addFavorite: async id => requests.push(['add', id]),
+        removeFavorite: async id => requests.push(['remove', id])
+    } };
+    context.checkLoginStatus = async () => true;
+    context.showToast = () => {};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../js/api/heritage-api.js'), 'utf8'), context);
+    await context.bindFavorite(button, item.id);
+    await button.onclick();
+    assert.equal(button.textContent, '已收藏');
+    assert.equal(button.attributes['aria-pressed'], 'true');
+    assert.equal(button.classList.contains('collected'), true);
+    await button.onclick();
+    assert.equal(button.textContent, '收藏');
+    assert.equal(button.attributes['aria-pressed'], 'false');
+    assert.deepEqual(requests, [['check', item.id], ['add', item.id], ['remove', item.id]]);
+});
+
 test('map zero results resets count, hides stale details, and escapes heritage text', () => {
     const page = surface();
     page.context.updateFilteredProjectList([{ ...item, name: '<img src=x onerror=alert(1)>' }]);
     assert.ok(page.list.children[0].innerHTML.includes('&lt;img'));
-    assert.ok(page.list.children[0].innerHTML.includes('国家级名录'));
-    assert.ok(page.list.children[0].innerHTML.includes('★★★★★'));
+    assert.ok(page.list.children[0].innerHTML.includes('国家级'));
+    assert.ok(page.list.children[0].innerHTML.includes('暂无地点'));
+    assert.doesNotMatch(page.list.children[0].innerHTML, /★/);
     page.context.showHeritagePreview(item);
     page.context.updateFilteredProjectList([]);
     assert.equal(page.count.textContent, '0 项');
@@ -109,7 +135,19 @@ test('map details use one element when crossing the mobile breakpoint', () => {
     assert.equal(page.preview.hidden, false);
 });
 
-test('map core locates successive project identities and recreates hover labels after every switch', () => {
+test('selecting the same point on mobile reopens a collapsed preview', () => {
+    const page = surface();
+    page.viewport.matches = true;
+    page.viewport.change();
+    const toggle = page.context.document.querySelector('.sidebar-toggle');
+    page.context.showHeritagePreview(item);
+    toggle.handlers.click.call(toggle);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    page.context.showHeritagePreview(item);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+});
+
+function mapHarness(expanded = false) {
     const overlays = new Set();
     const moves = [];
     const map = {
@@ -134,6 +172,7 @@ test('map core locates successive project identities and recreates hover labels 
         addEventListener() {},
         document: {
             addEventListener() {},
+            getElementById: () => ({ checked: expanded }),
             createElement() {
                 return { textContent: '', get outerHTML() { return `<span>${this.textContent}</span>`; } };
             },
@@ -150,7 +189,22 @@ test('map core locates successive project identities and recreates hover labels 
     vm.runInContext(fs.readFileSync(path.join(__dirname,
         '../../js/pages/heritage/heritage-map.js'), 'utf8'), context);
     vm.runInContext('map = testMap', context);
-    const second = { ...item, id: 17, name: '合阳提线木偶戏', lng: 110.148, lat: 35.237 };
+    return { context, moves, overlays, Label };
+}
+
+function point(item, overview = true) {
+    return { project_id: item.id, lng: item.lng, lat: item.lat, name: item.name,
+        crs: 'BD09', precision: '场所', overview };
+}
+
+const itemOne = item;
+
+test('map core locates successive project identities and recreates hover labels after every switch', () => {
+    const { context, moves, overlays, Label } = mapHarness();
+    const other = { ...itemOne, id: 17, name: '合阳提线木偶戏', lng: 110.148, lat: 35.237 };
+    const [item, second] = context.joinMapProjects({
+        projects: [itemOne, other], points: [point(itemOne), point(other)],
+    });
     context.MapCore.addMarkers([item, second]);
     for (const project of [item, second, item, second]) {
         assert.equal(context.MapCore.selectProject({ ...project, id: String(project.id) }), true);
@@ -169,4 +223,182 @@ test('map core locates successive project identities and recreates hover labels 
     const priorMoves = moves.length;
     assert.equal(context.MapCore.selectProject({ id: 'missing' }), false);
     assert.equal(moves.length, priorMoves);
+});
+
+
+test('map converts the declared coordinate system once and rejects invalid positions', () => {
+    const { context } = mapHarness();
+    const location = { lng: 108.95, lat: 34.27, crs: 'WGS84' };
+    const converted = context.displayPoint(location);
+    assert.ok(Math.abs(converted.lng - 108.9612) < .0004, converted.lng);
+    assert.ok(Math.abs(converted.lat - 34.2746) < .0004, converted.lat);
+    assert.deepEqual({ ...context.displayPoint({ ...converted, crs: 'BD09' }) }, { ...converted });
+    assert.equal(location.lng, 108.95);
+    for (const invalid of [{ crs: '' }, { lng: 0 }, { lat: null }, { lat: 108.95, lng: 34.27 }]) {
+        assert.equal(context.displayPoint({ ...location, ...invalid }), null);
+    }
+});
+
+test('map groups shared coordinates and preserves secondary locations and unlocated projects', () => {
+    const { context, moves, overlays, Label } = mapHarness(true);
+    const secondary = { ...item, lng: 109 };
+    const neighbor = { ...item, id: 26 };
+    const data = context.joinMapProjects({
+        projects: [item, neighbor, { ...item, id: 55 }],
+        points: [point(secondary, false), point(item), point(neighbor), point(item)],
+    });
+    context.MapCore.addMarkers(data);
+    assert.equal(data.length, 3);
+    assert.equal(data[0].points.length, 2);
+    assert.equal(context.MapCore.getMarkers().length, 2);
+    assert.equal(context.MapCore.getMarkers()[0].entries.length, 2);
+    assert.equal(context.MapCore.selectProject(data[0], 1), true);
+    assert.equal(moves.at(-1).lng, 109);
+    assert.equal(context.MapCore.selectProject(data[1]), true);
+    assert.equal(moves.at(-1).lng, item.lng);
+    assert.equal(context.MapCore.selectProject(data[2]), false);
+    assert.equal(context.MapCore.getMarkers().some(marker => marker.isHighlighted), false);
+    assert.equal([...overlays].some(overlay => overlay instanceof Label), false);
+    assert.equal(moves.length, 2);
+    context.MapCore.addMarkers([data[1]]);
+    assert.equal(context.MapCore.getMarkers().length, 1);
+});
+
+test('map filter uses all recognition levels and region membership, not the main badge', () => {
+    const values = { level: '省级', category: 'wood', region: 'baoji' };
+    const context = {
+        document: { getElementById: id => ({ value: values[id.split('-')[1]], dataset: {} }) },
+        MapCore: { clearSelection() {}, addMarkers(list) { assert.equal(list, context.currentHeritageData); } },
+        updateFilteredProjectList(list) { assert.equal(list.length, 1); assert.equal(list[0].id, 19); },
+    };
+    context.window = context;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../js/pages/heritage/heritage-filters.js'), 'utf8'), context);
+    context.HeritageFilters.applyFilters([
+        { ...item, levels: ['国家级', '省级'], category_id: 'wood', region_ids: ['village', 'baoji'] },
+        { ...item, id: 20, levels: ['国家级'], category_id: 'wood', region_ids: ['baoji'] },
+        { ...item, id: 21, levels: ['省级'], category_id: 'wood', region_ids: ['xian'] },
+    ]);
+});
+
+test('map does not inject SDK scripts for offline, blank or stale configuration', async () => {
+    const { context } = mapHarness();
+    vm.runInContext('map = null', context);
+    context.document.querySelector = () => null;
+    let requests = 0;
+    context.loadMapScript = async () => { requests++; throw new Error('unexpected script'); };
+    for (const config of [{ enabled: false }, { enabled: true, bmap_ak: '  ' },
+                          { status: 'success', bmap_ak: 'local-offline' }]) {
+        context.getMapConfig = async () => config;
+        await context.loadBasemap();
+    }
+    assert.equal(requests, 0);
+    assert.equal(vm.runInContext('basemapFailed', context), false);
+});
+
+test('region filter scopes cross-city points and keeps a listed project with no local marker', () => {
+    const { context, moves } = mapHarness();
+    const region = { value: '' };
+    const card = { hidden: false, dataset: { projectId: String(item.id) } };
+    const fields = { 'map-region-filter': region, 'heritage-preview': card };
+    context.document.getElementById = id => fields[id] || { value: '' };
+    context.updateFilteredProjectList = () => {};
+    const selected = [];
+    context.showHeritagePreview = (project, index) => selected.push(project.points[index]?.lng);
+    const projects = context.joinMapProjects({
+        projects: [{ ...item, region_ids: ['a', 'b', 'c'] }],
+        points: [
+            { ...point(item), region_ids: ['a'] },
+            { ...point({ ...item, lng: 109 }, false), region_ids: ['b', 'county'] }
+        ]
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js/pages/heritage/heritage-filters.js'), 'utf8'), context);
+    const filter = value => {
+        region.value = value;
+        context.HeritageFilters.applyFilters(projects);
+        return Array.from(context.MapCore.getMarkers(), marker => marker.getPosition().lng);
+    };
+    context.currentHeritageData = projects;
+    context.MapCore.addMarkers(projects);
+    context.MapCore.preview(projects[0]);
+    assert.deepEqual(filter('b'), [109]);
+    assert.deepEqual(filter(''), [item.lng, 109]);
+    assert.deepEqual(filter('c'), []);
+    assert.equal(context.currentHeritageData.length, 1);
+    assert.equal(card.hidden, false);
+    assert.deepEqual(filter('a'), [item.lng]);
+    assert.deepEqual(selected, [item.lng, 109, 109, undefined, item.lng]);
+    assert.deepEqual(moves.map(move => move.lng), [item.lng, 109, item.lng]);
+    assert.equal(projects[0].points.length, 2);
+});
+
+test('late basemap failure restores the selected offline point without reopening its preview', () => {
+    const { context } = mapHarness(true);
+    vm.runInContext('map = null', context);
+    const projects = context.joinMapProjects({
+        projects: [item], points: [point(item), point({ ...item, lng: 109 }, false)]
+    });
+    const plot = { ...element(), style: {} };
+    const buttons = () => plot.children.filter(child => child.className === 'distribution-point');
+    const stage = { querySelector: selector => selector === '.distribution-plot' ? plot : null };
+    context.document.getElementById = id => id === 'baidu-map' ? stage : { checked: true };
+    context.document.createElement = () => ({ ...element(), style: {} });
+    context.document.querySelectorAll = buttons;
+    context.currentHeritageData = context.heritageData = projects;
+    let previews = 0;
+    context.showHeritagePreview = () => previews++;
+    context.MapCore.preview(projects[0], 1);
+    context.showMapError();
+    assert.deepEqual(buttons().map(button => button.getAttribute('aria-pressed')), ['false', 'true']);
+    assert.equal(previews, 1);
+});
+
+test('changing only the location preserves project DOM and does not display GIS notes', () => {
+    const {context, content} = surface();
+    const placeLabel = element();
+    const select = element();
+    const neighbors = {replaceChildren() {}};
+    content.querySelector = name => ({
+        '.place-label span': placeLabel,
+        '.preview-place select': select, '.shared-projects': neighbors,
+    })[name];
+    const project = {...item, points: [
+        {name: '南郑区', precision: '行政区概览（relation label 点）', kind: '文化关联区域'},
+        {name: '汉中市', precision: '市级', kind: '文化关联区域'},
+    ]};
+    context.showHeritagePreview(project);
+    assert.match(content.innerHTML, /data-unified-select/);
+    assert.doesNotMatch(content.innerHTML, /relation label|文化关联区域|参考点|范围示意|不用于导航|preview-location-notice/);
+    assert.match(content.innerHTML, /南郑区/);
+    assert.equal(placeLabel.textContent, '相关地区');
+    Object.defineProperty(content, 'innerHTML', {set() { assert.fail('project was remounted'); }});
+    context.showHeritagePreview(project, 1);
+    assert.equal(placeLabel.textContent, '相关地区');
+    assert.equal(select.value, '1');
+});
+
+test('filtering keeps the current sublocation without recentering until the project leaves the results', () => {
+    const {context, moves} = mapHarness(true);
+    const core = context.MapCore;
+    const project = {...item, levels: ['国家级'], category_id:'art', region_ids:['baoji']};
+    const data = context.joinMapProjects({
+        projects:[project], points:[point(project), point({...item,lng:109}, false)]
+    });
+    const card = {hidden:false, dataset:{projectId:String(item.id)}};
+    const fields = {'heritage-preview':card,'map-category-filter':{value:'art'},'map-expand-points':{checked:true}};
+    context.document.getElementById = id => fields[id] || {value:''};
+    context.currentHeritageData = data;
+    context.updateFilteredProjectList = () => {};
+    const indices = [];
+    context.showHeritagePreview = (project, index) => indices.push(index);
+    core.addMarkers(data);
+    core.preview(data[0], 1);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js/pages/heritage/heritage-filters.js'), 'utf8'), context);
+    context.HeritageFilters.applyFilters(data);
+    assert.deepEqual(indices, [1,1]);
+    assert.equal(moves.length, 1);
+    assert.equal(card.hidden, false);
+    fields['map-category-filter'].value = 'other';
+    context.HeritageFilters.applyFilters(data);
+    assert.equal(card.hidden, true);
+    assert.equal(card.dataset.projectId, undefined);
 });

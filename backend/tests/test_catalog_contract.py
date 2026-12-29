@@ -122,6 +122,18 @@ class CatalogContractTests(TestCase):
         self.assertEqual(self.api.get('/api/policies/issuing_authorities/').json(), ['发布单位'])
         self.assertEqual(self.api.get('/api/news/sources/').json(), ['来源'])
 
+    def test_map_config_only_enables_configured_browser_key(self):
+        for value in ('', '  ', 'local-offline', 'ci-test-baidu-ak', '在本地填写', None):
+            with self.subTest(value=value), self.settings(BAIDU_MAP_AK=value):
+                response = self.api.get('/api/map/config/')
+                self.assertFalse(response.json()['enabled'])
+                self.assertEqual(response.json()['bmap_ak'], '')
+                self.assertIn('no-store', response['Cache-Control'])
+        with self.settings(BAIDU_MAP_AK='  browser-key  '):
+            data = self.api.get('/api/map/config/').json()
+            self.assertTrue(data['enabled'])
+            self.assertEqual(data['bmap_ak'], 'browser-key')
+
     def test_unregistered_media_folders_are_not_public(self):
         for path in ('old/file.jpg', 'catalog/preview.jpg', 'heritage_images/missing.jpg'):
             resp = self.api.get('/api/media/auth/', HTTP_X_ORIGINAL_URI='/media/' + path)

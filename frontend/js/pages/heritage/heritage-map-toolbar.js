@@ -20,7 +20,7 @@
             .map-toolbar {
                 position: absolute;
                 right: 10px;
-                bottom: 44px;
+                bottom: 122px;
                 display: flex;
                 flex-direction: column;
                 gap: 4px;
@@ -46,12 +46,13 @@
                 background: transparent;
                 border: none;
             }
+            .toolbar-btn[hidden] { display: none; }
             .toolbar-btn:hover {
                 background: #f2e9df;
                 color: #78382f;
             }
-            .toolbar-btn i {
-                font-size: 18px;
+            .toolbar-btn svg {
+                width: 18px; height: 18px;
                 margin-bottom: 2px;
             }
             .toolbar-btn span {
@@ -64,8 +65,8 @@
             .toolbar-btn:active {
                 background: #e8ddd1;
             }
-            @media (max-height: 550px) {
-                .map-toolbar { flex-direction: row; right: 10px; bottom: 36px; gap: 2px; }
+            @media (max-height: 660px) {
+                .map-toolbar { flex-direction: row; right: 110px; bottom: 18px; gap: 2px; }
             }
             @media (max-width: 760px) {
                 .map-toolbar { flex-direction: row; right: 12px; bottom: 144px; gap: 2px; }
@@ -124,7 +125,7 @@
         let trafficLayer = null;
         
         trafficBtn.addEventListener('click', function() {
-            this.classList.toggle('active');
+            this.setAttribute('aria-pressed', String(this.classList.toggle('active')));
             if (trafficLayer) {
                 mapInstance.removeTileLayer(trafficLayer);
                 trafficLayer = null;
@@ -138,11 +139,9 @@
         
         // 路线规划
         div.querySelector('#btn-transit').addEventListener('click', function() {
-            const center = mapInstance.getCenter();
-            const lng = center.lng.toFixed(6);
-            const lat = center.lat.toFixed(6);
-            window.open(`https://map.baidu.com/dir/,,${lat},${lng}`, '_blank');
-            showToast('已打开路线规划页面');
+            // 地图中心可能只是区县参考点，不能作为路线终点。
+            window.open('https://map.baidu.com/', '_blank', 'noopener,noreferrer');
+            showToast('请在百度地图选择实际目的地');
         });
         
         // 定位功能
@@ -171,13 +170,11 @@
                                     
                                     showToast('定位成功');
                                 } else {
-                                    mapInstance.centerAndZoom(point, 15);
-                                    showToast('定位成功');
+                                    showToast('当前位置坐标转换失败');
                                 }
                             });
                         } else {
-                            mapInstance.centerAndZoom(point, 15);
-                            showToast('定位成功');
+                            showToast('当前位置坐标转换失败');
                         }
                     },
                     function(error) {
@@ -207,50 +204,24 @@
             }
         });
         
-        // 全屏功能
         const fullscreenBtn = div.querySelector('#btn-fullscreen');
-        fullscreenBtn.addEventListener('click', function() {
-            const mapContainer = document.querySelector('.map-stage');
-            
-            if (!document.fullscreenElement) {
-                mapContainer.requestFullscreen().then(() => {
-                    this.querySelector('i').classList.remove('fa-expand');
-                    this.querySelector('i').classList.add('fa-compress');
-                    this.querySelector('span').textContent = '退出';
-                    showToast('已进入全屏模式');
-                }).catch(err => {
-                    console.warn('全屏请求失败:', err);
-                    showToast('全屏请求失败');
-                });
-            } else {
-                document.exitFullscreen().then(() => {
-                    this.querySelector('i').classList.remove('fa-compress');
-                    this.querySelector('i').classList.add('fa-expand');
-                    this.querySelector('span').textContent = '全屏';
-                    showToast('已退出全屏模式');
-                }).catch(err => {
-                    console.warn('退出全屏失败:', err);
-                });
+        const stage = document.querySelector('.map-stage');
+        fullscreenBtn.hidden = !document.fullscreenEnabled;
+        fullscreenBtn.addEventListener('click', async () => {
+            try {
+                if (document.fullscreenElement) await document.exitFullscreen();
+                else await stage.requestFullscreen();
+            } catch {
+                showToast('暂时无法切换全屏');
             }
         });
-        
-        // 监听全屏状态变化
-        document.addEventListener('fullscreenchange', function() {
-            const icon = fullscreenBtn.querySelector('i');
-            const text = fullscreenBtn.querySelector('span');
-            
-            if (document.fullscreenElement) {
-                icon.classList.remove('fa-expand');
-                icon.classList.add('fa-compress');
-                text.textContent = '退出';
-            } else {
-                icon.classList.remove('fa-compress');
-                icon.classList.add('fa-expand');
-                text.textContent = '全屏';
-            }
+        document.addEventListener('fullscreenchange', () => {
+            const active = document.fullscreenElement === stage;
+            fullscreenBtn.querySelector('span').textContent = active ? '退出' : '全屏';
+            fullscreenBtn.title = active ? '退出全屏' : '全屏显示地图';
         });
     }
-    
+
     /**
      * 创建工具栏控件
      * @param {BMap.Map} mapInstance 地图实例
@@ -258,25 +229,20 @@
     function createToolbar(mapInstance) {
         const div = document.createElement('div');
         div.className = 'map-toolbar';
-        div.innerHTML = `
-            <div class="toolbar-btn" id="btn-traffic" title="查看实时交通状况">
-                <i class="fa fa-car"></i>
-                <span>交通</span>
-            </div>
-            <div class="toolbar-btn" id="btn-transit" title="查询公交地铁路线">
-                <i class="fa fa-subway"></i>
-                <span>路线</span>
-            </div>
-            <div class="toolbar-btn" id="btn-location" title="定位到当前位置">
-                <i class="fa fa-location-arrow"></i>
-                <span>定位</span>
-            </div>
-            <div class="toolbar-btn" id="btn-fullscreen" title="全屏显示地图">
-                <i class="fa fa-expand"></i>
-                <span>全屏</span>
-            </div>
-        `;
-        
+        const controls = [
+            ['traffic', '交通', '查看实时交通状况', 'M4 17v3m16-3v3M3 17v-6l3-7h12l3 7v6H3Zm1-7h16M6 13h2m8 0h2'],
+            ['transit', '路线', '打开百度地图选择目的地', 'M5 5h10a3.5 3.5 0 0 1 0 7H8a3.5 3.5 0 0 0 0 7h12m-4-4 4 4-4 4M5 3a2 2 0 1 0 .01 0'],
+            ['location', '定位', '定位到当前位置', 'M12 1v4m0 14v4M1 12h4m14 0h4M12 4a8 8 0 1 0 .01 0M12 10a2 2 0 1 0 .01 0'],
+            ['fullscreen', '全屏', '全屏显示地图', 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5'],
+        ];
+        div.innerHTML = controls.map(([id, label, title, path]) => `
+            <button class="toolbar-btn" type="button" id="btn-${id}" title="${title}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>
+                <span>${label}</span>
+            </button>`).join('');
+        div.querySelector('#btn-traffic').setAttribute('aria-pressed', 'false');
+
         // 添加样式
         addToolbarStyles();
         

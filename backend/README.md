@@ -41,7 +41,7 @@ backend/
 └── tests/            # 业务接口测试
 ```
 
-用户上传文件存放在 `media/`。`admin_static/` 由管理后台构建生成。
+用户上传与目录资源分区存放在 `media/`。项目、认定及相关实体的查询约定见[业务目录与数据关系](../docs/data-design.md)。`admin_static/` 由管理后台构建生成。
 
 ## 本地开发
 
@@ -55,7 +55,7 @@ uv sync --locked --group dev
 cp -n .env.example .env
 ```
 
-按[配置模板](.env.example)设置 `DJANGO_SECRET_KEY` 和 `BAIDU_MAP_AK`。直接运行时，需在进程环境或 `backend/.env` 中补齐数据库和 Redis 连接参数，根目录的 Compose 配置不会自动注入。
+按[配置模板](.env.example)设置 `DJANGO_SECRET_KEY`。使用百度底图时另设浏览器端 `BAIDU_MAP_AK` 并授权使用域名，留空时使用本地文化分布图。直接运行时，需在进程环境或 `backend/.env` 中补齐数据库和 Redis 连接参数，根目录的 Compose 配置不会自动注入。
 
 - **MySQL**　默认端口 3306，宿主机连接 Compose 中的 MySQL 时使用 3307。
 

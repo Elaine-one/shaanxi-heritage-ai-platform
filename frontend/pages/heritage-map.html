@@ -8,10 +8,9 @@
     <link rel="shortcut icon" href="/static/common/favicon.ico">
     <!-- Font Awesome 图标库 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261203">
+    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261230-ui6">
     <link rel="stylesheet" href="/css/components/modal.css">
     <link rel="stylesheet" href="/css/components/notification.css">
-    <!-- 百度地图API引用 -->
     <!-- 农历日期转换库 -->
     <script src="/lib/vendor/LunarSolarConverter.js" defer></script>
     <!-- 日期时间工具模块 -->
@@ -22,7 +21,7 @@
     <!-- API 客户端核心 -->
     <script src="/js/core/api.js" defer></script>
     <!-- 非遗领域 API（可能被 api-utils 等其他模块使用） -->
-    <script src="/js/api/heritage-api.js" defer></script>
+    <script src="/js/api/heritage-api.js?v=20261230-map2" defer></script>
     <!-- API 工具模块（依赖 heritage-api，可能用到 api.js） -->
     <!-- 用户认证脚本 -->
     <script src="/js/core/auth.js" defer></script>
@@ -30,180 +29,10 @@
     <script src="/js/components/modal-manager.js" defer></script>
     <script src="/js/components/notification-manager.js" defer></script>
     <script src="/js/components/login-modal.js" defer></script>
-    <!-- 百度地图API将通过下方的loadBaiduMapsAPI函数加载 -->
     <!-- 用户资料API -->
     <script src="/js/api/user-profile-api.js" defer></script>
     
     <link rel="stylesheet" href="/css/pages/heritage/heritage-map-overlay.css">
-    <script type="text/javascript">
-        // 百度地图AK通过后端API获取，避免在前端暴露
-        window.BMAP_AUTHENTIC_KEY = null; // 将通过API获取
-
-        // 简化的错误显示函数
-        function showMapError(message) {
-            const mapContainer = document.getElementById('baidu-map');
-            if (mapContainer) {
-                const errorDiv = document.createElement('div');
-                errorDiv.className = 'map-error-overlay';
-                errorDiv.innerHTML = `
-                    <div class="map-error-content">
-                        <h3>地图加载失败</h3>
-                        <p>${message}</p>
-                        <button onclick="location.reload()">重新加载</button>
-                    </div>
-                `;
-                mapContainer.appendChild(errorDiv);
-            }
-            // Update API status for debug panel as well
-            const apiStatusEl = document.getElementById('api-status');
-            if (apiStatusEl) {
-                apiStatusEl.textContent = `错误: ${message.substring(0, 30)}...`; // Show a snippet of the error
-                apiStatusEl.style.color = 'red';
-            }
-        }
-
-        // New function to be called by Baidu Maps API callback
-        function initializeMapAndCore() {
-
-            if (typeof BMap === 'undefined' || typeof BMap.Map === 'undefined') {
-                console.error('BMap object not available in initializeMapAndCore.');
-                showMapError('百度地图API核心未能正确加载，请刷新页面重试。');
-                return;
-            }
-
-            const apiStatusEl = document.getElementById('api-status');
-            if (apiStatusEl) {
-                apiStatusEl.textContent = '核心已加载, 扩展加载中...';
-                apiStatusEl.style.color = 'orange';
-            }
-
-            const protocol = window.location.protocol;
-            let scriptsToLoad = 2; // TextIconOverlay and MarkerClusterer
-            let scriptsLoaded = 0;
-
-            function checkAllExtensionsLoaded() {
-                scriptsLoaded++;
-                if (scriptsLoaded === scriptsToLoad) {
-                    if (apiStatusEl) {
-                        apiStatusEl.textContent = '核心及扩展已加载';
-                        apiStatusEl.style.color = 'green';
-                    }
-                    
-                    if (window.MapCore && typeof window.MapCore.init === 'function') {
-                        // 设置全局标记，避免备用初始化重复执行
-                        window.mapCoreInitializing = true;
-                        // 触发事件（用于日志记录）
-                        window.dispatchEvent(new CustomEvent('mapCoreInitializing'));
-                        window.MapCore.init().then(success => {
-                            if (success) {
-                                // 触发地图初始化完成事件
-                                window.dispatchEvent(new CustomEvent('mapCoreInitialized'));
-                            } else {
-                                console.error('MapCore initialization failed.');
-                                showMapError('地图核心功能初始化失败。');
-                            }
-                        }).catch(error => {
-                            console.error('Error during MapCore initialization:', error);
-                            showMapError('地图核心功能初始化时发生错误: ' + error.message);
-                        });
-                    } else {
-                        console.error('MapCore or MapCore.init not found after extensions loaded.');
-                        showMapError('地图核心组件丢失，无法初始化地图。');
-                    }
-                }
-            }
-
-            // Load TextIconOverlay
-            const textIconScript = document.createElement('script');
-            textIconScript.type = 'text/javascript';
-            textIconScript.src = `${protocol}//api.map.baidu.com/library/TextIconOverlay/1.2/src/TextIconOverlay_min.js`;
-            textIconScript.onload = function() {
-                checkAllExtensionsLoaded();
-            };
-            textIconScript.onerror = function(e) {
-                console.warn('TextIconOverlay library failed to load.', e);
-                checkAllExtensionsLoaded(); // Proceed even if an extension fails
-            };
-            document.head.appendChild(textIconScript);
-
-            // Load MarkerClusterer
-            const clusterScript = document.createElement('script');
-            clusterScript.type = 'text/javascript';
-            clusterScript.src = `${protocol}//api.map.baidu.com/library/MarkerClusterer/1.2/src/MarkerClusterer_min.js`;
-            clusterScript.onload = function() {
-                checkAllExtensionsLoaded();
-            };
-            clusterScript.onerror = function(e) {
-                console.warn('MarkerClusterer library failed to load.', e);
-                checkAllExtensionsLoaded(); // Proceed even if an extension fails
-            };
-            document.head.appendChild(clusterScript);
-        }
-
-        // Function to get encrypted AK from backend
-        async function getBaiduMapAK() {
-            try {
-                // 使用/api/map/config/端点获取百度地图AK
-                const response = await fetch('/api/map/config/');
-                if (response.ok) {
-                    const data = await response.json();
-                    return data.bmap_ak;
-                } else {
-                    console.error('获取百度地图AK失败:', response.status);
-                    return null;
-                }
-            } catch (error) {
-                console.error('获取百度地图AK时发生错误:', error);
-                // 后端API不可用，返回null
-                return null;
-            }
-        }
-
-        // Function to dynamically load Baidu Maps API
-        async function loadBaiduMapsAPI() {
-            if (typeof BMap !== 'undefined' && typeof BMap.Map !== 'undefined') {
-                initializeMapAndCore(); // Call directly if BMap is already there
-                return;
-            }
-
-            // 从后端获取加密的AK
-            const apiStatusEl = document.getElementById('api-status');
-            if (apiStatusEl) {
-                apiStatusEl.textContent = '获取API密钥中...';
-                apiStatusEl.style.color = 'orange';
-            }
-
-            const ak = await getBaiduMapAK();
-            if (!ak) {
-                const errorMsg = '无法获取百度地图AK，无法加载地图。';
-                console.error(errorMsg);
-                showMapError(errorMsg);
-                return;
-            }
-
-            window.BMAP_AUTHENTIC_KEY = ak;
-            
-            const script = document.createElement('script');
-            script.type = 'text/javascript';
-            const protocol = window.location.protocol;
-            script.src = `${protocol}//api.map.baidu.com/api?v=3.0&ak=${ak}&callback=initializeMapAndCore`;
-            script.onerror = function(e) {
-                const errorMsg = '百度地图API主脚本加载失败。请检查网络和AK。';
-                console.error(errorMsg, e);
-                showMapError(errorMsg);
-            };
-            document.head.appendChild(script);
-            if (apiStatusEl) {
-                apiStatusEl.textContent = '主脚本加载中...';
-                apiStatusEl.style.color = 'orange';
-            }
-        }
-
-        // Load Baidu Maps API when the DOM is ready
-        document.addEventListener('DOMContentLoaded', function() {
-            loadBaiduMapsAPI();
-        });
-    </script>
     <link rel="stylesheet" href="/css/components/unified-select.css?v=20261230-joined">
     <script src="/js/components/unified-select.js?v=20261230-joined" defer></script>
 </head>
@@ -240,7 +69,7 @@
                 <div class="sidebar-heading">
                     <h2>非遗项目</h2>
                     <span class="project-count" role="status" aria-live="polite">加载中</span>
-                    <button id="refresh-map" type="button" class="map-refresh-btn" aria-label="刷新地图" title="刷新地图"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+                    <button id="refresh-map" type="button" class="map-refresh-btn" aria-label="刷新地图" title="刷新地图">刷新</button>
                     <button type="button" class="sidebar-toggle" aria-expanded="false" aria-controls="map-sidebar-content">浏览项目 <i class="fa-solid fa-angle-up" aria-hidden="true"></i></button>
                 </div>
                 <div class="sidebar-content" id="map-sidebar-content">
@@ -248,31 +77,22 @@
                     <div class="filter-group">
                         <label for="map-level-filter">名录级别</label>
                         <select data-unified-select id="map-level-filter">
-                            <option value="全部">全部</option>
-                            <option value="国家级">国家级</option>
-                            <option value="省级">省级</option>
-                            <option value="市级">市级</option>
-                            <option value="县级">县级</option>
+                            <option value="">全部</option>
                         </select>
                     </div>
                     
                     <div class="filter-group">
                         <label for="map-category-filter">项目类别</label>
                         <select data-unified-select id="map-category-filter">
-                            <option value="全部">全部</option>
-                            <option value="传统戏剧">传统戏剧</option>
-                            <option value="传统音乐">传统音乐</option>
-                            <option value="传统技艺">传统技艺</option>
-                            <option value="传统美术">传统美术</option>
-                            <option value="传统舞蹈">传统舞蹈</option>
-                            <option value="传统美食">传统美食</option>
-                            <option value="民间文学">民间文学</option>
-                            <option value="民俗">民俗</option>
-                            <option value="曲艺">曲艺</option>
+                            <option value="">全部</option>
                         </select>
                     </div>
+                    <div class="filter-group">
+                        <label for="map-region-filter">文化地域</label>
+                        <select data-unified-select id="map-region-filter"><option value="">全部</option></select>
+                    </div>
+                    <label class="expand-points"><input type="checkbox" id="map-expand-points"> 展开多地分布</label>
                 </div>
-                
                 <div class="filtered-projects">
                     <div class="project-list" id="filtered-project-list" aria-busy="true">
                         <div class="project-loading" role="status">正在加载项目…</div>
@@ -332,16 +152,16 @@
     <script src="../js/components/heritage-ui.js" defer></script>
     
     <!-- 筛选功能 -->
-    <script src="../js/pages/heritage/heritage-filters.js?v=20261203" defer></script>
+    <script src="../js/pages/heritage/heritage-filters.js?v=20261230-region" defer></script>
     
     <!-- 地图核心功能 -->
-    <script src="/js/pages/heritage/heritage-map.js?v=20261203" defer></script>
+    <script src="/js/pages/heritage/heritage-map.js?v=20261230-region" defer></script>
     
     <!-- 地图工具栏 -->
-    <script src="/js/pages/heritage/heritage-map-toolbar.js?v=20261203" defer></script>
+    <script src="/js/pages/heritage/heritage-map-toolbar.js?v=20261230-ui2" defer></script>
     
     <!-- 侧边栏功能 -->
-    <script src="/js/pages/heritage/heritage-map-sidebar.js?v=20261203" defer></script>
+    <script src="/js/pages/heritage/heritage-map-sidebar.js?v=20261230-region" defer></script>
     
     <!-- 应用初始化 -->
 
@@ -358,9 +178,6 @@
                 refreshBtn.addEventListener('click', function() {
                     if (window.MapCore && typeof window.MapCore.refreshMap === 'function') {
                         window.MapCore.refreshMap();
-                    }
-                    if (window.HeritageFilters && typeof window.HeritageFilters.applyFilters === 'function') {
-                        window.HeritageFilters.applyFilters(window.currentHeritageData || []);
                     }
                 });
             }

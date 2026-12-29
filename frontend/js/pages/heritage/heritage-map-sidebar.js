@@ -4,8 +4,8 @@
  */
 
 // 全局变量
-let collections = []; // 收藏的项目
-const compactMapViewport = window.matchMedia('(max-width: 760px)');
+
+const compactMapViewport = window.matchMedia('(max-width: 1140px)');
 const mapLoadingMarkup = document.getElementById('filtered-project-list').innerHTML;
 
 window.showMapListState = function(state) {
@@ -29,32 +29,38 @@ window.showMapListState = function(state) {
 
 function positionProjectPreview() {
     const preview = document.getElementById('heritage-preview');
-    const container = document.querySelector(compactMapViewport.matches ? '.sidebar-content' : '.map-stage');
+    const inSidebar = compactMapViewport.matches && !document.fullscreenElement;
+    const container = document.querySelector(inSidebar ? '.sidebar-content' : '.map-stage');
     container.appendChild(preview);
-    setSidebarExpanded(compactMapViewport.matches && !preview.hidden);
+    setSidebarExpanded(inSidebar && !preview.hidden);
 }
 
 function setSidebarExpanded(expanded) {
     document.querySelector('.map-sidebar').classList.toggle('is-expanded', expanded);
     const toggle = document.querySelector('.sidebar-toggle');
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.innerHTML = `${expanded ? '收起面板' : '浏览项目'} <i class="fa-solid fa-angle-${expanded ? 'down' : 'up'}" aria-hidden="true"></i>`;
+    toggle.textContent = expanded ? '收起面板 ↓' : '浏览项目 ↑';
 }
 
 document.querySelector('.sidebar-toggle').addEventListener('click', function() {
     setSidebarExpanded(this.getAttribute('aria-expanded') !== 'true');
 });
-document.querySelector('.preview-close').addEventListener('click', function() {
-    document.getElementById('heritage-preview').hidden = true;
+document.querySelector('.preview-close').addEventListener('click', () => {
+    const preview = document.getElementById('heritage-preview');
+    preview.hidden = true;
+    delete preview.dataset.projectId;
+    window.MapCore.clearSelection();
+    window.MapCore.addMarkers(window.currentHeritageData);
+    const row = document.querySelector('.project-item.active');
+    if (row) {
+        row.classList.remove('active');
+        row.setAttribute('aria-pressed', 'false');
+        row.focus({ preventScroll: true });
+    }
 });
 positionProjectPreview();
 compactMapViewport.addEventListener('change', positionProjectPreview);
-
-function mapLevelStars(level) {
-    const count = { '国家级': 5, '省级': 4, '市级': 3, '县级': 2 }[level];
-    if (!count) return '';
-    return `<span class="project-stars" role="img" aria-label="${escapeMapText(level)}名录" title="${escapeMapText(level)}名录"><span aria-hidden="true">${'★'.repeat(count)}</span></span>`;
-}
+document.addEventListener?.('fullscreenchange', positionProjectPreview);
 
 function escapeMapText(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -66,45 +72,10 @@ function escapeMapText(value) {
  * 初始化左侧栏
  * @param {Array} heritageData 非遗项目数据
  */
-function initSidebar(heritageData) {
-    
-    // 保存数据到全局变量，确保其他函数可以访问
-    window.heritageData = heritageData || [];
-    
-    // 添加筛选器
-    addFilters();
-    
-    // 添加项目列表容器
-    addFilteredProjectsContainer();
-    
-    // 初始化收藏系统
-    initCollectionSystem();
-    
-    // 立即应用筛选，显示所有数据
-    if (window.HeritageFilters && typeof window.HeritageFilters.applyFilters === 'function') {
-        window.HeritageFilters.applyFilters(window.heritageData);
-    }
-    
-}
-
-// 引用筛选功能
-// 注意：这里使用全局变量而非ES模块导入
-// 确保heritage-filters.js在HTML中先于此脚本加载
-const { initFilters, applyFilters, resetFilters } = window.HeritageFilters || {};
-
-/**
- * 添加筛选器功能
- */
-function addFilters() {
-    // 初始化筛选器
-    initFilters(window.heritageData);
-}
-
-/**
- * 添加项目清单容器
- */
-function addFilteredProjectsContainer() {
-    // 项目清单容器已经在HTML中存在，不需要动态创建
+function initSidebar(heritageData, regions) {
+    window.heritageData = heritageData;
+    document.getElementById('heritage-preview').hidden = true;
+    window.HeritageFilters.initFilters(heritageData, regions);
 }
 
 /**
@@ -179,27 +150,13 @@ window.updateFilteredProjectList = function(items) {
                 </span>
                 <span class="project-row-bottom">
                     <span class="project-row-meta">${[item.category, item.region].filter(Boolean).map(escapeMapText).join(' · ')}</span>
-                    ${mapLevelStars(item.level)}
+                    <span class="project-positions">${item.points?.length ? item.points.length + " 处地点" : "暂无地点"}</span>
                 </span>
             `;
             
             // 添加点击事件，定位到地图标记
             projectItem.addEventListener('click', function() {
-                // 移除其他项目的活动状态
-                document.querySelectorAll('.project-item').forEach(item => {
-                    item.classList.remove('active');
-                    item.setAttribute('aria-pressed', 'false');
-                });
-                
-                // 添加当前项目的活动状态
-                this.classList.add('active');
-                this.setAttribute('aria-pressed', 'true');
-                
-                const positioned = window.MapCore?.selectProject(item);
-                window.showHeritagePreview(item);
-                const notice = document.querySelector('.preview-location-notice');
-                if (notice) notice.hidden = Boolean(positioned);
-
+                window.MapCore.preview(item);
             });
             
             // 添加到列表
@@ -214,38 +171,6 @@ window.updateFilteredProjectList = function(items) {
     }
 }
 
-/**
- * 初始化收藏系统
- */
-async function initCollectionSystem() {
-    // 从后端API加载收藏数据
-    await loadCollectionsFromStorage();
-    
-    // 监听预览卡片中的收藏按钮点击事件
-    document.addEventListener('click', async function(e) {
-        const collectBtn = e.target.closest('.collect-btn');
-        if (collectBtn) {
-            const loggedIn = typeof window.checkLoginStatus === 'function'
-                ? await window.checkLoginStatus()
-                : false;
-            if (!loggedIn) {
-                showLoginPrompt();
-                return;
-            }
-            const itemId = parseInt(collectBtn.dataset.id);
-            if (!isNaN(itemId)) {
-                toggleCollection(itemId, e);
-            }
-        }
-    });
-    
-    // 初始化时更新所有收藏按钮状态
-    updateCollectionButtonsState();
-}
-
-/**
- * 显示登录提示
- */
 function showLoginPrompt() {
     if (typeof LoginModal !== 'undefined') {
         LoginModal.showForFavorite({
@@ -284,302 +209,120 @@ function showLoginPrompt() {
     }
 }
 
-/**
- * 更新所有收藏按钮的状态
- * 确保UI与实际收藏状态保持一致
- */
-function updateCollectionButtonsState() {
-    // 获取所有收藏按钮
-    const collectButtons = document.querySelectorAll('.collect-btn');
-    
-    // 确保collections是数组
-    const collectionsArray = Array.isArray(collections) ? collections : [];
-    
-    // 提取所有收藏的项目ID
-    const collectedIds = collectionsArray.map(c => {
-        if (typeof c === 'number') {
-            return c;
-        } else if (typeof c === 'object' && c) {
-            if (c.heritage && typeof c.heritage === 'object' && c.heritage.id) {
-                return c.heritage.id;
-            }
-            return c.heritage_id || c.id;
-        }
-        return parseInt(c);
-    }).filter(id => !isNaN(id));
-    
-    
-    // 遍历所有按钮，更新其状态
-    collectButtons.forEach(button => {
-        const itemId = parseInt(button.dataset.id);
-        if (!isNaN(itemId)) {
-            // 检查是否已收藏
-            const isCollected = collectedIds.includes(itemId);
-            
-            // 更新按钮状态
-            if (isCollected) {
-                button.classList.add('collected');
-                button.innerHTML = '<i class="fa-solid fa-heart"></i>';
-            } else {
-                button.classList.remove('collected');
-                button.innerHTML = '<i class="fa-regular fa-heart"></i>';
-            }
-        }
-    });
+function setCollected(button, collected) {
+    button.classList.toggle('collected', collected);
+    button.setAttribute('aria-pressed', String(collected));
+    button.title = collected ? '取消收藏' : '收藏此项目';
+    button.textContent = collected ? '已收藏' : '收藏';
 }
 
-/**
- * 获取当前用户的收藏存储键名
- * @returns {string} 用户专属的存储键名
- */
-function getUserCollectionKey() {
-    const userString = localStorage.getItem('user');
-    if (userString) {
+async function bindFavorite(button, id) {
+    button.disabled = true;
+    const loggedIn = await window.checkLoginStatus?.();
+    let collected = false;
+    if (loggedIn) {
         try {
-            const user = JSON.parse(userString);
-            
-            // 兼容多种用户ID字段名
-            const userId = user.userId || user.id || user.username;
-            
-            if (userId) {
-                const key = `heritage_collections_${userId}`;
-                return key;
-            }
-        } catch (e) {
-            console.error('解析用户信息失败:', e);
-        }
-    }
-    
-    // 如果没有用户信息，使用默认键名（用于未登录用户的临时存储）
-    const guestKey = 'heritage_collections_guest';
-    return guestKey;
-}
-
-/**
- * 从后端API加载收藏数据
- */
-async function loadCollectionsFromStorage() {
-    try {
-        // 认证真相以后端 session 为准
-        const loggedIn = typeof window.checkLoginStatus === 'function'
-            ? await window.checkLoginStatus()
-            : false;
-        if (!loggedIn) {
-            collections = [];
+            collected = await window.heritageAPI.checkFavoriteStatus(id);
+        } catch {
+            button.title = '收藏状态暂不可用';
             return;
         }
-        
-        // 从后端API加载收藏数据
-        if (window.heritageAPI && window.heritageAPI.getUserFavorites) {
-            const favorites = await window.heritageAPI.getUserFavorites();
-            collections = Array.isArray(favorites) ? favorites : [];
+    }
+    setCollected(button, collected);
+    button.disabled = false;
+    button.onclick = async () => {
+        if (!loggedIn) return showLoginPrompt();
+        button.disabled = true;
+        try {
+            if (collected) await window.heritageAPI.removeFavorite(id);
+            else await window.heritageAPI.addFavorite(id);
+            collected = !collected;
+            setCollected(button, collected);
+            window.showToast(collected ? '已添加到收藏' : '已取消收藏');
+        } catch {
+            window.showToast('收藏操作失败，请稍后再试');
+        } finally {
+            button.disabled = false;
+        }
+    };
+}
+
+// 地区可能只与申报或传承有关，不能一律称为流布地或参观地点。
+function pointKind(point) {
+    if (point.kind === '文化关联区域') return '相关地区';
+    if (point.kind === '民俗与仪式场所') return '仪式场所';
+    if (point.kind === '实物与建筑实例') return '相关地点';
+    return point.kind || '相关地点';
+}
+
+function previewPositions(item, pointIndex) {
+    const current = item.points?.[pointIndex];
+    if (!current) return '';
+    const choices = item.points.map((point, index) =>
+        `<option value="${index}" ${index === pointIndex ? 'selected' : ''}>${escapeMapText(point.name)}</option>`
+    ).join('');
+    return `<div class="preview-positions">
+        <div class="preview-place">
+            <span class="place-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg><span>${escapeMapText(pointKind(current))}</span></span>
+            ${item.points.length > 1 ? `<select data-unified-select aria-label="切换地点">${choices}</select>`
+                : `<strong>${escapeMapText(current.name)}</strong>`}
+        </div>
+        <div class="shared-projects"></div>
+    </div>`;
+}
+
+function updatePosition(content, item, pointIndex, shared) {
+    const point = item.points?.[pointIndex];
+    if (!point) return;
+    content.querySelector('.place-label span').textContent = pointKind(point);
+    const select = content.querySelector('.preview-place select');
+    if (select) {
+        select.value = String(pointIndex);
+        select.onchange = () => window.MapCore.preview(item, Number(select.value));
+    }
+    const neighbors = content.querySelector('.shared-projects');
+    neighbors.replaceChildren();
+    if (shared.length) {
+        const list = document.createElement('div');
+        list.className = 'neighbor-list';
+        const direct = shared.length === 1 && shared[0].name.length <= 10;
+        const heading = document.createElement(direct ? 'div' : 'summary');
+        heading.className = 'neighbor-heading';
+        heading.innerHTML = '<span class="place-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>同地非遗</span>';
+        if (direct) {
+            neighbors.append(heading);
         } else {
-            collections = [];
+            const group = document.createElement('details');
+            const count = document.createElement('span');
+            const label = '查看 ' + shared.length + ' 项';
+            count.textContent = label;
+            group.ontoggle = () => { count.textContent = group.open ? '收起' : label; };
+            heading.append(count);
+            group.append(heading, list);
+            neighbors.append(group);
         }
-    } catch (error) {
-        console.error('加载收藏数据失败:', error);
-        collections = [];
-    }
-}
-
-/**
- * 保存收藏数据到后端
- * 注意：此函数现在仅用于更新本地缓存，实际数据已保存到后端
- */
-function saveCollectionsToStorage() {
-    // 数据已通过API保存到后端，这里只更新本地缓存用于快速显示
-}
-
-/**
- * 更新收藏计数
- */
-function updateCollectionCount() {
-    // 更新收藏数量显示
-    const collectionCountElem = document.getElementById('collection-count');
-    if (collectionCountElem) {
-        collectionCountElem.textContent = `(${collections.length})`;
-    }
-    
-    // 更新我的收藏区域
-    const myCollectionList = document.getElementById('my-collection-list');
-    if (myCollectionList) {
-        // 清空现有内容
-        myCollectionList.innerHTML = '';
-        
-        if (collections.length === 0) {
-            myCollectionList.innerHTML = '<div class="collection-empty">暂无收藏项目</div>';
-            return;
+        for (const project of shared) {
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.textContent = project.name;
+            link.onclick = () => {
+                const index = project.points.findIndex(other => other.key === point.key);
+                if (index >= 0) window.MapCore.preview(project, index);
+            };
+            (direct ? heading : list).append(link);
         }
-        
-        // 添加收藏项目
-        collections.forEach(item => {
-            const itemId = typeof item === 'number' ? item : item.id;
-            let itemName = '';
-            
-            if (typeof item === 'object' && item && item.name) {
-                // 如果收藏项是对象且有name属性，直接使用
-                itemName = item.name;
-            } else {
-                // 否则在heritageData中查找
-                const heritageItem = window.heritageData?.find(h => {
-                    return String(h?.id) === String(itemId);
-                });
-                itemName = heritageItem?.name || `项目 ${itemId}`;
-            }
-            
-            const collectionItem = document.createElement('div');
-            collectionItem.className = 'collection-item';
-            collectionItem.dataset.id = itemId;
-            collectionItem.innerHTML = `
-                <span class="collection-name">${itemName}</span>
-                <button class="remove-collection" title="移除收藏">×</button>
-            `;
-            
-            // 添加点击事件
-            collectionItem.addEventListener('click', function(e) {
-                if (!e.target.classList.contains('remove-collection')) {
-                    // 查找并显示项目
-                    const fullItem = window.heritageData?.find(h => String(h?.id) === String(itemId));
-                    if (fullItem) {
-                        // 显示项目预览
-                        if (typeof window.showHeritagePreview === 'function') {
-                            window.showHeritagePreview(fullItem);
-                        }
-                    } else if (typeof item === 'object' && item.lat && item.lng) {
-                        // 如果在heritageData中找不到但收藏项有完整信息，直接使用收藏项
-                        if (typeof window.showHeritagePreview === 'function') {
-                            window.showHeritagePreview(item);
-                        }
-                    }
-                }
-            });
-            
-            // 添加移除按钮事件
-            const removeBtn = collectionItem.querySelector('.remove-collection');
-            if (removeBtn) {
-                removeBtn.addEventListener('click', function(e) {
-                    e.stopPropagation();
-                    toggleCollection(itemId);
-                    collectionItem.remove();
-                });
-            }
-            
-            myCollectionList.appendChild(collectionItem);
-        });
     }
+    window.UnifiedSelect?.enhance(content);
+    window.UnifiedSelect?.refresh(content);
 }
 
-/**
- * 切换收藏状态
- * @param {string|number} itemId 项目ID
- * @param {Event} event 事件对象
- */
-async function toggleCollection(itemId, event) {
-    if (event) {
-        event.preventDefault();
-        event.stopPropagation();
-    }
-    
-    if (!itemId) {
-        console.warn('无效的项目ID');
-        return false;
-    }
-    
-    // 认证真相以后端 session 为准
-    const loggedIn = typeof window.checkLoginStatus === 'function'
-        ? await window.checkLoginStatus()
-        : false;
-    if (!loggedIn) {
-        showLoginPrompt();
-        return false;
-    }
-    
-    // 获取项目详情
-    const item = window.heritageData.find(h => h.id === parseInt(itemId));
-    if (!item) {
-        console.error('无法找到项目详情:', itemId);
-        return false;
-    }
-
-    // 检查当前收藏状态
-    window.heritageAPI.checkFavoriteStatus(itemId)
-        .then(isFavorited => {
-            
-            if (isFavorited) {
-                // 已收藏，尝试移除收藏
-                return window.heritageAPI.removeFavorite(itemId)
-                    .then(() => {
-                        showToast('已取消收藏');
-                        return false;
-                    });
-            } else {
-                // 未收藏，尝试添加收藏
-                return window.heritageAPI.addFavorite(itemId)
-                    .then(() => {
-                        showToast('已添加到收藏');
-                        return true;
-                    });
-            }
-        })
-        .then(result => {
-            // 无论成功失败，都重新加载收藏列表并更新UI
-            return window.heritageAPI.getUserFavorites();
-        })
-        .then(favorites => {
-            collections = Array.isArray(favorites) ? favorites : [];
-            saveCollectionsToStorage();
-            
-            updateCollectionButtonsState();
-            updateCollectionCount();
-        })
-        .catch(error => {
-            console.error('切换收藏状态失败:', error);
-            // 检查是否是未登录错误
-            if (error.message && error.message.includes('未登录')) {
-                showToast('请先登录后再收藏');
-                // 显示登录弹窗
-                if (window.modalManager && window.modalManager.showLoginModal) {
-                    window.modalManager.showLoginModal();
-                } else if (window.showLoginModal) {
-                    window.showLoginModal();
-                }
-            } else {
-                showToast('操作失败，请稍后重试');
-            }
-        });
-    
-    return true;
-}
-
-// 标签系统和旅游规划功能相关代码已移除
-
-/**
- * 使用 utils/notify.js 暴露的错误提示函数
- * @param {string} message 错误消息
- */
-function showErrorMessage(message) {
-    if (window.Notify && typeof window.Notify.showErrorMessage === 'function') {
-        window.Notify.showErrorMessage(message, 'heritage-preview');
-    } else {
-        // 回退到原有实现
-        const previewElement = document.getElementById('heritage-preview');
-        const contentElement = previewElement.querySelector('.preview-content');
-        
-        // 更新预览内容为错误消息
-        contentElement.innerHTML = `
-            <div class="preview-placeholder">
-                <i class="fas fa-exclamation-circle"></i>
-                ${message}
-            </div>
-        `;
-    }
-}
+let previewPoints = [];
 
 /**
  * 显示项目预览
  * @param {Object} item 项目数据
  */
-window.showHeritagePreview = function(item) {
+window.showHeritagePreview = function(item, pointIndex = 0, shared = []) {
     if (!item) return;
     
     const previewContainer = document.getElementById('heritage-preview');
@@ -587,8 +330,19 @@ window.showHeritagePreview = function(item) {
     
     const previewContent = previewContainer.querySelector('.preview-content');
     if (!previewContent) return;
-    const changed = previewContainer.hidden || previewContainer.dataset.projectId !== String(item.id);
-    
+    if (compactMapViewport.matches && !document.fullscreenElement) setSidebarExpanded(true);
+    const points = item.points || [];
+    const changed = points.length !== previewPoints.length || points.some((p, i) => p !== previewPoints[i]);
+    previewPoints = points;
+    // 筛选同一项目时只重建有变化的地点选项，保留图片、收藏状态和滚动位置。
+    if (!previewContainer.hidden && previewContainer.dataset.projectId === String(item.id)) {
+        if (changed) {
+            previewContent.querySelector('.preview-positions')?.remove();
+            previewContent.querySelector('.preview-actions').insertAdjacentHTML('beforebegin', previewPositions(item, pointIndex));
+        }
+        updatePosition(previewContent, item, pointIndex, shared);
+        return;
+    }
     document.querySelectorAll('.project-item').forEach(row => {
         const selected = row.dataset.id === String(item.id);
         row.classList.toggle('active', selected);
@@ -598,7 +352,6 @@ window.showHeritagePreview = function(item) {
     const description = item.description || '';
     const imageUrl = window.heritageImages.getMainImageUrl(item);
     
-    // 构建预览HTML - 紧凑布局，移除图片显示
     const previewHTML = `
         <div class="preview-card">
             <div class="preview-image-frame">
@@ -606,32 +359,16 @@ window.showHeritagePreview = function(item) {
                 <span class="preview-image-state">图片加载中…</span>
             </div>
             <div class="preview-info">
-                <div class="preview-title">
-                    ${escapeMapText(item.name || '未命名项目')}
+                <div class="preview-heading">
+                    <h3 class="preview-title">${escapeMapText(item.name || '未命名项目')}</h3>
+                    ${item.level ? `<span class="project-level">${escapeMapText(item.level)}</span>` : ''}
                 </div>
-                
-                <div class="preview-level-stars">${mapLevelStars(item.level)}<span>${escapeMapText(item.level || '未标注级别')}名录</span></div>
-                <div class="preview-meta">
-                    <div class="preview-meta-item">
-                        <span class="preview-meta-label">类别：</span>
-                        <span class="preview-meta-value">
-                            ${escapeMapText(item.category || '未分类')}
-                        </span>
-                    </div>
-                    
-                    <div class="preview-meta-item">
-                        <span class="preview-meta-label">地区：</span>
-                        <span class="preview-meta-value">${escapeMapText(item.region || '未知地区')}</span>
-                    </div>
-                    
-
-                </div>
-                <p class="preview-desc">${escapeMapText(description.length > 100 ? description.slice(0, 100) + '…' : description || '暂无介绍')}</p>
-                
-                <p class="preview-location-notice" hidden>该项目暂未提供可用坐标。</p>
+                <p class="preview-meta">${[item.category, item.region].filter(Boolean).map(escapeMapText).join(' · ')}</p>
+                <p class="preview-desc">${escapeMapText(description || '暂无介绍')}</p>
+                ${previewPositions(item, pointIndex)}
                 <div class="preview-actions">
                     <a href="heritage-detail.html?id=${encodeURIComponent(item.id)}" class="detail-btn" target="_blank" rel="noopener">查看详情</a>
-                    <button class="collect-btn" data-id="${escapeMapText(item.id)}" title="收藏此项目"><i class="fa-regular fa-heart"></i></button>
+                    <button class="collect-btn" data-id="${escapeMapText(item.id)}" title="收藏此项目">收藏</button>
                 </div>
             </div>
         </div>
@@ -641,14 +378,8 @@ window.showHeritagePreview = function(item) {
     previewContent.innerHTML = previewHTML;
     previewContainer.dataset.projectId = String(item.id);
     previewContainer.hidden = false;
-    if (compactMapViewport.matches) setSidebarExpanded(true);
-    if (changed && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        previewContainer.getAnimations?.().forEach(animation => animation.cancel());
-        previewContainer.animate?.([
-            { opacity: 0.35, transform: 'translateY(8px)' },
-            { opacity: 1, transform: 'translateY(0)' }
-        ], { duration: 190, easing: 'cubic-bezier(.2,.7,.2,1)' });
-    }
+    previewContainer.scrollTop = 0;
+    updatePosition(previewContent, item, pointIndex, shared);
     const image = previewContent.querySelector('.preview-image');
     const imageState = previewContent.querySelector('.preview-image-state');
     const settleImage = () => {
@@ -664,50 +395,8 @@ window.showHeritagePreview = function(item) {
         if (image.complete) settleImage();
     }
     
-    // 更新收藏按钮状态
     const collectBtn = previewContent.querySelector('.collect-btn');
-    if (collectBtn) {
-        // 使用API检查实际收藏状态
-        window.heritageAPI.checkFavoriteStatus(item.id)
-            .then(isCollected => {
-                if (isCollected) {
-                    collectBtn.classList.add('collected');
-                    collectBtn.innerHTML = '<i class="fa-solid fa-heart"></i>';
-                } else {
-                    collectBtn.classList.remove('collected');
-                    collectBtn.innerHTML = '<i class="fa-regular fa-heart"></i>';
-                }
-            })
-            .catch(error => {
-                console.error('检查收藏状态失败:', error);
-            });
-        
-        // 添加收藏按钮点击事件
-        collectBtn.addEventListener('click', function(e) {
-            window.toggleCollection(item.id, e);
-        });
-    }
-}
+    if (collectBtn) bindFavorite(collectBtn, item.id);
+};
 
-/**
- * 获取级别对应的CSS类名
- * @param {string} level 级别
- * @returns {string} CSS类名
- */
-function getLevelClass(level) {
-    switch(level) {
-        case '国家级': return 'national';
-        case '省级': return 'provincial';
-        case '市级': return 'city';
-        case '县级': return 'county';
-        default: return 'other';
-    }
-}
-
-// 只导出必要的函数到全局
 window.initSidebar = initSidebar;
-window.updateFilteredProjectList = updateFilteredProjectList;
-window.showHeritagePreview = showHeritagePreview;
-window.toggleCollection = toggleCollection;
-window.addFilters = addFilters;
-window.updateCollectionButtonsState = updateCollectionButtonsState;

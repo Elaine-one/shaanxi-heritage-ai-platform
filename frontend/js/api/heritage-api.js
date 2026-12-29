@@ -11,15 +11,11 @@
 
     const HERITAGE_SPECIFIC_API_BASE_URL = '/api/';
 
-    /** 获取地图配置信息（含百度地图 AK） */
-    function getMapConfig() {
-        return fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/config/`)
-            .then(response => response.json())
-            .then(data => {
-                if (data && data.bmap_ak) return data;
-                console.warn('获取的地图配置数据不完整');
-                throw new Error('地图配置数据不完整');
-            });
+    // 配置可显式关闭在线底图。不要为旧配置响应或占位密钥加载 SDK。
+    async function getMapConfig() {
+        const response = await fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/config/`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('地图配置暂不可用');
+        return response.json();
     }
 
     function coreHeritage() {

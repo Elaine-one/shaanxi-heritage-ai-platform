@@ -41,7 +41,8 @@ function clearMarkerLabel() {
 function showMarkerLabel(marker) {
     clearMarkerLabel();
     const content = document.createElement('span');
-    content.textContent = marker.customData.name;
+    const count = marker.entries.length;
+    content.textContent = marker.customData.name + (count > 1 ? ` 等${count}项` : '');
     markerLabel = new window.BMap.Label(content.outerHTML, {
         position: marker.getPosition(),
         offset: new window.BMap.Size(15, -34)
@@ -63,7 +64,7 @@ function showMarkerLabel(marker) {
 
 /**
  * 高亮显示标记
- * @param {BMap.Marker} marker 要高亮的标记
+ * @param {BMap.Marker|null} marker 要高亮的标记，无点位的项目清除上一个标记
  */
 function highlightMarker(marker, zoom) {
     // 如果有之前高亮的标记，先取消高亮
@@ -74,8 +75,9 @@ function highlightMarker(marker, zoom) {
         // 恢复原始图标大小和颜色
         try {
             // 恢复默认图标
-            const defaultIcon = mapMarkerIcon(false, currentHighlightedMarker.customData?.isDefaultLocation);
+            const defaultIcon = mapMarkerIcon(false, true);
             currentHighlightedMarker.setIcon(defaultIcon);
+            currentHighlightedMarker.customData = currentHighlightedMarker.entries[0].item;
         } catch (e) {
             console.warn('恢复标记图标时出错:', e);
         }
@@ -87,6 +89,10 @@ function highlightMarker(marker, zoom) {
     
     // 设置当前标记为高亮
     currentHighlightedMarker = marker;
+    if (!marker) {
+        clearMarkerLabel();
+        return;
+    }
     marker.isHighlighted = true;
     if (markerClusterer) markerClusterer.removeMarker(marker);
     map.addOverlay(marker);
@@ -104,381 +110,273 @@ function highlightMarker(marker, zoom) {
 
 }
 
-/**
- * 显示项目预览
- * @param {Object} item 项目数据
- */
-function showHeritagePreview(item) {
-    // 在侧边栏显示项目预览
-    if (typeof window.showHeritagePreview === 'function') {
-        window.showHeritagePreview(item);
+// 仅用于国内文化地图的近似显示。原坐标与项目/地点标识保留在业务对象上，
+// 不把转换结果回存、用于定位入口或发给规划服务。
+function displayPoint({ lng, lat, crs }) {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat) ||
+        lng < 73 || lng > 136 || lat < 18 || lat > 54) return null;
+    if (crs === 'BD09') return { lng, lat };
+    if (crs !== 'WGS84' && crs !== 'GCJ02') return null;
+    const { sin, cos, sqrt, abs, PI } = Math;
+    if (crs === 'WGS84') {
+        const x = lng - 105, y = lat - 35;
+        const wave = value => sin(value * PI);
+        const ripple = 20 * (wave(6 * x) + wave(2 * x));
+        const dLat = -100 + 2*x + 3*y + .2*y*y + .1*x*y + .2*sqrt(abs(x))
+            + (ripple + 20*wave(y) + 40*wave(y/3) + 160*wave(y/12) + 320*wave(y/30)) * 2/3;
+        const dLng = 300 + x + 2*y + .1*x*x + .1*x*y + .1*sqrt(abs(x))
+            + (ripple + 20*wave(x) + 40*wave(x/3) + 150*wave(x/12) + 300*wave(x/30)) * 2/3;
+        const eccentricity2 = .006693421622965943;
+        const radians = lat * PI/180;
+        const scale = 1 - eccentricity2 * sin(radians)**2;
+        const radius = 6378245 / sqrt(scale);
+        lat += dLat * 180 * scale / (PI * radius * (1 - eccentricity2));
+        lng += dLng * 180 / (PI * radius * cos(radians));
+    }
+    const k = PI * 3000 / 180;
+    const distance = Math.hypot(lng, lat) + .00002 * sin(lat * k);
+    const angle = Math.atan2(lat, lng) + .000003 * cos(lng * k);
+    return { lng: distance * cos(angle) + .0065, lat: distance * sin(angle) + .006 };
+}
+
+function joinMapProjects({ projects, points }) {
+    if (!Array.isArray(projects) || !Array.isArray(points)) throw new Error('地图数据格式有误');
+    const byId = new Map(projects.map(item => [item.id, { ...item, points: [] }]));
+    for (const point of points) {
+        const item = byId.get(point.project_id);
+        const bd = displayPoint(point);
+        if (!item || !bd) continue;
+        const key = `${point.crs}:${point.lng},${point.lat}`;
+        if (!item.points.some(existing => existing.key === key)) {
+            item.points.push({ ...point, key, bd });
+        }
+    }
+    for (const item of byId.values()) {
+        item.points.sort((a, b) => Number(b.overview) - Number(a.overview));
+    }
+    return [...byId.values()];
+}
+
+function zoomFor(point) {
+    if (/市域|地级市|市级/.test(point.precision)) return 9;
+    if (/区县|县级|行政区/.test(point.precision)) return 11;
+    if (/乡镇|街道/.test(point.precision)) return 12;
+    return 14;
+}
+
+// 无底图时保留原始经纬度的相对分布。坐标范围取自完整数据，筛选时不移动参考点。
+function showDistribution(grouped) {
+    const stage = document.getElementById('baidu-map');
+    const all = (window.heritageData || []).flatMap(item => item.points);
+    const extent = field => {
+        const values = all.map(point => point[field]);
+        return [Math.floor(Math.min(...values) - .15), Math.ceil(Math.max(...values) + .15)];
+    };
+    stage.innerHTML = `
+        <section class="distribution" aria-label="文化分布示意图">
+            <div class="distribution-heading">
+                <div><h2>陕西非遗分布</h2><p>选择地图上的标记，了解当地非遗</p></div>
+                ${basemapFailed ? '<button type="button">重试底图</button>' : ''}
+            </div>
+            <div class="distribution-plot"></div>
+            <p class="distribution-key">${grouped.size} 处地点 · 数字表示该处的项目数</p>
+        </section>`;
+    const retry = stage.querySelector('.distribution-heading button');
+    if (retry) retry.onclick = loadBasemap;
+    const plot = stage.querySelector('.distribution-plot');
+    if (!grouped.size) {
+        plot.textContent = '暂无可展示的地点';
+        return;
+    }
+    const [west, east] = extent('lng');
+    const [south, north] = extent('lat');
+    const x = lng => 100 * (lng - west) / (east - west) + '%';
+    const y = lat => 100 * (north - lat) / (north - south) + '%';
+    plot.style.backgroundSize = x(west + 1) + ' ' + y(north - 1);
+    for (let lng = west; lng <= east; lng++) {
+        const label = document.createElement('span');
+        label.className = 'distribution-lng';
+        label.style.left = x(lng);
+        label.textContent = lng + '°E';
+        plot.appendChild(label);
+    }
+    for (let lat = south; lat <= north; lat++) {
+        const label = document.createElement('span');
+        label.className = 'distribution-lat';
+        label.style.top = y(lat);
+        label.textContent = lat + '°N';
+        plot.appendChild(label);
+    }
+    for (const [key, entries] of grouped) {
+        const { item, index, position } = entries[0];
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'distribution-point';
+        button.dataset.key = key;
+        button.style.left = x(position.lng);
+        button.style.top = y(position.lat);
+        button.title = entries.map(entry => entry.item.name + ' · ' + entry.position.name).join('、');
+        button.setAttribute('aria-label', button.title);
+        // 底图异步失败时只恢复选中点，避免重新打开用户已收起的移动端预览。
+        const active = entries.some(entry => entry.item.id === selected?.id && key === selected.pointKey);
+        button.setAttribute('aria-pressed', String(active));
+        if (entries.length > 1) button.textContent = entries.length;
+        button.onclick = () => window.MapCore.preview(item, index);
+        plot.appendChild(button);
     }
 }
 
-/**
- * 显示地图错误信息
- * @param {string} message 错误信息
- */
-function showMapError(message) {
-    window.showMapListState?.('error');
-    const mapContainer = document.getElementById('baidu-map');
-    if (mapContainer) {
-        mapContainer.innerHTML = `<div class="map-error">
-            <h3>地图加载失败</h3>
-            <p>${message || '未知错误'}</p>
-            <button onclick="location.reload()">重新加载</button>
-        </div>`;
-    }
-    console.error('地图错误:', message);
+let basemapFailed = false;
+
+function showMapError() {
+    basemapFailed = true;
+    if (!map && window.currentHeritageData) window.MapCore.addMarkers(window.currentHeritageData);
 }
 
-/**
- * 地图核心功能
- */
+let selected = null;
+let requestVersion = 0;
 window.MapCore = {
-    getMarkers: function() { return markers; },
-
-    selectProject: function(item) {
-        const marker = markers.find(marker => String(marker.customData.id) === String(item.id));
-        if (!marker) return false;
-        highlightMarker(marker, item.isDefaultLocation ? 11 : 14);
+    getMarkers() { return markers; },
+    selectProject(item, pointIndex = 0, recenter = true) {
+        const key = item.points?.[pointIndex]?.key;
+        if (!map) {
+            let found = false;
+            document.querySelectorAll('.distribution-point').forEach(button => {
+                const match = button.dataset.key === key;
+                button.setAttribute('aria-pressed', String(match));
+                if (match) found = true;
+            });
+            return found;
+        }
+        const marker = markers.find(m => m.pointKey === key &&
+            m.entries.some(entry => String(entry.item.id) === String(item.id)));
+        if (!marker) {
+            highlightMarker(null);
+            return false;
+        }
+        marker.customData = item;
+        highlightMarker(marker, recenter ? zoomFor(item.points[pointIndex]) : undefined);
         return true;
     },
-    /**
-     * 初始化地图
-     */
-    init: async function() {
-        try {
-            // 初始化地图容器
-            const mapContainer = document.getElementById("baidu-map");
-            if (!mapContainer) {
-                console.error('[MapCore.init] Map container element #baidu-map not found.');
-                throw new Error('地图容器元素不存在');
-            }
-            mapContainer.innerHTML = ''; // Clear previous content if any
-
-            // 创建地图实例
-            if (typeof window.BMap === 'undefined' || typeof window.BMap.Map === 'undefined') {
-                console.error('[MapCore.init] window.BMap or window.BMap.Map is not defined. Baidu Maps API might not be loaded correctly.');
-                showMapError('百度地图API未能正确加载，请检查网络或API密钥。');
-                return false;
-            }
-            map = new window.BMap.Map("baidu-map");
-            const centerPoint = new window.BMap.Point(108.948024, 34.263161); // 陕西省大致中心
-            map.centerAndZoom(centerPoint, 8);
-            
-            window.map = map; // 全局暴露map实例
-            
-            // 继续初始化其他地图功能
-            return await this.initWithMap(map);
-        } catch (error) {
-            console.error('[MapCore.init] Map initialization failed:', error);
-            showMapError(error.message || '地图初始化时发生未知错误');
-            return false;
+    preview(item, pointIndex = 0) {
+        const previousIndex = selected?.pointIndex;
+        selected = { id: item.id, pointIndex, pointKey: item.points[pointIndex]?.key };
+        if ((pointIndex || previousIndex) && !document.getElementById('map-expand-points')?.checked) {
+            this.addMarkers(window.currentHeritageData);
         }
+        this.selectProject(item, pointIndex);
+        this.showPreview(item, pointIndex);
     },
-    
-    /**
-     * 使用已创建的地图实例继续初始化
-     * @param {BMap.Map} mapInstance 已创建的地图实例
-     */
-    initWithMap: async function(mapInstance) {
-        try {
-            if (!mapInstance || !(mapInstance instanceof window.BMap.Map)) {
-                console.error('[MapCore.initWithMap] Invalid map instance provided.');
-                return false;
-            }
-            
-            // 保存地图实例引用
-            map = mapInstance;
-            window.map = map;
-            
-            // 添加地图控件
-            this.addMapControls();
-            
-            // 添加陕西省边界
-            this.addShaanxiBoundary();
-            
-            // 等待聚合库加载完成，确保点聚合实例在添加标记前初始化
-            await this.waitForBMapLib().catch(err => {
-                console.warn('[MapCore.initWithMap] Error while waiting for BMap libraries:', err);
-            });
-            
-            // 从API获取非遗数据
-            try {
-                const heritageData = await loadHeritageData(); // Ensure loadHeritageData is defined and working
-                
-                if (heritageData && heritageData.length > 0) {
-                    this.addMarkers(heritageData);
-                    
-                    if (typeof window.initSidebar === 'function') {
-                        window.initSidebar(heritageData);
-                    } else {
-                        console.warn('[MapCore.initWithMap] initSidebar function not found.');
-                    }
-                } else {
-                    console.warn('[MapCore.initWithMap] No heritage data loaded or data is empty.');
-                    window.showMapListState?.('empty');
-                    const mapContainer = document.getElementById('baidu-map');
-                    if (mapContainer) {
-                        const infoDiv = document.createElement('div');
-                        infoDiv.className = 'map-info-overlay';
-                        infoDiv.innerHTML = `
-                            <div class="map-info-content">
-                                <h3>暂无非遗项目</h3>
-                                <p>当前还没有可展示的非遗项目数据，导入项目后会显示在地图上。</p>
-                            </div>
-                        `;
-                        mapContainer.appendChild(infoDiv);
-                    }
-                }
-            } catch (dataError) {
-                console.error('[MapCore.initWithMap] Failed to load heritage data:', dataError);
-                window.showMapListState?.('error');
-                const mapContainer = document.getElementById('baidu-map');
-                if (mapContainer) {
-                    const errorDiv = document.createElement('div');
-                    errorDiv.className = 'map-error-overlay';
-                    errorDiv.innerHTML = `
-                        <div class="map-error-content">
-                            <h3>数据加载错误</h3>
-                            <p>${dataError.message || '获取数据时发生未知错误'}</p>
-                            <button onclick="window.MapCore.reloadData()">重新加载数据</button>
-                        </div>
-                    `;
-                    mapContainer.appendChild(errorDiv);
-                }
-            }
-            return true;
-        } catch (error) {
-            console.error('[MapCore.initWithMap] Map features initialization failed:', error);
-            showMapError(error.message || '地图功能初始化时发生未知错误');
-            return false;
-        }
+    showPreview(item, pointIndex) {
+        const key = item.points?.[pointIndex]?.key;
+        const shared = key ? (window.currentHeritageData || []).filter(project =>
+            project.id !== item.id && project.points.some(point => point.key === key)
+        ) : [];
+        window.showHeritagePreview(item, pointIndex, shared);
     },
-    
-    /**
-     * 重新加载非遗数据
-     * 用于数据加载失败后的重试
-     */
-    reloadData: async function() {
-        window.showMapListState?.('loading');
-        // 移除现有的错误提示
-        const mapContainer = document.getElementById('baidu-map');
-        if (mapContainer) {
-            const errorOverlays = mapContainer.querySelectorAll('.map-error-overlay, .map-info-overlay');
-            errorOverlays.forEach(overlay => overlay.remove());
-        }
-        
-        try {
-            // 重新从API获取数据
-            const heritageData = await loadHeritageData();
-            
-            if (heritageData && heritageData.length > 0) {
-                // 添加标记
-                this.addMarkers(heritageData);
-                
-                // 更新侧边栏
-                if (typeof window.initSidebar === 'function') {
-                    window.initSidebar(heritageData);
-                }
-                
-                // 显示成功提示（2秒后自动消失）
-                const successDiv = document.createElement('div');
-                successDiv.className = 'map-success-overlay';
-                successDiv.innerHTML = `
-                    <div class="map-success-content">
-                        <h3>数据加载成功</h3>
-                        <p>已成功加载${heritageData.length}个非遗项目数据</p>
-                    </div>
-                `;
-                mapContainer.appendChild(successDiv);
-                
-                // 2秒后移除成功提示
-                setTimeout(() => {
-                    successDiv.remove();
-                }, 2000);
-                
-                return true;
-            } else {
-                console.warn('重新加载数据：暂无非遗项目数据');
-                window.showMapListState?.('empty');
-                if (mapContainer) {
-                    const infoDiv = document.createElement('div');
-                    infoDiv.className = 'map-info-overlay';
-                    infoDiv.innerHTML = `
-                        <div class="map-info-content">
-                            <h3>暂无非遗项目</h3>
-                            <p>当前还没有可展示的非遗项目数据，导入项目后会显示在地图上。</p>
-                        </div>
-                    `;
-                    mapContainer.appendChild(infoDiv);
-                }
-                return true;
-            }
-        } catch (error) {
-            console.error('重新加载非遗数据失败:', error);
-            window.showMapListState?.('error');
-            
-            // 显示错误信息
-            if (mapContainer) {
-                const errorDiv = document.createElement('div');
-                errorDiv.className = 'map-error-overlay';
-                errorDiv.innerHTML = `
-                    <div class="map-error-content">
-                        <h3>数据重新加载失败</h3>
-                        <p>${error.message || '未知错误'}</p>
-                        <button onclick="window.MapCore.reloadData()">再次尝试</button>
-                    </div>
-                `;
-                mapContainer.appendChild(errorDiv);
-            }
-            
-            return false;
-        }
-    },
-    
-    /**
-     * 添加所有标记到地图
-     * @param {Array} data 非遗项目数据数组
-     */
-    addMarkers: function(data) {
-        currentHighlightedMarker = null;
-        clearMarkerLabel();
-        // 清除现有标记
-        if (markers.length > 0) {
-            markers.forEach(marker => {
-                map.removeOverlay(marker);
-            });
-            markers = [];
-        }
-        
-        // 添加新标记
-        // 确保data是数组
-        if (!Array.isArray(data)) {
-            console.error('addMarkers: 传入的数据不是数组', data);
+    refreshSelection(items) {
+        const project = items.find(item => item.id === selected?.id);
+        if (!project) {
+            this.clearSelection();
             return;
         }
-        
-        // 初始化有效标记计数器
-        let validMarkersCount = 0;
-        
-        // 添加项目标记到地图
-        
-        data.forEach(item => {
-            // 确保项目有必要的数据
-            if (!item || !item.id || !item.name) {
-                console.warn('项目缺少ID或名称，跳过:', item);
-                return;
+        // 地区变化会改变同一地点的序号，先按坐标身份恢复，再回退到当前区域首点。
+        const index = project.points.findIndex(point => point.key === selected.pointKey);
+        selected.pointIndex = Math.max(index, 0);
+        selected.pointKey = project.points[selected.pointIndex]?.key;
+        this.selectProject(project, selected.pointIndex, index < 0);
+        this.showPreview(project, selected.pointIndex);
+    },
+    clearSelection() {
+        selected = null;
+    },
+    async init() {
+        if (map) return true;
+        try {
+            const stage = document.getElementById('baidu-map');
+            stage.innerHTML = '';
+            map = new window.BMap.Map('baidu-map');
+            window.map = map;
+            map.centerAndZoom(new window.BMap.Point(108.948024, 34.263161), 8);
+            this.addMapControls();
+            this.addShaanxiBoundary();
+            if (window.BMapLib?.MarkerClusterer && window.BMapLib.TextIconOverlay) {
+                markerClusterer = new window.BMapLib.MarkerClusterer(map, { maxZoom: 15, gridSize: 60 });
             }
-            
-            // 确保经纬度存在且为有效数值
-            if (item.lat && item.lng) {
-                // 将经纬度转换为数值类型
-                const lat = parseFloat(item.lat);
-                const lng = parseFloat(item.lng);
-                
-                // 验证经纬度是否为有效数值
-                if (!isNaN(lat) && !isNaN(lng)) {
-                    const point = new window.BMap.Point(lng, lat);
-                    
-                    const icon = mapMarkerIcon(false, item.isDefaultLocation);
-
-                    // 创建标记
-                    const marker = icon ? 
-                        new window.BMap.Marker(point, { icon: icon }) : 
-                        new window.BMap.Marker(point);
-                    
-                    // 保存项目数据到标记对象，用于点击时显示详情
-                    marker.customData = item;
-                    
-                    marker.setTitle(item.name);
-                    marker.addEventListener('click', function() {
-                        highlightMarker(this);
-                        showHeritagePreview(item);
-                    });
-                    marker.addEventListener('mouseover', function() {
-                        showMarkerLabel(this);
-                    });
-                    marker.addEventListener('mouseout', function() {
-                        if (currentHighlightedMarker) showMarkerLabel(currentHighlightedMarker);
-                        else clearMarkerLabel();
-                    });
-
-                    markers.push(marker);
-                    map.addOverlay(marker);
-                    validMarkersCount++;
-                } else {
-                    console.warn(`项目 ${item.id}:${item.name} 的经纬度无效:`, {lat, lng});
-                }
-            } else {
-                console.warn(`项目 ${item.id}:${item.name} 缺少经纬度数据`);
-            }
-        });
-        
-        // 完成标记添加
-        
-        // 将所有标记添加到聚合管理器
-        if (markerClusterer) {
-            markerClusterer.clearMarkers();
-            markerClusterer.addMarkers(markers);
+            this.addMarkers(window.currentHeritageData || []);
+            const item = window.currentHeritageData?.find(project => project.id === selected?.id);
+            if (item && !document.getElementById('heritage-preview').hidden) this.selectProject(item, selected.pointIndex);
+            return true;
+        } catch (error) {
+            console.warn('底图暂不可用', error);
+            map = null;
+            showMapError();
+            return false;
         }
     },
-    
-    /**
-     * 等待地图扩展库加载
-     */
-    waitForBMapLib: function() {
-        return new Promise((resolve) => {
-            const initClusterer = () => {
-                // 库加载完成后初始化点聚合实例
-                if (typeof BMapLib !== 'undefined' && typeof BMapLib.MarkerClusterer !== 'undefined' && map) {
-                    if (!markerClusterer) {
-                        markerClusterer = new BMapLib.MarkerClusterer(map, {
-                            maxZoom: 15,
-                            gridSize: 60
-                        });
-                    }
-                } else {
-                    console.warn('[MapCore] MarkerClusterer library not available, clustering disabled.');
-                }
-            };
-
-            // 检查必要的依赖是否已加载
-            if (typeof MarkerClusterer !== 'undefined' &&
-                typeof TextIconOverlay !== 'undefined') {
-                initClusterer();
-                resolve();
-                return;
-            }
-
-            // 设置最大等待时间
-            const maxWaitTime = 3000; // 3秒
-            const startTime = Date.now();
-
-            // 定期检查
-            const checkInterval = setInterval(() => {
-                if (typeof MarkerClusterer !== 'undefined' &&
-                    typeof TextIconOverlay !== 'undefined') {
-                    clearInterval(checkInterval);
-                    initClusterer();
-                    resolve();
-                    return;
-                }
-
-                // 超时处理
-                if (Date.now() - startTime > maxWaitTime) {
-                    clearInterval(checkInterval);
-                    initClusterer(); // 尝试初始化，即使可能失败
-                    resolve(); // 即使超时也resolve，让流程继续
-                }
-            }, 200);
-        });
+    async reloadData() {
+        const version = ++requestVersion;
+        window.showMapListState?.('loading');
+        try {
+            const [payload, regions] = await Promise.all([
+                window.API.heritage.getMap(),
+                window.API.heritage.getRegions()
+            ]);
+            if (version !== requestVersion) return;
+            const data = joinMapProjects(payload);
+            window.initSidebar(data, regions);
+            if (!data.length) window.showMapListState('empty');
+            const target = Number(new URLSearchParams(window.location.search).get('id'));
+            const item = window.currentHeritageData?.find(project => project.id === target);
+            if (item) this.preview(item);
+        } catch (error) {
+            if (version !== requestVersion) return;
+            console.error('地图项目加载失败', error);
+            window.showMapListState?.('error');
+        }
     },
-    
-    /**
-     * 添加地图控件
-     */
+    addMarkers(data) {
+        if (map) this.clearMarkers();
+        const grouped = new Map();
+        for (const item of data) {
+            item.points.forEach((position, index) => {
+                // 默认概览只放主点，展开后显示所有不同坐标。
+                if (index && !document.getElementById('map-expand-points')?.checked &&
+                    !(selected?.id === item.id && selected.pointKey === position.key)) return;
+                if (!grouped.has(position.key)) grouped.set(position.key, []);
+                grouped.get(position.key).push({ item, index, position });
+            });
+        }
+        if (!map) return showDistribution(grouped);
+        for (const [key, entries] of grouped) {
+            const { item, position, index } = entries[0];
+            const point = new window.BMap.Point(position.bd.lng, position.bd.lat);
+            const marker = new window.BMap.Marker(point, { icon: mapMarkerIcon(false, true) });
+            marker.entries = entries;
+            marker.pointKey = key;
+            marker.customData = item;
+            marker.setTitle(entries.map(entry => entry.item.name).join('、'));
+            marker.addEventListener('click', () => this.preview(item, index));
+            marker.addEventListener('mouseover', () => showMarkerLabel(marker));
+            marker.addEventListener('mouseout', () => {
+                if (currentHighlightedMarker) showMarkerLabel(currentHighlightedMarker);
+                else clearMarkerLabel();
+            });
+            markers.push(marker);
+            if (!markerClusterer) map.addOverlay(marker);
+        }
+        markerClusterer?.addMarkers(markers);
+    },
+    clearMarkers() {
+        clearMarkerLabel();
+        currentHighlightedMarker = null;
+        markerClusterer?.clearMarkers();
+        markers.forEach(marker => map.removeOverlay(marker));
+        markers.length = 0;
+    },
+    refreshMap() {
+        this.reloadData();
+    },
     addMapControls: function() {
         // 添加缩放控件
         const navControl = new window.BMap.NavigationControl({
@@ -543,299 +441,57 @@ window.MapCore = {
         });
     },
     
-    /**
-     * 刷新地图，确保所有标记可见
-     */
-    refreshMap: function() {
-        // 强制刷新地图，确保所有标记可见
-        if (map) {
-            try {
-                // 触发地图缩放事件，强制刷新
-                const currentZoom = map.getZoom();
-                map.setZoom(currentZoom - 1);
-                setTimeout(() => {
-                    map.setZoom(currentZoom);
-                }, 100);
-            } catch (error) {
-                console.error('刷新地图失败:', error);
-            }
-        }
-    },
-    
-    /**
-     * 清除所有标记
-     */
-    clearMarkers: function() {
-        // 清除现有标记
-        if (markers.length > 0) {
-            markers.forEach(marker => {
-                map.removeOverlay(marker);
-            });
-            markers = [];
-        }
-        
-        // 清除聚合管理器中的标记
-        if (markerClusterer) {
-            markerClusterer.clearMarkers();
-        }
-    },
-    
-    /**
-     * 将标记添加到聚合管理器
-     */
-    addMarkersToClusterer: function() {
-        if (markerClusterer && markers.length > 0) {
-            markerClusterer.addMarkers(markers);
-        }
-    }
+
 };
 
-/**
- * 初始化搜索功能
- * @param {Array} data 非遗项目数据数组
- */
-function initSearch(data) {
-    const searchInput = document.getElementById('map-search-input');
-    const searchBtn = document.getElementById('map-search-btn');
-    
-    if (!searchInput || !searchBtn) {
-        console.error('搜索元素未找到');
-        return;
-    }
-    
-    // 搜索按钮点击事件
-    searchBtn.addEventListener('click', function() {
-        const keyword = searchInput.value.trim();
-        if (keyword) {
-            searchHeritageItems(keyword, data);
-        }
-    });
-    
-    // 输入框回车事件
-    searchInput.addEventListener('keypress', function(e) {
-        if (e.key === 'Enter') {
-            const keyword = searchInput.value.trim();
-            if (keyword) {
-                searchHeritageItems(keyword, data);
-            }
-        }
-    });
-    
-}
-
-/**
- * 搜索非遗项目
- * @param {string} keyword 搜索关键词
- * @param {Array} data 非遗项目数据数组
- */
-async function searchHeritageItems(keyword, data) {
-    if (!keyword) {
-        return [];
-    }
-    
+// 项目列表和本地分布图独立加载。只有后端明确启用在线底图时才请求百度。
+async function loadBasemap() {
+    if (map) return;
+    const retry = document.querySelector('.distribution-heading button');
+    if (retry) retry.disabled = true;
     try {
-        // 使用API进行搜索
-        const params = {
-            search: keyword,
-            page: 1,
-            page_size: 100 // 获取足够多的结果以在地图上显示
-        };
-        
-        const response = await window.API.heritage.getAllItems(params);
-        
-        if (!response || !response.results) {
-            throw new Error('API响应格式不正确');
+        const config = await window.getMapConfig();
+        const ak = typeof config.bmap_ak === 'string' ? config.bmap_ak.trim() : '';
+        if (config.enabled !== true || !ak) {
+            basemapFailed = false;
+            retry?.remove();
+            return;
         }
-        
-        const results = response.results;
-        
-        // 更新地图标记
-        if (typeof addMarkers === 'function') {
-            addMarkers(results);
+        if (!window.BMap?.Map) {
+            await loadMapScript(`api?v=3.0&ak=${encodeURIComponent(ak)}&callback=initializeMapAndCore`, true);
         }
-        
-        // 更新侧边栏
-        if (typeof updateFilteredProjectList === 'function') {
-            updateFilteredProjectList(results);
+        // 聚合扩展依赖 TextIconOverlay。扩展不可用时保留普通标记。
+        try {
+            await loadMapScript('library/TextIconOverlay/1.2/src/TextIconOverlay_min.js');
+            await loadMapScript('library/MarkerClusterer/1.2/src/MarkerClusterer_min.js');
+        } catch {
+            console.warn('地图聚合暂不可用，使用普通标记');
         }
-        
-        return results;
-    } catch (error) {
-        console.error('API搜索失败:', error);
-        // 如果API搜索失败，回退到本地过滤
-        if (data && Array.isArray(data)) {
-            const results = data.filter(item => {
-                return item.name.includes(keyword) || 
-                       (item.description && item.description.includes(keyword)) ||
-                       (item.category && item.category.includes(keyword)) ||
-                       (item.region && item.region.includes(keyword));
-            });
-            
-            // 更新地图标记
-            if (typeof addMarkers === 'function') {
-                addMarkers(results);
-            }
-            
-            // 更新侧边栏
-            if (typeof updateFilteredProjectList === 'function') {
-                updateFilteredProjectList(results);
-            }
-            
-            return results;
-        }
-        return [];
+        await window.MapCore.init();
+    } catch {
+        showMapError();
     }
 }
 
-/**
- * 添加所有标记到地图
- * @param {Array} data 非遗项目数据数组
- */
-function addMarkers(data) {
-    if (!data || !Array.isArray(data)) {
-        console.error('标记数据无效');
-        return;
-    }
-    
-    // 使用MapCore添加标记
-    if (MapCore && typeof MapCore.addMarkers === 'function') {
-        MapCore.addMarkers(data);
-    } else {
-        console.error('MapCore.addMarkers函数未定义');
-    }
-    return true;
-}
-
-/**
- * 从API加载非遗数据
- * @returns {Promise<Array>} 返回包含有效坐标的非遗项目数据的Promise
- */
-async function loadHeritageData() {
-    try {
-        if (window.API && window.API.heritage && typeof window.API.heritage.getAllItems === 'function') {
-            let allItems = [];
-            let page = 1;
-            let hasMore = true;
-            
-            while (hasMore) {
-                const response = await window.API.heritage.getAllItems({ page: page, page_size: 12 });
-                
-                if (response && response.results && response.results.length > 0) {
-                    allItems = allItems.concat(response.results);
-                    
-                    if (response.results.length < 12 || allItems.length >= response.count) {
-                        hasMore = false;
-                    } else {
-                        page++;
-                    }
-                } else {
-                    hasMore = false;
-                }
-            }
-            
-            return allItems;
-        } else {
-            console.error('[loadHeritageData] window.API.heritage.getAllItems is not available.');
-            throw new Error('window.API.heritage.getAllItems is not available.');
+function loadMapScript(path, useCallback = false) {
+    return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        const timer = setTimeout(() => finish(false), 10000);
+        function finish(ok) {
+            clearTimeout(timer);
+            if (useCallback) window.initializeMapAndCore = () => {};
+            if (ok) resolve();
+            else reject(new Error('底图加载失败'));
         }
-    } catch (error) {
-        console.error('[loadHeritageData] Error fetching heritage data:', error);
-        throw new Error(`获取非遗数据失败: ${error.message}`);
-    }
+        if (useCallback) window.initializeMapAndCore = () => finish(!!window.BMap?.Map);
+        else script.onload = () => finish(true);
+        script.onerror = () => finish(false);
+        script.src = 'https://api.map.baidu.com/' + path;
+        document.head.appendChild(script);
+    });
 }
 
-/**
- * 初始化侧边栏
- * @param {Array} data 非遗项目数据数组
- */
-function initSidebar(data) {
-    // 更新项目列表
-    if (typeof window.updateFilteredProjectList === 'function') {
-        window.updateFilteredProjectList(data);
-    } else if (typeof updateFilteredProjectList === 'function') {
-        updateFilteredProjectList(data);
-    } else {
-        console.error('updateFilteredProjectList函数未定义');
-    }
-    
-}
-
-// 标记地图是否已初始化，避免重复初始化
-let mapInitialized = false;
-
-// 立即检查是否已经初始化（处理脚本加载顺序问题）
-if (window.mapCoreInitializing) {
-    mapInitialized = true;
-}
-
-// 监听地图初始化开始事件（由heritage-map.html中的回调触发）
-window.addEventListener('mapCoreInitializing', function() {
-    mapInitialized = true;
+document.addEventListener('DOMContentLoaded', () => {
+    window.MapCore.reloadData();
+    loadBasemap();
 });
-
-// 监听地图初始化完成事件
-window.addEventListener('mapCoreInitialized', function() {
-});
-
-// 备用初始化：仅在百度地图API加载完成但回调未触发时使用
-document.addEventListener('DOMContentLoaded', function() {
-    // 如果地图已初始化，则不再重复初始化
-    if (mapInitialized) {
-        return;
-    }
-    
-    // 等待5秒，如果地图仍未初始化，则尝试初始化
-    // 这是为了处理百度地图API加载完成但回调未触发的情况
-    setTimeout(() => {
-        // 再次检查全局标记
-        if (window.mapCoreInitializing) {
-            mapInitialized = true;
-        }
-        
-        if (!mapInitialized && typeof window.BMap !== 'undefined') {
-            initMapWhenReady();
-        }
-    }, 5000);
-});
-
-/**
- * 当地图API准备就绪时初始化地图
- */
-function initMapWhenReady() {
-    // 再次检查是否已初始化
-    if (mapInitialized) {
-        return;
-    }
-    
-    // 确保MapCore已定义
-    if (typeof MapCore !== 'undefined' && typeof MapCore.init === 'function') {
-        // 延迟一点执行初始化，确保DOM和其他资源已完全加载
-        setTimeout(() => {
-            if (mapInitialized) {
-                return;
-            }
-            
-            mapInitialized = true; // 标记为已初始化
-            
-            MapCore.init().then(result => {
-                if (result !== false) {
-                } else {
-                    console.warn('地图初始化返回false，可能存在问题');
-                    mapInitialized = false; // 初始化失败，重置标记
-                }
-            }).catch(err => {
-                console.error('地图初始化过程中发生错误:', err);
-                showMapError('地图初始化失败: ' + err.message);
-                mapInitialized = false; // 初始化失败，重置标记
-            });
-        }, 100);
-    } else {
-        console.error('MapCore未定义或init方法不存在');
-        showMapError('地图核心组件未正确加载，请刷新页面重试');
-    }
-}
-
-window.showHeritagePreview = showHeritagePreview;
-window.highlightMarker = highlightMarker;
-window.markers = markers;
-window.MapCore = MapCore;
