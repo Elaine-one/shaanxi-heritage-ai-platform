@@ -80,13 +80,31 @@
 
         position() {
             const box = this.trigger.getBoundingClientRect();
-            const textWidth = Math.max(0,...[...this.select.options].map(option => [...option.textContent].reduce((width, character) => width + (/[^\x00-\x7f]/.test(character) ? 13 : 7),0)));
-            const width = Math.min(Math.max(box.width, 160, textWidth + 68), 360, innerWidth - 24);
+            // 弹层位于顶层，使用触发器实际的边框宽度，长选项在菜单内换行。
+            const viewport = document.documentElement?.clientWidth || innerWidth;
+            const width = Math.min(box.width, viewport);
+            const left = Math.max(0, Math.min(box.left, viewport - width));
             const below = innerHeight - box.bottom - 16, above = box.top - 16;
             const upwards = below < 180 && above > below;
-            const maxHeight = Math.max(80, Math.min(280, upwards ? above : below));
-            Object.assign(this.menu.style, {width:width+'px',maxHeight:maxHeight+'px',left:Math.max(12,Math.min(box.left,innerWidth-width-12))+'px'});
-            this.menu.style.top = (upwards ? box.top - this.menu.getBoundingClientRect().height - 6 : box.bottom + 6) + 'px';
+            this.wrapper.classList.toggle('opens-up', upwards);
+            const limit = Math.max(80, Math.min(360, upwards ? above : below));
+            Object.assign(this.menu.style, { width: width + 'px', maxHeight: limit + 'px', left: left + 'px' });
+
+            // 长选项可以换行，按实际行高收齐菜单下沿，避免首次展开时露出半行。
+            if (this.menu.scrollHeight > this.menu.clientHeight) {
+                const inset = this.menu.firstElementChild.offsetTop;
+                let bottom = 0;
+                for (const option of this.menu.children) {
+                    const edge = option.offsetTop + option.offsetHeight;
+                    if (edge + inset > this.menu.clientHeight) break;
+                    bottom = edge;
+                }
+                if (bottom) {
+                    const border = this.menu.offsetHeight - this.menu.clientHeight;
+                    this.menu.style.maxHeight = (bottom + inset + border) + 'px';
+                }
+            }
+            this.menu.style.top = (upwards ? box.top - this.menu.getBoundingClientRect().height : box.bottom) + 'px';
         }
 
         close() {
@@ -95,7 +113,7 @@
             this.menu.hidePopover();
             this.trigger.setAttribute('aria-expanded','false');
             this.trigger.removeAttribute('aria-activedescendant');
-            this.wrapper.classList.remove('is-open');
+            this.wrapper.classList.remove('is-open', 'opens-up');
             if (active === this) active = null;
         }
 
