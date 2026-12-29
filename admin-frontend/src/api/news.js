@@ -16,7 +16,7 @@ export default {
   partialUpdate(id, data) {
     return request.patch(`/admin/news/${id}/`, data)
   },
-  delete(id) {
-    return request.delete(`/admin/news/${id}/`)
+  withdraw(id, revision) {
+    return request.delete(`/admin/news/${id}/`, { data: { revision } })
   }
 }

@@ -13,8 +13,8 @@
       <div class="filter-bar">
         <el-input v-model="filters.search" placeholder="搜索标题" clearable style="width: 200px" @clear="search" @keyup.enter="search" />
         <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="search">
-          <el-option label="启用" :value="true" />
-          <el-option label="禁用" :value="false" />
+          <el-option label="已发布" :value="true" />
+          <el-option label="未发布" :value="false" />
         </el-select>
         <el-select v-model="filters.is_featured" placeholder="精选" clearable style="width: 120px" @change="search">
           <el-option label="精选" :value="true" />
@@ -26,14 +26,21 @@
 
       <AdminListStatus :total="pagination.total" :loading="loading" :error="loadError" @reload="loadData" />
       <el-table :data="tableData" v-loading="loading" stripe border row-key="id" :empty-text="loadError ? '数据加载失败' : '暂无符合条件的记录'">
-        <el-table-column prop="id" label="ID" width="120" class-name="id-column" />
-        <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip><template #default="{ row }"><RouterLink class="record-link" :to="`/news/${row.id}`">{{ row.title }}</RouterLink></template></el-table-column>
-        <el-table-column prop="author" label="作者" width="100" />
+        <el-table-column prop="title" label="标题" min-width="222">
+          <template #default="{ row }">
+            <div class="catalog-record">
+              <RouterLink class="record-link" :to="`/news/${row.id}`" :title="row.title">{{ row.title }}</RouterLink>
+              <span>ID {{ row.id }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="author" label="作者" width="96" show-overflow-tooltip />
         <el-table-column prop="source" label="来源" width="120" show-overflow-tooltip />
+        <el-table-column prop="publish_date" label="发布日期" width="122" />
         <el-table-column label="状态" width="80">
           <template #default="{ row }">
             <el-tag :type="row.is_active ? 'success' : 'info'" size="small">
-              {{ row.is_active ? '启用' : '禁用' }}
+              {{ row.is_active ? '已发布' : '未发布' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -45,10 +52,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="view_count" label="浏览量" width="80" />
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="$router.push(`/news/${row.id}`)">编辑</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button type="danger" link size="small" :disabled="!row.is_active" @click="handleWithdraw(row)">撤回</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -78,10 +85,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 const { filters, pagination, tableData, loading, loadError, loadData, search, resetFilters } = useAdminList(newsApi.getList, { search: '', is_active: undefined, is_featured: undefined })
 
 
-async function handleDelete(row) {
-  await ElMessageBox.confirm(`确定要删除「${row.title}」吗？`, '确认删除', { type: 'warning' })
-  await newsApi.delete(row.id)
-  ElMessage.success('删除成功')
+async function handleWithdraw(row) {
+  const confirmed = await ElMessageBox.confirm(`撤回「${row.title}」后不再展示，可通过编辑重新发布。`, '确认撤回', { type: 'warning' }).catch(() => false)
+  if (!confirmed) return
+  await newsApi.withdraw(row.id, row.revision)
+  ElMessage.success('撤回成功')
   loadData()
 }
 

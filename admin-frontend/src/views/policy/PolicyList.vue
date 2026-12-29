@@ -16,8 +16,8 @@
           <el-option v-for="(label, key) in policyTypes" :key="key" :label="label" :value="key" />
         </el-select>
         <el-select v-model="filters.is_active" placeholder="状态" clearable style="width: 120px" @change="search">
-          <el-option label="启用" :value="true" />
-          <el-option label="禁用" :value="false" />
+          <el-option label="已发布" :value="true" />
+          <el-option label="未发布" :value="false" />
         </el-select>
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
@@ -25,23 +25,30 @@
 
       <AdminListStatus :total="pagination.total" :loading="loading" :error="loadError" @reload="loadData" />
       <el-table :data="tableData" v-loading="loading" stripe border row-key="id" :empty-text="loadError ? '数据加载失败' : '暂无符合条件的记录'">
-        <el-table-column prop="id" label="ID" width="120" class-name="id-column" />
-        <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip><template #default="{ row }"><RouterLink class="record-link" :to="`/policy/${row.id}`">{{ row.title }}</RouterLink></template></el-table-column>
-        <el-table-column prop="policy_number" label="政策编号" width="140" />
-        <el-table-column prop="issuing_authority" label="发布机构" width="140" />
+        <el-table-column prop="title" label="标题" min-width="222">
+          <template #default="{ row }">
+            <div class="catalog-record">
+              <RouterLink class="record-link" :to="`/policy/${row.id}`" :title="row.title">{{ row.title }}</RouterLink>
+              <span>ID {{ row.id }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="policy_number" label="政策编号" width="132" show-overflow-tooltip />
+        <el-table-column prop="issuing_authority" label="发布机构" width="138" show-overflow-tooltip />
         <el-table-column label="类型" width="100">
           <template #default="{ row }">{{ policyTypes[row.policy_type] || row.policy_type }}</template>
         </el-table-column>
+        <el-table-column prop="publish_date" label="发布日期" width="122" />
         <el-table-column label="状态" width="80">
           <template #default="{ row }">
-            <el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '启用' : '禁用' }}</el-tag>
+            <el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '已发布' : '未发布' }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="view_count" label="浏览量" width="80" />
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="$router.push(`/policy/${row.id}`)">编辑</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button type="danger" link size="small" :disabled="!row.is_active" @click="handleWithdraw(row)">撤回</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -76,10 +83,11 @@ const policyTypes = {
 const { filters, pagination, tableData, loading, loadError, loadData, search, resetFilters } = useAdminList(policyApi.getList, { search: '', policy_type: '', is_active: undefined })
 
 
-async function handleDelete(row) {
-  await ElMessageBox.confirm(`确定要删除「${row.title}」吗？`, '确认删除', { type: 'warning' })
-  await policyApi.delete(row.id)
-  ElMessage.success('删除成功')
+async function handleWithdraw(row) {
+  const confirmed = await ElMessageBox.confirm(`撤回「${row.title}」后不再展示，可通过编辑重新发布。`, '确认撤回', { type: 'warning' }).catch(() => false)
+  if (!confirmed) return
+  await policyApi.withdraw(row.id, row.revision)
+  ElMessage.success('撤回成功')
   loadData()
 }
 
