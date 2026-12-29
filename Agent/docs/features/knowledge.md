@@ -18,7 +18,7 @@
 
 | 状态 | 页面含义 | 来源 |
 | --- | --- | --- |
-| `answered` | 公开资料支持回答 | 编号、标题、摘要与项目标识 |
+| `answered` | 公开资料支持回答 | 编号、标题、摘要和项目或政策、资讯的站内详情入口 |
 | `not_found` | 现有资料不足以判断，项目或活动仍可能存在 | 无 |
 | `conversation` | 普通对话 | 无 |
 
@@ -40,9 +40,9 @@ curl -s http://127.0.0.1:8010/api/v1/knowledge/answer \
 
 ### 检索实现
 
-1. **识别查询对象**　可选的实体目录用于分析查询和改写别名。默认目录为空，服务直接使用词面与向量检索。
+1. **识别查询对象**　正式装配读取同版目录中的项目名、别名、类别、地区和各级认定，结合词面与向量检索。项目、章节、名录、机构、关联人物、政策与资讯分别建立证据，只有项目相关资料携带项目标识。
 2. **合并候选**　向量检索与词面检索并行。词面得分采用中文双字组合和 IDF 权重，并要求覆盖主体名称。倒数排名融合的向量权重为 1、词面权重为 2，常数为 60。默认语义阈值为 0.78，词面阈值为 0.25，满足其一即可。
-3. **选择证据**　按正文去重，优先从每篇文档选取最多两段，候选不足时再补充。多主体问题优先为每个主体保留一条证据。
+3. **选择证据**　按正文去重，优先从每篇文档选取最多两段，候选不足时再补充。多主体问题优先为每个主体保留一条证据，按最终返回的片段判断覆盖范围。多个项目共用别名时提示澄清。
 
 每个语料版本使用独立集合 `kb-<revision_id>`，按 500 字符切块，相邻片段重叠 50 字符。启动时，服务从 `kb_publications` 读取发布指针，只加载状态为 `ready` 的版本。
 
@@ -50,47 +50,42 @@ curl -s http://127.0.0.1:8010/api/v1/knowledge/answer \
 
 ## 图谱查询
 
-`query_heritage_graph` 只接受固定查询模式，不拼接模型生成的 Cypher。全部查询模板均排除 `delisted=true` 节点：
+图谱只接受 `query_heritage_graph` 的固定查询模式。在线连接使用只读访问，读取记录前后均核对目录摘要与图谱发布记录。连接失败按熔断阈值（默认连续 3 次、打开 60 秒）快速失败，返回 `KNOWLEDGE_DEGRADED`。
 
-- `projects`、`nearby`　项目列表与在线周边查询。`nearby` 筛选同地区候选，有坐标时计算球面直线距离，缺少坐标时距离为空，返回 `distance_kind="straight_line_km"`，不表示车程。
-
-- `region`、`related`　行政区树下的项目、同类别/同地区/同级别关联。
-
-- `dynasty`、`timeline`、`project_dynasties`　朝代关联与时间线。结果附 `relation_semantics="historical_association"`，朝代关联不能直接当作起源年代。
-
-- `inheritors`、`lineage`　项目传承人与师承路径（限定 1–3 跳）。
-
-- 访问方式为只读驱动（`READ` 访问模式），每次调用独立执行。连接失败按熔断阈值（默认连续 3 次、打开 60 秒）快速失败并返回 `KNOWLEDGE_DEGRADED`。
-- 图谱被定位为派生知识资产：同步命令从业务库只读读取项目事实并写入 Neo4j，不回写业务 MySQL。写入带来源属性。文本词面朝代只写 `MENTIONS_DYNASTY`，不写 `ORIGINATED_IN`，起源关系需要经审核的事实来源。
-
-![非遗知识图谱模式图](../assets/diagrams/knowledge/graph.svg)
+- `projects`、`nearby` 按名称、别名、类别、地区或编号查项目。目录图不提供导航坐标，也不为文化流布点计算距离。
+- `region`、`related` 查询流布地区或同类别、同地区、共同认定级别的项目。最高级别用于展示，级别交集由多条认定决定。
+- `recognitions` 保留各地名录记录。只有 `protection_pairs` 明示的对应关系可将申报地与保护单位配对。
+- `people` 列出全部关联人物。`inheritors` 只列有个人认定的传承人，携带个人批次、编号及相应项目认定键。`organizations` 分别说明机构职责。
+- `places` 返回地点性质、地址与可访状态。历史展演地点、机构地址、文化分布区域均不能据此生成导航链接。
+- 朝代、时间线与师承查询保留只读入口。没有明确关系时返回空结果，正文提及或同名不构成关系证据。
 
 ## 语料维护与发布
 
-维护人员从业务库读取档案，分别构建语料索引和图谱。在线服务仅在启动时读取发布版本。完成发布或下架后，需要重启 Agent 并验证一次检索。
+Django 从 MySQL 导出已发布业务内容，语料和图谱分别从同一份 UTF-8 快照构建。管理后台修改使原快照失效。目录缺失、摘要不符或语料版本失效时停止使用旧资料。重新导出后发布两项派生数据，再重启 Agent 并验证检索。关闭的知识能力可以跳过。
 
-![非遗知识库构建与发布流程图](../assets/diagrams/knowledge/publication.svg)
+构建期间如有编辑，发布前复核快照失败会阻止语料指针切换或回滚图谱事务。请重新导出后再同步。在线检索会核对语料发布记录和每条返回证据的目录摘要。即使重建后重新发布同一版本，也要重启 Agent，使其重新打开索引集合。
 
 ### 预览目标
 
-从仓库根目录使用 Agent 的 Python 环境。先完成下方的维护配置，再检查源记录数量、清单哈希、当前发布版本、索引计数和图谱变更。
+从仓库根目录运行。先完成下方的维护配置，用后端环境执行导出命令，再用 Agent 环境检查源记录数量、清单哈希、当前发布版本、索引计数和图谱变更。
 
 ```bash
+python backend/manage.py export_catalog
 python -m Agent.scripts.sync_heritage_corpus status
 python -m Agent.scripts.sync_heritage_graph
 ```
 
 ### 应用变更
 
-以下命令会写入数据，按需选择其中一项。
+以下命令会写入数据，请对所有已启用的知识能力分别执行。
 
 ```bash
 python -m Agent.scripts.sync_heritage_corpus sync --apply
-python -m Agent.scripts.sync_heritage_graph --apply
+python -m Agent.scripts.sync_heritage_graph --apply --confirm-target "$NEO4J_URI"
 ```
 
 - **语料**　清单哈希变化时建立新版本，已有健康版本可以直接发布。当前索引缺失或计数异常时，先撤销发布指针再重建对应集合，检索可能短暂中断。`evaluate` 只读评估质量，`unpublish` 撤销发布。
-- **图谱**　默认增量更新，不删除旧关系。`--reconcile-current` 可移除与当前属性冲突的类别、级别和批次关系，并保留人工及历史关系。执行前需成功保存预览日志，写入时还需用 `--confirm-target` 逐字确认 `NEO4J_URI`。
+- **图谱**　请核对目标为独立空库或本命令管理的目录图谱。写入时必须通过 `--confirm-target` 明确指定与 `NEO4J_URI` 一致的地址（PowerShell 用 `$env:NEO4J_URI`）。指纹相同默认跳过，投影逻辑调整时可加 `--force`。命令先保存预览，拒绝覆盖其他节点和人工关系，目录节点、关系和发布摘要在同一事务内替换。
 
 ## 依赖与配置
 
@@ -118,29 +113,9 @@ python -m Agent.scripts.sync_heritage_graph --apply
 
 只在执行数据同步时提供维护凭据。命令优先读取进程环境，其次读取本机 `Agent/.env.maintenance`，最后读取 `Agent/.env`。在线服务不加载维护文件。请勿将写入凭据放入在线服务的环境中。
 
-- 从业务库读取项目时，设置 `AGENT_CORPUS_DB_HOST`、`AGENT_CORPUS_DB_PORT`、`AGENT_CORPUS_DB_NAME`、`AGENT_CORPUS_DB_USER` 和 `AGENT_CORPUS_DB_PASSWORD`。使用仅可查询所需业务表的账号。宿主机连接 Compose 开发库时使用 `127.0.0.1:3307`，库名为 `heritage_db`。
+- Django 与 Agent 都要设置 `AGENT_CATALOG_SNAPSHOT`，指向同一份快照。使用绝对路径，容器应共享目录并授予 Django 写入、Agent 只读权限。不要仅挂载单个文件，导出使用原子替换，后台失效操作需要让所有读者立即可见。线上 Agent 无需业务库账号。
 - 写入图谱时，核对 `NEO4J_URI` 指向的目标实例，通过 `NEO4J_USER` 和 `NEO4J_PASSWORD` 提供独立写入账号。
 
-## 基础数据包与恢复
+## 恢复后的知识服务
 
-在仓库根目录使用 Agent 的 Python 环境。先运行下列命令查看参数，再用 `validate --pack-dir` 校验数据包。涉及写入的子命令先预览，核对目标后再加 `--apply`。
-
-```bash
-python -m Agent.scripts.base_data_pack --help
-python -m Agent.scripts.index_provenance --help
-```
-
-<details>
-<summary>查看隔离环境的恢复顺序和各命令用途</summary>
-
-1. `restore-media` 将缺失的媒体复制到 `--target-media-dir`，不覆盖内容不同的同名文件。
-2. `import` 向 `--target-database` 指定的隔离业务库写入项目记录。
-3. `rebuild-corpus` 使用独立的 `--kb-database`、`--chroma-dir` 和 `--corpus-id` 构建检索索引并发布。
-4. `verify` 核对数据包、业务库和检索索引。提供 `--neo4j-uri` 后还会核对图谱。
-5. 如需回滚，使用 `publish` 指定隔离知识库、索引目录、语料编号和此前已就绪的 `--revision-id`。
-
-如需记录模型版本和索引内容，使用 `index_provenance` 指定 `--persist-dir`、`--collection`、`--model-path` 和 `--output`。输出文件应放在索引目录之外。
-
-</details>
-
-数据包工具拒绝将 `heritage_db` 或 `heritage_agent_v1` 作为导入目标，也不能对当前发布目录原地重建。回滚通过切换发布指针完成，原有记录保留。
+恢复业务库后，重新导出已发布内容，并使用同一份快照更新已启用的知识服务。重启 Agent 后核对检索结果与引用。项目、名录和地点关系见[业务目录与数据关系](../../../docs/data-design.md)。

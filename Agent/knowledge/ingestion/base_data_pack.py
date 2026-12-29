@@ -26,7 +26,7 @@ pack 是业务库（``heritage_db.heritage_api_heritage``）与被引用媒体�
   聚合 findings 报告（只给 ID 与字段名，不输出真实内容）。
 
 本模块是纯函数/服务层：数据库连接、Chroma、Neo4j、嵌入等副作用全部由
-调用方（``Agent/scripts/base_data_pack.py`` CLI / 测试注入）显式提供。
+调用方显式提供。仅供旧快照离线核查，正式目录通过 Django 管理命令维护。
 """
 
 from __future__ import annotations

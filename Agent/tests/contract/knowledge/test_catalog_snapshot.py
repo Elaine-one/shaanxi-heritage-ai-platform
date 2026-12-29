@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from Agent.infrastructure.knowledge_graph.catalog_graph import project_catalog
 from Agent.infrastructure.knowledge_graph.project_reader import location_from_row
 from Agent.knowledge.ingestion.catalog_snapshot import corpus_preview, read_catalog
 from Agent.knowledge.ingestion.ingest import chunk_content, preview_manifest
@@ -65,6 +66,20 @@ def test_long_section_title_keeps_full_text_in_corpus():
     assert doc.content == f"{project['name']} · {section['title']}\n{section['text']}"
 
 
+def test_graph_distinguishes_entities_and_omits_unproven_relationships():
+    data = _catalog([_project()])
+    projection = project_catalog(data)
+    assert len(projection.nodes["Region"]) == len(projection.nodes["Recognition"]) == 2
+    assert len(projection.edges["LOCATED_AT"]) == len(projection.edges["RELATED_AREA"]) == 1
+    assert projection.nodes["Recognition"]["Recognition:a"]["protection_pairs"] == ["甲地：一馆", "乙地：二馆"]
+    assert len(projection.edges["INVOLVES"]) == 2
+    assert len(projection.edges["HAS_LEVEL"]) == 2
+    assert len(projection.edges["HAS_INHERITOR"]) == 1
+    assert projection.edges["HAS_INHERITOR"][0]["fields"]["level"] == "县级"
+    assert not {"STUDIED_UNDER", "NEAR", "ORIGINATED_IN"}.intersection(projection.edges)
+    assert projection.edges["HAS_PLACE"][0]["fields"]["navigation"] is False
+
+
 def test_corpus_preserves_public_sources_and_keeps_document_types_separate():
     data = _catalog([_project()])
     project = data["projects"][0]
@@ -72,6 +87,7 @@ def test_corpus_preserves_public_sources_and_keeps_document_types_separate():
     project["people"][0].update(person_sources=["bio"])
     project["people"][0]["designations"][0].update(sources=["award"])
     project["sources"].extend([dict(id="bio", title="人物介绍"), dict(id="award", title="个人认定公告")])
+    assert project_catalog(data).nodes["Recognition"]["Recognition:a"]["list_name"] == "第一批扩展项目名录"
     data["policies"].append(dict(id=1, title="示例条例", content="文" * 950))
     data["news"].append(dict(id=1, title="示例资讯", content="资讯文字"))
     result = corpus_preview(data, "test-catalog")

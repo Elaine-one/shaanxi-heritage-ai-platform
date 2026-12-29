@@ -81,15 +81,10 @@ def test_unknown_relation_is_rejected_before_io():
 
 
 def _install(monkeypatch):
-    class Source:
-        def __init__(self, **kwargs): pass
-        async def read_all(self): return [{"id": 1, "name": "合成项目"}]
     driver = _Driver([])
     monkeypatch.setattr(command, "load_local_dev_environment", lambda **kwargs: {})
-    monkeypatch.setattr(command, "read_ro_db_config", lambda env: {})
-    monkeypatch.setattr(command, "MySqlHeritageGraphSource", Source)
+
     monkeypatch.setattr(command, "create_local_neo4j_driver", lambda env: driver)
-    monkeypatch.setattr(command, "_read_state", lambda env: (None, True))
     return driver
 
 
@@ -107,7 +102,7 @@ def test_log_failure_blocks_relation_deletion(monkeypatch, tmp_path):
     monkeypatch.setattr(command, "record_ops_run", lambda *args, **kwargs: None)
     with pytest.raises(ValueError, match="保存"):
         asyncio.run(command._run(
-            True, False, tmp_path, reconcile_current=True,
+            True, False, tmp_path, reconcile_current=True, audit_rows=({"id": 1},),
             confirm_target="bolt://isolated:7687",
         ))
     assert driver.closed
@@ -123,18 +118,32 @@ def test_reconcile_current_apply_requires_confirmed_target(monkeypatch, tmp_path
     monkeypatch.setattr(command, "HeritageGraphSynchronizer", Sync)
     monkeypatch.setattr(command, "record_ops_run", lambda *args, **kwargs: {})
     with pytest.raises(ValueError, match="confirm-target"):
-        asyncio.run(command._run(True, False, tmp_path, reconcile_current=True))
+        asyncio.run(command._run(True, False, tmp_path, reconcile_current=True, audit_rows=({"id": 1},)))
     assert driver.closed
 
 
-@pytest.mark.parametrize("failed_ids,failed_ops", [((1,), ()), ((), ("upsert_failed",))])
-def test_partial_sync_never_advances_source_fingerprint(monkeypatch, tmp_path, failed_ids, failed_ops):
-    _install(monkeypatch)
-    summary = GraphSyncSummary(1, 1, failed_ids, 0, 0, 0, 0, 0, 0, 0, 0, failed_operations=failed_ops)
-    monkeypatch.setattr(command, "HeritageGraphSynchronizer", lambda driver: SimpleNamespace(sync=lambda rows: summary))
-    monkeypatch.setattr(command, "GraphSyncState", lambda driver: SimpleNamespace(
-        write=lambda **kwargs: pytest.fail("部分失败不应落账为已同步")))
-    assert asyncio.run(command._run(True, False, tmp_path)) == 1
+def test_failed_projection_does_not_report_published(monkeypatch, tmp_path):
+    driver = _install(monkeypatch)
+    monkeypatch.setattr(command, "read_catalog", lambda _: {"projects": [], "news": [], "digest": "test"})
+    monkeypatch.setattr(command, "publish_graph", lambda *a, **k: (_ for _ in ()).throw(ValueError("事务失败")))
+    with pytest.raises(ValueError, match="事务失败"):
+        command._publish_catalog({"NEO4J_URI": "bolt://test"}, True, False, tmp_path, "bolt://test")
+    assert driver.closed
+
+
+def test_stale_catalog_rolls_back_before_switching_release(monkeypatch):
+    from Agent.infrastructure.knowledge_graph import catalog_graph
+    from Agent.knowledge.ingestion import catalog_snapshot
+
+    driver = _Driver([[], [], [{"digest": "earlier"}], [], [], []])
+    monkeypatch.setattr(catalog_snapshot, "read_catalog", lambda _: {"digest": "new"})
+    with pytest.raises(ValueError, match="目录已变更"):
+        catalog_graph.publish_graph(
+            driver, {"digest": "old"}, catalog_graph.Projection({}, {}), catalog_path="test",
+        )
+    assert driver.rolled_back and not driver.committed
+    assert any("DETACH DELETE" in query for query, _ in driver.calls)
+    assert not any("SET m.digest" in query for query, _ in driver.calls)
 
 
 def test_teacher_reference_does_not_erase_existing_biography():

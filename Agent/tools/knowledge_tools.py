@@ -11,6 +11,7 @@ from typing import Any, Callable
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_graph_reader  # noqa: F401 - re-exported for callers
 from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
+from Agent.infrastructure.knowledge_graph.neo4j_reader import PROJECT_QUERIES
 from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
 from Agent.domain.itinerary.travel_planning import rank_by_distance
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
@@ -26,8 +27,9 @@ def graph_descriptor() -> ToolDescriptor:
     return ToolDescriptor(
         name=GRAPH_TOOL_NAME,
         description=(
-            "查询人工维护的陕西非遗知识图谱。projects：按编号、名称、类别、地区取项目详情；"
-            "nearby：查询项目的同地区邻近项目（直线距离，不是车程）；"
+            "查询从公开目录生成的陕西非遗知识图谱。projects：按编号、名称、类别、地区取项目详情；"
+            "nearby：同地区项目，不代表车程。recognitions：名录原条目，不能按申报顺序配对保护单位；"
+            "people：所有关联人物。organizations：机构职责。places：地点线索，不保证开放、不可直接导航。"
             "inheritors/lineage：查传承人/师承路径。其余模式查历史朝代及地域关联。"
             "朝代关联源于历史资料提及，不直接证明起源年代。只读；图谱没有数据时会如实返回空结果。"
             "heritage_id 使用 heritage-数字。引用资料时按项目和来源说明；资料缺失或不确定处如实说明，不要猜测。"
@@ -35,7 +37,7 @@ def graph_descriptor() -> ToolDescriptor:
         input_schema={"type": "object", "properties": {
             "mode": {"type": "string", "enum": [
                 "projects", "nearby", "dynasty", "timeline", "project_dynasties",
-                "related", "region", "inheritors", "lineage",
+                "related", "region", "inheritors", "lineage", "recognitions", "people", "organizations", "places",
             ]},
             "subject": {"type": "string", "maxLength": 100,
                         "description": "朝代名或地区名；对应 dynasty/region 模式"},
@@ -86,7 +88,7 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
             raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
                                                   message="筛选字段与查询模式不匹配，请按工具字段说明查询")
         parsed_id = _numeric_id(heritage_id)
-        if mode in {"project_dynasties", "related", "inheritors", "lineage"} and parsed_id is None:
+        if mode in PROJECT_QUERIES and parsed_id is None:
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="该查询需要有效 heritage_id（如 heritage-12）",
@@ -126,7 +128,7 @@ def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> Async
             raise
         if breaker is not None:
             breaker.record_success()
-        if mode in {"inheritors", "lineage"}:
+        if mode in {"inheritors", "lineage", "recognitions", "people", "organizations", "places"}:
             items = [dict(row) if isinstance(row, Mapping) else {"value": row}
                      for row in rows]
             return {"ok": True, "mode": mode, "heritage_id": heritage_id,
@@ -213,8 +215,12 @@ async def _query_projects(reader, *, mode, heritage_id, name, category, region,
     if not seed.region:
         return {"ok": True, "count": 0, "items": [], "source": "heritage_knowledge_graph",
                 "note": "起点项目缺少地区，无法确定邻近查询的候选范围。"}
-    pool = await reader.query_locations(HeritageQuerySpec(region=seed.region, limit=200))
     available = seed.latitude is not None and seed.longitude is not None
+    if max_distance_km is not None and not available:
+        return {"ok": True, "source": "heritage_knowledge_graph", "seed": seed.heritage_id,
+                "count": 0, "items": [], "max_distance_km": max_distance_km,
+                "distance_available": False, "note": "起点缺少精确坐标，无法按距离筛选。"}
+    pool = await reader.query_locations(HeritageQuerySpec(region=seed.region, limit=200))
     ranking = rank_by_distance(seed, pool, limit=limit, max_distance_km=max_distance_km) if available else None
     items = [{**asdict(place), "distance_km": round(distance, 1)}
              for place, distance in ranking.ranked] if ranking else [

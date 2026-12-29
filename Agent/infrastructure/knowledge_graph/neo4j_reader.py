@@ -7,6 +7,14 @@ model and opens/closes its driver per call so the dev server owns no singleton.
 
 from __future__ import annotations
 
+from Agent.knowledge.ingestion.catalog_snapshot import read_catalog
+
+PROJECT_QUERIES = frozenset({
+    "project_dynasties", "related", "inheritors", "lineage",
+    "recognitions", "people", "organizations", "places",
+})
+
+
 class GraphReadError(RuntimeError):
     """Graph unavailable or malformed query input (safe public message only)."""
 
@@ -43,34 +51,59 @@ _QUERIES = {
         ORDER BY h2.name LIMIT $limit
     """,
     "related_region": """
-        MATCH (h1:Heritage {id: $heritage_id})-[:LOCATED_AT]->(r:Region)<-[:LOCATED_AT]-(h2:Heritage)
+        MATCH (h1:Heritage {id: $heritage_id}), (h2:Heritage)
         WHERE h1 <> h2 AND coalesce(h2.delisted, false) = false
+          AND (any(city IN h1.cities WHERE city IN h2.cities) OR
+               EXISTS { MATCH (h1)-[:LOCATED_AT]->(:Region)<-[:LOCATED_AT]-(h2) })
         RETURN DISTINCT h2.id AS id, h2.name AS name, h2.category AS category,
                h2.region AS region, h2.level AS level
         ORDER BY h2.name LIMIT $limit
     """,
     "related_level": """
         MATCH (h1:Heritage {id: $heritage_id})-[:HAS_LEVEL]->(l:Level)<-[:HAS_LEVEL]-(h2:Heritage)
-        WHERE h1 <> h2 AND l.name = h1.level AND l.name = h2.level
-          AND coalesce(h2.delisted, false) = false
-        RETURN DISTINCT h2.id AS id, h2.name AS name, h2.category AS category,
-               h2.region AS region, h2.level AS level
+        WHERE h1 <> h2 AND coalesce(h2.delisted, false) = false
+        RETURN h2.id AS id, h2.name AS name, h2.category AS category,
+               h2.region AS region, h2.level AS level, collect(DISTINCT l.name) AS common_levels
         ORDER BY h2.name LIMIT $limit
     """,
     "region": """
-        MATCH (h:Heritage)-[:LOCATED_AT]->(r:Region)-[:PART_OF*0..2]->(parent:Region)
-        WHERE (r.name CONTAINS $subject OR parent.name CONTAINS $subject)
+        MATCH (h:Heritage)
+        WHERE (h.region CONTAINS $subject OR any(v IN h.region_names WHERE v CONTAINS $subject))
           AND coalesce(h.delisted, false) = false
         RETURN DISTINCT h.id AS id, h.name AS name, h.category AS category,
                h.level AS level, h.region AS region
         ORDER BY h.name LIMIT $limit
     """,
     "inheritors": """
-        MATCH (h:Heritage {id: $heritage_id})-[:HAS_INHERITOR]->(p:Inheritor)
+        MATCH (h:Heritage {id: $heritage_id})-[d:HAS_INHERITOR]->(p:Person)
         WHERE coalesce(h.delisted, false) = false
-        RETURN p.name AS name, p.level AS level, p.birth_year AS birth_year,
-               p.bio AS biography
+        RETURN p.name AS name, d.level AS level, d.batch AS batch,
+               d.number AS number, d.recognition_id AS recognition_id, p.bio AS biography
         ORDER BY p.name LIMIT $limit
+    """,
+    "recognitions": """
+        MATCH (h:Heritage {id:$heritage_id})-[:LISTED_AS]->(r:Recognition)
+        RETURN r.id AS recognition_id, r.name AS name, r.level AS level, r.year AS year, r.batch AS batch,
+               r.number AS number, r.entry_type AS entry_type, r.list_name AS list_name, r.category AS category,
+               r.applicants AS applicants, r.protection_units_at_source AS protection_units,
+               r.protection_pairs AS protection_pairs
+        ORDER BY r.year, r.key LIMIT $limit
+    """,
+    "people": """
+        MATCH (h:Heritage {id:$heritage_id})-[r:INVOLVES]->(p:Person)
+        RETURN p.name AS name, r.role AS role, p.bio AS biography
+        ORDER BY p.name, p.key LIMIT $limit
+    """,
+    "organizations": """
+        MATCH (h:Heritage {id:$heritage_id})-[r:HAS_ORGANIZATION]->(o:Organization)
+        RETURN o.name AS name, r.role AS role, r.description AS description
+        ORDER BY o.name, o.key LIMIT $limit
+    """,
+    "places": """
+        MATCH (h:Heritage {id:$heritage_id})-[r:HAS_PLACE]->(p:Place)
+        RETURN p.name AS name, r.kind AS kind, r.address AS address,
+               r.visit_status AS visit_status, r.navigation AS navigation
+        ORDER BY p.name, p.key LIMIT $limit
     """,
     "lineage": """
         MATCH (h:Heritage {id: $heritage_id})-[:HAS_INHERITOR]->(p:Inheritor)
@@ -87,7 +120,7 @@ class Neo4jHeritageGraphReader:
     """Execute a fixed, parameterized, read-only heritage graph query."""
 
     def __init__(self, *, uri: str, username: str, password: str,
-                 driver_factory=None) -> None:
+                 driver_factory=None, catalog_path=None) -> None:
         if not all(isinstance(v, str) and v.strip() for v in (uri, username, password)):
             raise ValueError("Neo4j 配置不完整")
         self._uri = uri.strip()
@@ -96,6 +129,7 @@ class Neo4jHeritageGraphReader:
         # Keep canonical server import/startup independent of the optional
         # Neo4j driver; it is imported only when a configured graph is queried.
         self._driver_factory = driver_factory
+        self._catalog_path = catalog_path
 
     def query(self, *, mode: str, subject: str = "", heritage_id: int | None = None,
               relation: str = "", limit: int = 10) -> list[dict]:
@@ -112,7 +146,7 @@ class Neo4jHeritageGraphReader:
             raise ValueError("返回条数必须在 1 到 20 之间")
         if mode in {"dynasty", "region"} and (not subject or len(subject) > 100):
             raise ValueError("查询条件无效")
-        if mode in {"project_dynasties", "related", "inheritors", "lineage"} and (
+        if mode in PROJECT_QUERIES and (
             isinstance(heritage_id, bool) or not isinstance(heritage_id, int)
             or heritage_id <= 0
         ):
@@ -120,7 +154,7 @@ class Neo4jHeritageGraphReader:
         params = {"limit": limit}
         if mode in {"dynasty", "region"}:
             params["subject"] = subject.strip()
-        if mode in {"project_dynasties", "related", "inheritors", "lineage"}:
+        if mode in PROJECT_QUERIES:
             params["heritage_id"] = heritage_id
         return self._read(query, params)
 
@@ -145,9 +179,11 @@ class Neo4jHeritageGraphReader:
         return self._read(f"""
             MATCH (h:Heritage)
             WHERE ($ids IS NULL OR h.id IN $ids)
-              AND ($name IS NULL OR h.name CONTAINS $name)
+              AND ($name IS NULL OR h.name CONTAINS $name OR any(v IN h.aliases WHERE v CONTAINS $name))
               AND ($category IS NULL OR h.category CONTAINS $category)
-              AND ($region IS NULL OR h.region CONTAINS $region)
+              AND ($region IS NULL OR h.region CONTAINS $region
+                   OR any(v IN h.region_names WHERE v CONTAINS $region)
+                   OR any(city IN split($region, '、') WHERE city IN h.cities))
               {delisted_filter}RETURN properties(h) AS project ORDER BY h.id LIMIT $limit
         """, {"ids": ids, "name": name, "category": category,
               "region": region, "limit": limit})
@@ -172,9 +208,24 @@ class Neo4jHeritageGraphReader:
                 self._uri, auth=(self._username, self._password),
             )
             with driver.session(default_access_mode=READ_ACCESS) as session:
-                records = session.execute_read(
-                    lambda tx: list(tx.run(query, **params))
-                )
+                expected = read_catalog(self._catalog_path)["digest"] if self._catalog_path else None
+
+                def check_release(tx):
+                    if expected:
+                        row = tx.run("MATCH (m:CatalogRelease {key:'published'}) RETURN m.digest AS digest").single()
+                        if not row or row["digest"] != expected:
+                            raise GraphReadError("图谱和发布目录不一致")
+
+                def query_at_release(tx):
+                    # 两次读之间可能发生并发发布，消费完记录后再确认一次。
+                    check_release(tx)
+                    records = list(tx.run(query, **params))
+                    check_release(tx)
+                    return records
+
+                records = session.execute_read(query_at_release)
+                if expected and read_catalog(self._catalog_path)["digest"] != expected:
+                    raise GraphReadError("目录已变更")
             return [dict(record) for record in records]
         except Exception as exc:
             raise GraphReadError("知识图谱暂时无法查询") from exc
@@ -190,7 +241,9 @@ def load_graph_reader(env: dict[str, str]) -> Neo4jHeritageGraphReader | None:
         return None
     if len(configured) != len(names):
         raise ValueError("Neo4j 图谱配置必须三项同时提供")
+    if not (env.get("AGENT_CATALOG_SNAPSHOT") or "").strip():
+        raise ValueError("启用图谱时须配置 AGENT_CATALOG_SNAPSHOT")
     return Neo4jHeritageGraphReader(
         uri=values["NEO4J_URI"], username=values["NEO4J_USER"],
-        password=values["NEO4J_PASSWORD"],
+        password=values["NEO4J_PASSWORD"], catalog_path=env.get("AGENT_CATALOG_SNAPSHOT"),
     )

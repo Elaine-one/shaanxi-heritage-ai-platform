@@ -108,7 +108,8 @@ class TestLoadDevTravelGeneration:
 class TestDevHeritageReadToolsWiring:
     """线上仅装配知识工具；MySQL 业务源凭据不参与装配。"""
 
-    _FULL = {"NEO4J_URI": "bolt://test", "NEO4J_USER": "reader", "NEO4J_PASSWORD": "test-only"}
+    _FULL = {"NEO4J_URI": "bolt://test", "NEO4J_USER": "reader", "NEO4J_PASSWORD": "test-only",
+             "AGENT_CATALOG_SNAPSHOT": "fixture.json"}
 
     def test_absent_graph_means_capability_absent(self):
         assert load_graph_reader({}) is None

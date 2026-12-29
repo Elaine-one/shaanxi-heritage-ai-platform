@@ -82,7 +82,7 @@
 
   `AGENT_KB_PERSIST_DIR`、`AGENT_KB_COLLECTION`（本地开发可用 `AGENT_DEV_*` 三键）
 
-- **Neo4j**　非遗项目、地区、批次、类别、传承人及师承关系。由 `sync_heritage_graph` 从业务库只读同步。在线查询只读且排除 `delisted` 节点。
+- **Neo4j**　由 `sync_heritage_graph` 从 Django 公开目录快照发布项目、名录认定、地域、人物、机构、场所与资讯关联。在线查询只读，校验发布摘要。
 
   `NEO4J_URI`、`NEO4J_USER`、`NEO4J_PASSWORD`
 

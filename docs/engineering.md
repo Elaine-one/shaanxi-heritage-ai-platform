@@ -67,21 +67,9 @@ Compose 通过 Nginx 转发请求。独立开发时，访客网站由 Django 提
 
   诊断网页搜索请求/响应边界。依赖 httpx 与 Agent 环境。
 
-- `scripts/extract_and_import_inheritors.py`
+- `backend/manage.py import_catalog`、`export_catalog` 与 `catalog_backup`
 
-  从本地数据包提取传承人并导入 Neo4j。依赖本地 `data/` 与 Agent 环境。
-
-- `scripts/llm_verify_inheritors.py`
-
-  用模型补全传承人提取，人工审核后导入。依赖 Agent 模型配置与本地数据。
-
-- `scripts/match_dynasties.py`
-
-  朝代规则初筛与模型复核，写入 Neo4j。依赖 Agent 环境与本地数据。
-
-- `scripts/test_inheritor_parser.py`
-
-  人工验证传承人正则解析器。本地数据辅助，不在 pytest 默认范围内。
+  分别用于导入业务资料、导出已发布内容和备份恢复。参数见各命令的 `--help`，实体与查询规则见[业务目录与数据关系](data-design.md)。
 
 [知识维护指南](../Agent/docs/features/knowledge.md#维护命令配置)介绍语料与图谱的独立权限、预览、写入和恢复流程。
 

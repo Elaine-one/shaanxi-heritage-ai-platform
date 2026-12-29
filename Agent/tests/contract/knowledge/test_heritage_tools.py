@@ -113,6 +113,10 @@ class TestQueryNearby:
         assert all(item["distance_km"] is None for item in result["items"])
         assert "heritage-9" not in [item["heritage_id"] for item in result["items"]]
 
+    def test_region_candidates_never_pass_a_requested_radius(self):
+        result = _call(_Graph(), "nearby", heritage_id="heritage-9", max_distance_km=10)
+        assert not result["distance_available"] and result["items"] == []
+
     def test_seed_not_found_is_honest_empty(self):
         assert _call(_Graph(), "nearby", name="查无此项目")["count"] == 0
 

@@ -3,12 +3,11 @@
 
 | 模块 | 用途 |
 |---|---|
-| ``sync_heritage_graph`` | 从 heritage_db 同步派生图谱（源指纹一致即跳过；``--force`` 重放） |
+| ``sync_heritage_graph`` | 从公开目录快照发布派生图谱（源指纹一致即跳过；``--force`` 重放） |
 | ``prune_graph_legacy_user_nodes`` | 删除旧系统遗留在图谱里的用户侧节点（User / Preference） |
-| ``prune_graph_stale_near_relations`` | 删除已不成立的 NEAR 邻近关系 |
+| ``prune_graph_stale_near_relations`` | 旧入口已停用，文化地图参考点不生成 NEAR 关系 |
 | ``sync_heritage_corpus`` | 知识语料索引的查看 / 同步 / 重建 / 下架 |
 | ``audit_runtime_lifecycle`` | 只读审计 Run/Checkpoint/报告生命周期异常；显式 ``--compact-checkpoint --apply`` 压实 checkpoint.db |
-| ``base_data_pack`` | 基础数据包的查看/校验/构建/导入等维护子命令 |
 | ``index_provenance`` | 只读输出已发布索引的溯源 JSON |
 | ``download_model`` | 下载本地嵌入模型 |
 

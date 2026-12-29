@@ -1,20 +1,8 @@
-"""Operator-only graph import, schema upkeep and bounded residue reconciliation.
+"""Publish an isolated graph from the Django catalog snapshot.
 
-Default operation previews source changes; --apply upserts public facts
-(additive MERGE/SET only). Separate reconcile actions each preview first and
-only remove import-owned derived residue, preserving manual/history/verified
-links and all nodes:
-
-- ``--reconcile-current``  失效的类别/级别/批次标量关系；
-- ``--reconcile-origins``  无审核来源的 ORIGINATED_IN（文本词面推断的遗留）；
-- ``--reconcile-delisted`` 源中已消失项目的 delisted 标记与派生关系清理；
-- ``--reconcile-near``     源坐标下不再成立的导入管理 NEAR 边；
-- ``--reconcile-orphans``  无关系且导入管理的派生节点；
-- ``--ensure-schema``      幂等约束/索引 DDL（只加不删）。
-
-除 --ensure-schema（纯增量 DDL）外，其余 --apply 均要求 ``--confirm-target``
-与 NEO4J_URI 完全一致，避免改写共享图谱，且必须先成功保存
-预览日志。Every mutation is logged.
+Dry run by default. An explicit target confirmation and a saved preview
+are required before a transactional replacement of catalog-owned data.
+Historical graph audit actions cannot run against a catalog deployment.
 """
 
 from __future__ import annotations
@@ -27,7 +15,7 @@ from pathlib import Path
 from Agent.observability.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
-from Agent.infrastructure.knowledge_graph.mysql_sync_source import MySqlHeritageGraphSource
+from Agent.infrastructure.knowledge_graph.catalog_graph import project_catalog, publish_graph
 from Agent.infrastructure.knowledge_graph.near_reader import (
     delete_near_relation,
     read_imported_near_relations,
@@ -35,12 +23,10 @@ from Agent.infrastructure.knowledge_graph.near_reader import (
 from Agent.infrastructure.knowledge_graph.near_relations import (
     iter_near_pairs,
     plan_prune,
-    source_fingerprint,
 )
 from Agent.infrastructure.knowledge_graph.schema_constraints import ensure_schema, preview_schema
 from Agent.infrastructure.knowledge_graph.sync_service import HeritageGraphSynchronizer
-from Agent.infrastructure.knowledge_graph.sync_state import GraphSyncState
-from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
+from Agent.knowledge.ingestion.catalog_snapshot import read_catalog
 
 COMMAND = "sync-heritage-graph"
 
@@ -59,27 +45,23 @@ def ensure_confirmed_target(env: dict[str, str], confirm_target: str | None) -> 
         raise ValueError("清理写入需 --confirm-target 与 NEO4J_URI 完全一致（防误伤共享图谱）")
 
 
-async def _read_source_rows(env: dict[str, str]) -> tuple[dict, ...]:
-    source = MySqlHeritageGraphSource(**read_ro_db_config(env))
-    return await source.read_all()
-
-
-def _read_state(env: dict[str, str]) -> tuple[str | None, bool]:
-    """读取图谱里已记录的源指纹；``(指纹, 是否读到)``。
-
-    元节点缺失（首次同步或图谱被重建）返回 ``(None, True)``；Neo4j 不可达
-    返回 ``(None, False)``——dry-run 不得因为图谱不可达而失败。
-    """
-    try:
+def _publish_catalog(env, apply, force, log_dir, confirm_target):
+    data = read_catalog(env.get("AGENT_CATALOG_SNAPSHOT"))
+    projection = project_catalog(data)
+    payload = {"digest": data["digest"], "source_rows": len(data["projects"]),
+               **projection.counts, "applied": False}
+    if apply:
+        ensure_confirmed_target(env, confirm_target)
+        if record_ops_run(COMMAND, payload, directory=log_dir) is None:
+            raise ValueError("无法保存图谱变更预览，拒绝写入")
         driver = create_local_neo4j_driver(env)
-    except Exception:
-        return None, False
-    try:
-        return GraphSyncState(driver).read().data_hash, True
-    except Exception:
-        return None, False
-    finally:
-        driver.close()
+        try:
+            payload["applied"] = publish_graph(
+                driver, data, projection, catalog_path=env.get("AGENT_CATALOG_SNAPSHOT"), force=force,
+            )
+        finally:
+            driver.close()
+    return _finish(payload, log_dir)
 
 
 def _finish(payload: dict, log_dir: Path | None) -> int:
@@ -231,40 +213,31 @@ async def _run(apply: bool, force: bool, log_dir: Path | None, *,
                reconcile_current=False, ensure_schema_flag=False,
                reconcile_origins=False, reconcile_delisted=False,
                reconcile_near=False, reconcile_orphans=False,
-               confirm_target: str | None = None) -> int:
+               confirm_target: str | None = None,
+               audit_rows: tuple[dict, ...] | None = None) -> int:
     env = load_local_dev_environment(maintenance=True)
+    if not any((reconcile_current, reconcile_near, ensure_schema_flag, reconcile_origins,
+                reconcile_delisted, reconcile_orphans)):
+        return _publish_catalog(env, apply, force, log_dir, confirm_target)
+    if env.get("AGENT_CATALOG_SNAPSHOT"):
+        raise ValueError("目录图谱由快照整体发布，不支持旧图谱清理操作")
     if ensure_schema_flag:
         return _run_ensure_schema(env, apply, log_dir)
     if reconcile_origins:
         return _run_reconcile_origins(env, apply, log_dir, confirm_target)
     if reconcile_orphans:
         return _run_reconcile_orphans(env, apply, log_dir, confirm_target)
+    # 旧图谱的有源对账只接受显式提供的只读快照，绝不连接业务表。
+    if audit_rows is None:
+        raise ValueError("对账必须显式提供已隔离的审计行")
+    rows = audit_rows
     if reconcile_near:
-        rows = await _read_source_rows(env)
         return _run_reconcile_near(env, rows, apply, log_dir, confirm_target)
     if reconcile_delisted:
-        rows = await _read_source_rows(env)
         return _run_reconcile_delisted(env, rows, apply, log_dir, confirm_target)
-
-    rows = await _read_source_rows(env)
     if not rows:
-        payload = {"source_rows": 0, "applied": False, "action": "skip"}
-        record_ops_run(COMMAND, payload, directory=log_dir)
-        print(json.dumps(payload, ensure_ascii=False))
-        return 0
-
-    fingerprint = source_fingerprint(rows)
-    near_pair_count = len(iter_near_pairs(rows))
-    stored, state_readable = _read_state(env)
-    action = decide_sync(stored, fingerprint, force=force)
-    unchanged = action == "skip"
-    base = {
-        "source_rows": len(rows),
-        "source_fingerprint": fingerprint[:12],
-        "near_pairs": near_pair_count,
-        "stored_fingerprint": stored[:12] if stored else None,
-    }
-
+        return _finish({"source_rows": 0, "applied": False, "action": "skip"}, log_dir)
+    base = {"source_rows": len(rows)}
     if reconcile_current:
         driver = create_local_neo4j_driver(env)
         try:
@@ -285,72 +258,21 @@ async def _run(apply: bool, force: bool, log_dir: Path | None, *,
         finally:
             driver.close()
 
-    if not apply:
-        payload = {
-            **base,
-            "action": action,
-            "applied": False,
-            "state_readable": state_readable,
-            "message": "只读预览；添加 --apply 才会写入 Neo4j",
-        }
-        record_ops_run(COMMAND, payload, directory=log_dir)
-        print(json.dumps(payload, ensure_ascii=False))
-        return 0
-
-    driver = create_local_neo4j_driver(env)
-    try:
-        if unchanged:
-            payload = {**base, "action": "skip", "applied": False,
-                       "reason": "源事实指纹未变，跳过同步"}
-        else:
-            summary = HeritageGraphSynchronizer(driver).sync(rows)
-            state_write_failed = False
-            if not summary.failed_heritage_ids and not summary.failed_operations:
-                try:
-                    GraphSyncState(driver).write(data_hash=fingerprint, row_count=len(rows))
-                except Exception:
-                    state_write_failed = True
-            payload = {**base, "action": "sync", "applied": True,
-                       "state_write_failed": state_write_failed, **summary.__dict__}
-    finally:
-        driver.close()
-
-    return _finish(payload, log_dir)
-
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="从 heritage_db 显式同步派生 Neo4j 图谱")
+    parser = argparse.ArgumentParser(description="从 Django 公开快照发布独立 Neo4j 图谱")
     parser.add_argument("--apply", action="store_true",
-                        help="执行所选写入动作；未提供时只预览，不清空图谱")
+                        help="替换专用数据库的目录图谱，未提供时只预览")
     parser.add_argument("--force", action="store_true",
-                        help="忽略指纹一致判定，强制重放 upsert")
+                        help="忽略指纹一致判定，强制重新发布快照")
     parser.add_argument("--confirm-target", default=None,
-                        help="清理写入保护：逐字复述 NEO4J_URI 后才允许清理类 --apply")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--reconcile-current", action="store_true",
-                       help="预览或清理导入项目中已失效的类别/级别/批次关系；保留人工与历史关系")
-    group.add_argument("--ensure-schema", action="store_true",
-                       help="预览或创建幂等约束/索引（只加不删）")
-    group.add_argument("--reconcile-origins", action="store_true",
-                       help="预览或清理无审核来源的 ORIGINATED_IN；人工与已审核关系保留")
-    group.add_argument("--reconcile-delisted", action="store_true",
-                       help="预览或标记源中已消失项目为 delisted 并清理其导入派生关系；不删节点")
-    group.add_argument("--reconcile-near", action="store_true",
-                       help="预览或删除源坐标下不再成立的导入管理 NEAR 边（精确端点）")
-    group.add_argument("--reconcile-orphans", action="store_true",
-                       help="预览或删除无关系且导入管理的派生节点；不删有关系的节点")
+                        help="写入时须逐字复述 NEO4J_URI")
     parser.add_argument("--log-dir", default=None,
                         help="运维日志目录（默认 Agent/logs/ops）")
     args = parser.parse_args(argv)
     try:
         return asyncio.run(_run(args.apply, args.force,
                                 Path(args.log_dir) if args.log_dir else None,
-                                reconcile_current=args.reconcile_current,
-                                ensure_schema_flag=args.ensure_schema,
-                                reconcile_origins=args.reconcile_origins,
-                                reconcile_delisted=args.reconcile_delisted,
-                                reconcile_near=args.reconcile_near,
-                                reconcile_orphans=args.reconcile_orphans,
                                 confirm_target=args.confirm_target))
     except Exception as exc:
         print(f"图谱同步未完成：{type(exc).__name__}")

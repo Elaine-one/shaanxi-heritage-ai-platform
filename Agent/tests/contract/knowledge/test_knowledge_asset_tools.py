@@ -246,7 +246,7 @@ def test_graph_sync_writer_has_no_legacy_graph_facade_dependency():
     assert "Agent.infrastructure.local_environment" in command_source
 
 
-def test_legacy_maintenance_scripts_use_new_pure_text_extractors():
+def test_catalog_graph_publisher_does_not_depend_on_text_extraction():
     from pathlib import Path
     from Agent.infrastructure.knowledge_graph.sync_service import (
         build_dynasty_verify_prompt, match_dynasties, parse_inheritors,
@@ -262,16 +262,11 @@ def test_legacy_maintenance_scripts_use_new_pure_text_extractors():
     assert "【历史渊源文本】" in build_dynasty_verify_prompt("唐代", {"唐"})
 
     root = Path(__file__).resolve().parents[4]
-    dynasty_script = (root / "scripts" / "match_dynasties.py").read_text(encoding="utf-8")
-    inheritor_script = (root / "scripts" / "llm_verify_inheritors.py").read_text(encoding="utf-8")
-    preview_script = (root / "scripts" / "extract_and_import_inheritors.py").read_text(encoding="utf-8")
-    assert "memory.knowledge_graph.dynasty" not in dynasty_script
-    assert "memory.knowledge_graph.inheritor" not in inheritor_script
-    assert "kg.parse_inheritors_from_text" not in preview_script
-    assert "models.llm_factory" not in dynasty_script + inheritor_script
-    assert "sync_verified_dynasties" in dynasty_script
-    assert "upsert_inheritor_people" in inheritor_script
-    assert "sync_inheritors" in preview_script
+    entry = (root / "Agent/scripts/sync_heritage_graph.py").read_text(encoding="utf-8")
+    assert "read_catalog(" in entry and "publish_graph(" in entry
+    assert "MySqlHeritageGraphSource" not in entry
+    assert "heritage_corrected.json" not in entry
+    assert not (root / "Agent/scripts/base_data_pack.py").exists()
 
 
 def test_graph_maintenance_writer_upserts_reviewed_inheritors_and_dynasties():
@@ -323,7 +318,10 @@ def test_graph_tool_configuration_is_all_or_none():
     assert load_graph_reader({}) is None
     with pytest.raises(ValueError, match="必须三项同时提供"):
         load_graph_reader({"NEO4J_URI": "bolt://graph"})
+    with pytest.raises(ValueError, match="AGENT_CATALOG_SNAPSHOT"):
+        load_graph_reader({"NEO4J_URI": "bolt://graph", "NEO4J_USER": "readonly", "NEO4J_PASSWORD": "test"})
     bundle = _load_dev_graph_read_tools({
+        "AGENT_CATALOG_SNAPSHOT": "fixture.json",
         "NEO4J_URI": "bolt://graph", "NEO4J_USER": "readonly",
         "NEO4J_PASSWORD": "secret",
     })

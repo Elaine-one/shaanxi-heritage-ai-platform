@@ -1,94 +1,11 @@
-# -*- coding: utf-8 -*-
-"""显式运维命令：删除图谱里**已不成立**的 NEAR 邻近关系。
+"""旧邻近关系清理入口已停用。文化分布参考点不能推导项目距离。"""
 
-背景：``sync_heritage_graph`` 只 upsert（MERGE/SET），从不删除。当一个非遗
-项目从 heritage_db 消失、或坐标移动导致原本邻近的一对超出 100 km 时，
-旧边会残留成"旧版本冗余"。本命令把期望集合（按当前源坐标确定性重算）
-与图谱中**导入管理**的现有边对比，**只删**期望集合之外的边，逐条按精确
-端点对删除；人工 NEAR 边不进入预览与删除范围。
-
-- dry-run 默认；``--apply`` 才删；
-- 只处理 ``(:Heritage)-[:NEAR]->(:Heritage)``；不触碰任何节点、也不触碰
-  其它关系类型；
-- 距离值不一致（但端点对仍成立）的边**不在此处删**——它们由
-  ``sync_heritage_graph --apply`` 的 MERGE SET 刷新，命令只报告数量。
-"""
-
-from __future__ import annotations
-
-import argparse
-import asyncio
-import json
-from pathlib import Path
-
-from Agent.observability.ops_log import record_ops_run
-from Agent.infrastructure.local_environment import load_local_dev_environment
-from Agent.infrastructure.knowledge_graph import create_local_neo4j_driver
-from Agent.infrastructure.knowledge_graph.mysql_sync_source import MySqlHeritageGraphSource
-from Agent.infrastructure.knowledge_graph.near_reader import (
-    delete_near_relation,
-    read_imported_near_relations,
-)
-from Agent.infrastructure.knowledge_graph.near_relations import iter_near_pairs, plan_prune
-from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
-
-COMMAND = "prune-stale-near-relations"
-
-
-async def _run(apply: bool, log_dir: Path | None) -> int:
-    env = load_local_dev_environment(maintenance=True)
-    source = MySqlHeritageGraphSource(**read_ro_db_config(env))
-    rows = await source.read_all()
-    expected = {(pair.from_id, pair.to_id): pair.distance_km for pair in iter_near_pairs(rows)}
-
-    driver = create_local_neo4j_driver(env)
-    try:
-        actual = read_imported_near_relations(driver)
-        stale, missing, mismatched = plan_prune(expected, actual)
-        base = {
-            "source_rows": len(rows),
-            "expected_near": len(expected),
-            "actual_near": len(actual),
-            "stale_near": len(stale),
-            "missing_near": len(missing),
-            "distance_mismatch": len(mismatched),
-            "stale_sample": [f"{a}->{b}" for a, b in stale[:5]],
-        }
-        if not apply:
-            payload = {
-                **base, "applied": False,
-                "message": "只读预览；添加 --apply 才会删除失效 NEAR 边"
-                           "（missing/距离不一致的边由 sync 补齐与刷新）",
-            }
-            record_ops_run(COMMAND, payload, directory=log_dir)
-            print(json.dumps(payload, ensure_ascii=False))
-            return 0
-
-        deleted = sum(1 for pair in stale if delete_near_relation(driver, *pair))
-        payload = {**base, "applied": True, "deleted": deleted,
-                   "undeleted": len(stale) - deleted}
-    finally:
-        driver.close()
-
-    record_ops_run(COMMAND, payload, directory=log_dir)
-    print(json.dumps(payload, ensure_ascii=False))
-    return 0 if payload.get("undeleted", 0) == 0 else 1
+from Agent.infrastructure.knowledge_graph.near_relations import plan_prune as plan_prune
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(
-        description="删除图谱中已不成立的 NEAR 邻近关系（按当前源坐标重算对比）"
-    )
-    parser.add_argument("--apply", action="store_true",
-                        help="执行删除；只删期望集合之外的 NEAR 边")
-    parser.add_argument("--log-dir", default=None,
-                        help="运维日志目录（默认 Agent/logs/ops）")
-    args = parser.parse_args(argv)
-    try:
-        return asyncio.run(_run(args.apply, Path(args.log_dir) if args.log_dir else None))
-    except Exception as exc:
-        print(f"NEAR 边清理未完成：{type(exc).__name__}")
-        return 1
+    print("当前图谱不生成 NEAR 关系。请用 sync_heritage_graph 预览并发布专用目录图谱。")
+    return 1
 
 
 if __name__ == "__main__":

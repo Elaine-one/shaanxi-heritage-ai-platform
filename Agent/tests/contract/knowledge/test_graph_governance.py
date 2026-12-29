@@ -516,15 +516,10 @@ class TestNearReconciliation:
 def _install_cli(monkeypatch, driver, rows=None, uri="bolt://isolated:7687"):
     state = {"rows": rows if rows is not None else [{"id": 1, "name": "合成项目"}]}
 
-    class Source:
-        def __init__(self, **kwargs): pass
-        async def read_all(self): return tuple(state["rows"])
-
     monkeypatch.setattr(command, "load_local_dev_environment", lambda **kwargs: {"NEO4J_URI": uri})
-    monkeypatch.setattr(command, "read_ro_db_config", lambda env: {})
-    monkeypatch.setattr(command, "MySqlHeritageGraphSource", Source)
+    from functools import partial
+    monkeypatch.setattr(command, "_run", partial(command._run, audit_rows=tuple(state["rows"])))
     monkeypatch.setattr(command, "create_local_neo4j_driver", lambda env: driver)
-    monkeypatch.setattr(command, "_read_state", lambda env: (None, True))
     return driver
 
 

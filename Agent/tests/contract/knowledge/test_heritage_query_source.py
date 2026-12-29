@@ -122,6 +122,29 @@ class TestRowMapping:
 
 
 class TestFailClosed:
+    def test_concurrent_graph_release_discards_results(self, monkeypatch):
+        from types import SimpleNamespace
+        from Agent.infrastructure.knowledge_graph import neo4j_reader
+
+        class SwitchingDriver(_Driver):
+            digest = "old"
+
+            def run(self, query, **params):
+                if "CatalogRelease" in query:
+                    return SimpleNamespace(single=lambda: {"digest": self.digest})
+                self.digest = "new"
+                return [_row()]
+
+        driver = SwitchingDriver()
+        monkeypatch.setattr(neo4j_reader, "read_catalog", lambda _: {"digest": "old"})
+        graph = Neo4jHeritageGraphReader(
+            uri="bolt://test", username="reader", password="test-secret",
+            catalog_path="test", driver_factory=lambda *args, **kwargs: driver,
+        )
+        with pytest.raises(GraphReadError):
+            graph.read_projects()
+        assert driver.closed
+
     def test_column_drift_is_not_mapped_to_wrong_fields(self):
         with pytest.raises(GraphReadError, match="结构"):
             asyncio.run(_source(_Driver([{"wrong": _row()}])).query_profiles(HeritageQuerySpec(region="延安")))
@@ -146,6 +169,11 @@ def test_related_queries_exclude_contradicted_scalar_relations(relation, facet):
     graph = _source(driver)._graph
     graph.query(mode="related", heritage_id=11, relation=relation)
     query, params = driver.calls[0]
-    assert f"= h1.{facet}" in query and f"= h2.{facet}" in query
+    if relation == "level":
+        # 项目最高级别可能不同，但同为省级认定项目，必须给出实际交集。
+        assert "collect(DISTINCT l.name) AS common_levels" in query
+        assert "l.name = h1.level" not in query and "l.name = h2.level" not in query
+    else:
+        assert f"= h1.{facet}" in query and f"= h2.{facet}" in query
     assert "h1 <> h2" in query
     assert params["heritage_id"] == 11
