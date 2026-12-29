@@ -3,6 +3,7 @@ import logging
 
 from Agent.domain.planning_draft.planning import budget_value_is_unspecified
 from Agent.runtime.execution.task_policy import TaskContract
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
 
 _LOG = logging.getLogger(__name__)
 from Agent.domain.itinerary.activity_plan import DELIVERY_GAP_LABELS
@@ -30,6 +31,60 @@ REPORT_STAGE_TOOLS = (
     "search_heritage_knowledge", "load_skill", "search_tools",
     "fetch_webpage", "read_execution_history", "ask_user",
 )
+
+
+#: 截断时需要完整的是一次工具调用，参数范围由当前冻结的目标决定。
+REPORT_TRUNCATION_DECLARATIONS = {
+    "truncation_save_tool": "save_travel_report",
+    "truncation_tool_note": (
+        "报告尚未保存时最终须以完整 save_travel_report 调用落库。"),
+    "truncation_note": (
+        "上一条响应在准备调用 save_travel_report 时因单步输出上限"
+        "被截断，工具未执行、报告未保存。请不要重复已输出的内容；"
+        "按本次任务绑定的范围压缩待提交内容，保留关键事实与风险，"
+        "删去重复铺陈，然后在单步内重新完整调用 "
+        "save_travel_report。"),
+    "truncation_resume_note": (
+        "上一条报告回复因长度上限未写完。请不要重复已经输出的内容，"
+        "从中断处继续前先压缩后续篇幅；报告尚未保存，最终须以完整 "
+        "save_travel_report 调用落库。"),
+}
+
+#: 墙钟收尾文案（原内核硬编码文案迁为任务声明，逐字一致；消费方
+#: notes._wall_clock_gate_note 非保存态分支优先取本声明）。
+REPORT_WALL_CLOCK_NOTE = (
+    "这次攻略处理到时间上限前剩余时间不足，已停止继续调用模型；"
+    "攻略是否已保存以攻略卡的实际状态为准。"
+    "如还有未完成事项，可回复「继续」接着处理。")
+
+
+def _finalization_instruction(*, allowed_tools, local_edit: bool | None) -> str:
+    """目标尚未形成时先绑定，避免提前指定全文或局部提交。
+
+    阶段感知：阶段禁改稿（工具面不含编辑工具）时不能教模型改稿；保存
+    形态按局部编辑声明区分（edit_sections 任务禁止传 content）。
+    """
+    # 与内核既有口径一致：空工具面 = 不限制（可改稿）；非空且不含编辑
+    # 工具 = 阶段禁改稿。
+    can_edit = not (allowed_tools and not EDIT_TOOL_NAMES.intersection(allowed_tools))
+    edit_step = (
+        "用 update_activity 逐项修正具体冲突（每次只改一处，失败按返回的 "
+        "next_step 修正一次，不重建整天、不重新研究）"
+        if can_edit else
+        "本阶段不能修改工作稿：只修正报告正文表达，"
+        "工作稿缺口如实标注并结束本次报告")
+    if local_edit is None:
+        save_step = "先用 begin_report_task 形成目标，再按绑定范围调用 save_travel_report。"
+    elif local_edit:
+        save_step = ("调用 save_travel_report 提交本次局部修改（只用新标题/edits，"
+                     "禁止传 content，不重写未指定章节）。")
+    else:
+        save_step = "调用 save_travel_report 保存完整攻略。"
+    return ("进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
+            + edit_step + "；" + save_step +
+            "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
+            "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
+            "核心缺口必须保留。")
 
 
 def _trip_facts_text(facts) -> str:
@@ -225,7 +280,11 @@ def _trip_facts_text(facts) -> str:
             rows.append(f"第{row.get('day')}天「{row.get('title')}」缺{missing}")
         parts.append(f"核心安排仍有 {gap_count} 项缺口（" + "；".join(rows) + "），"
                      "正文必须如实标注为待补齐，不要写成已可执行")
-    return " 服务端行程事实（只读，正文必须原样使用，不要自行加减或估算）：" + "；".join(parts) + "。"
+    # 统一由末尾句号收束：句内句号保留，段尾句号/分号剥掉后再以分号连接，
+    # 避免拼出「。……；」类双标点。
+    cleaned = [part.strip().rstrip("。；") for part in parts if str(part).strip()]
+    return (" 服务端行程事实（只读，正文必须原样使用，不要自行加减或估算）："
+            + "；".join(cleaned) + "。")
 
 
 class ReportTaskPolicy:
@@ -358,40 +417,36 @@ class ReportTaskPolicy:
                 purpose = (operation.get("goal") or {}).get("purpose")
                 summary = ("这次攻略还没保存：内容与核对要求已经就绪，继续完成保存即可。"
                            + _retained(operation))
+                # 唯一一段“尚未交付”注记（重绑后 operation_id 以当前有效操作
+                # 为准，不再并存“最新/本操作”两种口径）。
                 pending_instruction = (
                     f"本次报告任务尚未交付（操作 {operation['operation_id']}"
                     + (f"，用途已固定为 {purpose}" if purpose else "") +
-                    "）：读取当前工作稿，若活动或需求已修改，先用 begin_report_task 传 "
-                    "supersedes_operation_id 显式重新绑定并保持 purpose/核心目标一致；"
-                    "随后以 begin_report_task 返回的最新 operation_id 调用 save_travel_report。"
+                    "）：按本轮 export-preview 技能完成只读核对、必要补查与写作；"
+                    "活动或需求已修改时，先用 begin_report_task 传 "
+                    "supersedes_operation_id 显式重新绑定并保持 purpose/核心目标一致，"
+                    "随后调用 save_travel_report 保存（operation_id 以当前有效操作为准）。"
+                    "一次提交本轮修改，控制在单步输出上限内；细化的正文结构、查证和"
+                    "冲突处理规范以 export-preview 技能/参考规范为准。"
+                    "手册只写现场看点与出行安排，不写项目简介、历史、名录和保护资料。"
+                    "只为影响到访的缺口补查场馆或主办方公告，注明来源与查询时间；"
+                    "铁路车次与时长以 12306 为准，不能把综合公交估算当高铁车程；"
+                    "不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。"
                     "不能只在对话中宣称完成；无法落实时准确说明缺口。")
             else:
                 summary = ("这次攻略还没保存：需要继续完成生成；"
                            + _retained(operation))
-        if operation and operation.get("expected_latest_report_id"):
-            # 明确更新请求：报告阶段只能改解说；改行程事实必须先回规划链路。
-            pending_instruction += (
-                " 本次是对已保存报告的明确更新：仅改标题或文案时在 begin_report_task 指定 edit_sections，"
-                "用 edits 或新标题保存，不提交全文。报告阶段不得修改工作稿里的"
-                "价格、时间、地点、交通、活动或顺序；需要改时不要保存新版，先说明需回到"
-                "规划对话修改工作稿、等 revision 更新后再生成。")
+        # expected_latest_report_id 仅用于版本校验。局部编辑范围由冻结目标指定。
         scope = ((operation or {}).get("goal") or {}).get("edit_sections")
-        if scope and operation["status"] == "open" and operation.get("goal_state") == "formed":
+        formed_open = (operation is not None and operation["status"] == "open"
+                       and operation.get("goal_state") == "formed")
+        if scope and formed_open:
             pending_instruction = (
                 f"已绑定上一版攻略。仅修改 {', '.join(scope)}，使用本操作 {operation['operation_id']} "
                 "调用 save_travel_report 一次提交指定的新标题或 edits，不传 content，不重写其他章节。"
                 "沿用冻结的行程事实，旧文片段仅作编辑资料。需调整行程时交回规划，不在正文中改写时间。")
-        elif operation and operation["status"] == "open" and operation.get("goal_state") == "formed":
-            pending_instruction += (
-                " 本次报告任务尚未交付：按本轮 export-preview 技能完成只读核对、"
-                "必要补查与写作，并以本操作 operation_id 调用 save_travel_report 保存；"
-                "工作稿活动/需求变化时用 begin_report_task + supersedes_operation_id 重绑定并保持"
-                "purpose/core_requirements 不变。一次提交本轮修改，控制在单步输出上限内；"
-                "细化的正文结构、查证和冲突处理规范以 export-preview 技能/参考规范为准。"
-                "手册只写现场看点与出行安排，不写项目简介、历史、名录和保护资料。"
-                "只为影响到访的缺口补查场馆或主办方公告，注明来源与查询时间；"
-                "铁路车次与时长以 12306 为准，不能把综合公交估算当高铁车程；"
-                "不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。")
+        elif formed_open:
+            pending_instruction += " 用 title 和 content 提交完整攻略，需改变行程事实时先回到规划对话。"
             conflicts = (self.service.current_report_conflicts(operation)
                          if hasattr(self.service, "current_report_conflicts") else [])
             frozen_conflicts = [row for row in conflicts
@@ -424,14 +479,26 @@ class ReportTaskPolicy:
         digest = "" if scope else self._research_digest(thread_id, actor_user_id)
         if digest:
             pending_instruction += " " + digest
+        # 阶段工具面单一来源：allowed_tools 字段与收尾声明的 can_edit 判定
+        # 消费同一值（REPORT_STAGE_TOOLS），不再各写一份。
+        stage_tools = REPORT_STAGE_TOOLS
         return TaskContract(key="report",
             # 单次生成约 5–12 步；保留余量覆盖补查与一次结构修正。
             token_budget=600000, model_steps=35, tool_rounds=30,
-            allowed_tools=REPORT_STAGE_TOOLS,
+            allowed_tools=stage_tools,
             wall_seconds=900,
             reserve_tokens=64000, reserve_steps=3, reserve_seconds=90, output_tokens=16384,
             pending_instruction=pending_instruction,
             status=status, summary=summary, operation_id=operation["operation_id"] if operation else None,
+            # 任务域声明：引导抑制、截断重试族、墙钟收尾与激活注记前缀
+            # 由本策略声明，内核只消费声明。
+            guidance_mode="none",
+            retry_on_truncation=True,
+            **REPORT_TRUNCATION_DECLARATIONS,
+            finalization_instruction=_finalization_instruction(
+                allowed_tools=stage_tools, local_edit=bool(scope) if formed_open else None),
+            wall_clock_note=REPORT_WALL_CLOCK_NOTE,
+            activation_note_prefix="本次报告任务已激活：",
             input_state={**{key: operation[key] for key in (
                 "operation_id", "goal_state", "goal", "source_revision_id", "requirements_version")},
                 "result_artifact_id": operation.get("result_artifact_id")}

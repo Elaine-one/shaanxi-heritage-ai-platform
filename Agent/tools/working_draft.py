@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
+from Agent.core.contracts.tool_receipts import EDIT_RECEIPT_KEY, EditReceipt
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
     REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_compatible,
@@ -20,13 +21,19 @@ from Agent.domain.itinerary.activity_plan import (
 from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
 from Agent.domain.itinerary.place_identity import normalize_coordinate_text
 from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
+    normalize_route_transport_mode,
     route_endpoint_compatible, route_endpoint_raw_text, route_evidence_purpose,
     route_observation_usable, route_precision_issue, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.core.contracts import HarnessRuntimeError
-from Agent.runtime.tooling.tool_names import READ_WORKING_DRAFT
+from Agent.runtime.tooling.tool_names import EDIT_TOOL_BY_OPERATION, READ_WORKING_DRAFT
 from Agent.runtime.tooling.tools import AsyncTool
+from Agent.domain.planning_draft.edit_outcome import (
+    call_targets,
+    classify_failure,
+    failure_targets,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -411,7 +418,8 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
         query = row.get("query")
         if not isinstance(query, Mapping):
             continue
-        if query.get("transport_mode", "self_driving") != expected_mode:
+        if normalize_route_transport_mode(query.get("transport_mode"),
+                                          default="self_driving") != expected_mode:
             continue
         if not route_precision_issue(row, expected_origin, expected_dest):
             candidates.append((row, route_query_endpoints(row)))
@@ -431,7 +439,8 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
             continue
         matches.append(row)
         query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
-        signatures.add(json.dumps({**endpoints, "transport_mode": query.get("transport_mode")},
+        signatures.add(json.dumps({**endpoints, "transport_mode": normalize_route_transport_mode(
+            query.get("transport_mode"), default="self_driving")},
                                   sort_keys=True, ensure_ascii=False, default=str))
     if not matches or len(signatures) != 1:
         return None
@@ -575,7 +584,8 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
         recorded = {"tool_name": record["tool_name"] if record else None,
                     "origin": resolved.get("origin") or query.get("origin"),
                     "destination": resolved.get("destination") or query.get("destination"),
-                    "transport_mode": query.get("transport_mode", "self_driving")}
+                    "transport_mode": normalize_route_transport_mode(
+                        query.get("transport_mode"), default="self_driving")}
         side = route_precision_issue(record, item.origin.name, item.destination.name) if record else None
         if side:
             raise _error(ErrorCode.VALIDATION_ERROR,
@@ -679,7 +689,8 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
                 "tool_name": record.get("tool_name") if record else None,
                 "origin": resolved.get("origin") or query.get("origin"),
                 "destination": resolved.get("destination") or query.get("destination"),
-                "transport_mode": query.get("transport_mode", "self_driving"),
+                "transport_mode": normalize_route_transport_mode(
+                    query.get("transport_mode"), default="self_driving"),
             }
             expected_mode = _ROUTE_QUERY_MODE[item.mode]
             mismatch = (
@@ -979,19 +990,21 @@ def _edit_activity_id_suggestion(current, requested_id):
     return matches[0] if len(matches) == 1 else None
 
 
-def _edit_raise_activity_id_incomplete(requested_id, suggestion):
+def _edit_raise_activity_id_incomplete(requested_id, suggestion, *, batch=None):
     raise _error(
         ErrorCode.VALIDATION_ERROR,
         f"activity_id 不完整：{requested_id} 匹配到完整编号 "
         f"{suggestion['activity_id']}；请使用 read_working_draft 返回的完整 UUID",
         details={
+            **(batch or {}),
             "kind": "activity_id_incomplete",
             "requested_activity_id": requested_id,
             "candidate": suggestion,
             "next_step": (
                 "activity_id 必须使用 read_working_draft 返回的完整 UUID"
                 f"（{suggestion['activity_id']}，第 {suggestion['day_index']} 天"
-                f"「{suggestion['title']}」），不要截断。"),
+                f"「{suggestion['title']}」），不要截断。"
+                + ("本批未删除任何活动，核对后重新提交所有目标。" if batch else "")),
         })
 
 
@@ -1360,18 +1373,27 @@ def _edit_add(activities, fields, day_index, position, *, by_day,
 
 def _edit_remove(activity_ids, raw, *, by_day, current):
     """remove 批量路径：先全量定位校验再按日从后向前摘除，返回删除的 activity_id。"""
-    # 批量删除：先全量定位校验，再按日从后向前摘除（一次落稿）。
-    resolved = []
-    for requested_id in activity_ids:
-        found_day = next(
-            (d["day_index"] for d in raw["days"] for item in d["items"]
-             if item["activity_id"] == requested_id), None)
-        if found_day is None:
-            suggestion = _edit_activity_id_suggestion(current, requested_id)
-            if suggestion:
-                _edit_raise_activity_id_incomplete(requested_id, suggestion)
-            raise ValueError("目标活动不存在")
-        resolved.append((found_day, requested_id))
+    locations = {item["activity_id"]: day["day_index"]
+                 for day in raw["days"] for item in day["items"]}
+    resolved = [(locations[aid], aid) for aid in activity_ids if aid in locations]
+    missing = [aid for aid in activity_ids if aid not in locations]
+    if missing:
+        batch = {"resolved_activity_ids": [aid for _, aid in resolved],
+                 "missing_activity_ids": missing, "removed_activity_ids": []}
+        # 每个截断编号独立核对。唯一候选仅供报错和跟踪，不能替用户执行删除。
+        candidates = {aid: candidate for aid in missing
+                      if (candidate := _edit_activity_id_suggestion(current, aid))}
+        if candidates:
+            first = next(iter(candidates))
+            if len(candidates) > 1:
+                batch["candidate_activity_ids"] = {
+                    aid: candidate["activity_id"] for aid, candidate in candidates.items()}
+            _edit_raise_activity_id_incomplete(first, candidates[first], batch=batch)
+        raise _error(
+            ErrorCode.VALIDATION_ERROR, "目标活动不存在，本批未删除任何活动",
+            details={**batch, "kind": "activity_target_not_found",
+                     "next_step": "用 read_working_draft 核对 missing_activity_ids，"
+                                  "按完整编号重试，已定位的活动也需要重新提交。"})
     if len({aid for _dn, aid in resolved}) != len(resolved):
         raise ValueError("删除列表不得重复")
     removed_ids = [aid for _dn, aid in resolved]
@@ -1647,6 +1669,28 @@ def _edit_append_run_baseline(change_summary, *, updated, new_revision,
                 run_id, thread_id, type(exc).__name__)
 
 
+def _with_edit_receipt(exc, tool_name, arguments):
+    """编辑失败异常补充结构化 ``edit_receipt``（失败目标 + 领域错误码）。
+
+    只增不改：原 message/details 原样保留（中文文案仅供模型展示），
+    ``details["edit_receipt"]`` 供内核按结构化目标跟踪未消解失败，
+    替代旧内核对错误文案的字符串匹配。
+    """
+    targets = call_targets(tool_name, arguments)
+    code = classify_failure(exc.error.details)
+    receipt = EditReceipt(
+        targets=targets,
+        failure_targets=failure_targets(code, tool_name, targets, exc.error.details),
+        error_code=code.value,
+    ).to_payload()
+    details = dict(exc.error.details or {})
+    details[EDIT_RECEIPT_KEY] = receipt
+    return HarnessRuntimeError.from_error(
+        code=exc.code, message=exc.error.message, retryable=exc.retryable,
+        details=details, run_id=exc.error.run_id,
+        correlation_id=exc.error.correlation_id)
+
+
 def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
                                    report_readiness_provider=None):
     async def edit(operation, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
@@ -1715,11 +1759,13 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             expected_revision_id = basis.get("revision_id")
         if isinstance(expected_draft_version, bool) or expected_draft_version != draft.version:
             raise _error(ErrorCode.PLANNING_DRAFT_CONFLICT, "需求版本已变化，请读取最新工作稿",
-                         details={"current_draft_version": draft.version,
+                         details={"kind": "requirements_version_conflict",
+                                  "current_draft_version": draft.version,
                                   "next_step": "用 read_working_draft 读取当前版本，再按 requirements_version 提交。"})
         if expected_revision_id != (revision.revision_id if revision else None):
             raise _error(ErrorCode.PLAN_REVISION_CONFLICT, "工作版本不匹配，请读取最新工作稿",
-                         details={"current_revision_id": revision.revision_id if revision else None,
+                         details={"kind": "revision_conflict",
+                                  "current_revision_id": revision.revision_id if revision else None,
                                   "next_step": "用 read_working_draft 读取当前 working_revision_id，原样作为 expected_revision_id；没有工作版本时使用 JSON null。"})
         if current is None:
             name = draft.requirements.value_of("departure_location")
@@ -1766,7 +1812,9 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             if suggestion:
                 _edit_raise_activity_id_incomplete(activity_id, suggestion)
             raise _error(ErrorCode.VALIDATION_ERROR,
-                "目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
+                "目标活动不存在或缺少 day_index，本次编辑未生效",
+                details={"kind": "activity_target_not_found",
+                         "next_step": "请用 read_working_draft 返回的 activity_id 与所属日序重试。"})
         added_ids = []
         removed_ids: list[str] = []
         dropped_days: list[int] = []
@@ -1798,7 +1846,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         suggestion = _edit_activity_id_suggestion(current, activity_id)
                         if suggestion:
                             _edit_raise_activity_id_incomplete(activity_id, suggestion)
-                        raise ValueError("目标活动不存在")
+                        raise _error(
+                            ErrorCode.VALIDATION_ERROR, "目标活动不存在，本次编辑未生效",
+                            details={"kind": "activity_target_not_found",
+                                     "next_step": "用 read_working_draft 核对所属日序和完整 activity_id 后重试。"})
                     if operation == "update":
                         items[index] = _edit_proposal(fields, old=existing[activity_id],
                                                       day_index=day_index, position=index + 1,
@@ -1920,6 +1971,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         }
 
     def _bind(operation):
+        tool_name = EDIT_TOOL_BY_OPERATION[operation]
         # 显式声明可注入形参（执行器按签名判定注入）：与 edit() 同签名，
         # 仅 operation 由工具自身绑定，模型不再传 operation 字段。
         async def _tool(expected_draft_version=_UNSET, expected_revision_id=_UNSET,
@@ -1927,16 +1979,45 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         activity_ids=None, position=None, target_day_index=None,
                         round_trip_required=None, *, actor_user_id=None, thread_id=None,
                         run_id=None, is_cancelled=None, execution_context=None, **fields):
-            return await edit(
-                operation, expected_draft_version,
-                expected_revision_id=expected_revision_id, days=days,
-                activities=activities, day_index=day_index, activity_id=activity_id,
-                activity_ids=activity_ids, position=position,
-                target_day_index=target_day_index,
-                round_trip_required=round_trip_required,
-                actor_user_id=actor_user_id, thread_id=thread_id, run_id=run_id,
-                is_cancelled=is_cancelled, execution_context=execution_context,
-                **fields)
+            # 结构化编辑回执：目标口径取模型原始调用参数
+            # （编辑内部的定位/改写不改模型声明过的目标），失败分类由领域
+            # classify_failure 给出错误码；中文文案保留在 message/details
+            # 原有字段里仅供展示，内核不再做文本判定。
+            receipt_arguments = {
+                "days": days, "activities": activities, "day_index": day_index,
+                "activity_id": activity_id, "activity_ids": activity_ids,
+                "target_day_index": target_day_index,
+            }
+            try:
+                result = await edit(
+                    operation, expected_draft_version,
+                    expected_revision_id=expected_revision_id, days=days,
+                    activities=activities, day_index=day_index, activity_id=activity_id,
+                    activity_ids=activity_ids, position=position,
+                    target_day_index=target_day_index,
+                    round_trip_required=round_trip_required,
+                    actor_user_id=actor_user_id, thread_id=thread_id, run_id=run_id,
+                    is_cancelled=is_cancelled, execution_context=execution_context,
+                    **fields)
+            except HarnessRuntimeError as exc:
+                raise _with_edit_receipt(exc, tool_name, receipt_arguments)
+            # 批量删除与单条定位共用工具，只有实际删除的活动才能消解旧失败。
+            if operation == "remove":
+                receipt_arguments = result["change_summary"]
+                if receipt_arguments.get("removed_activity_ids"):
+                    receipt_arguments = {"activity_ids": receipt_arguments["removed_activity_ids"]}
+            targets = call_targets(tool_name, receipt_arguments)
+            result[EDIT_RECEIPT_KEY] = EditReceipt(
+                targets=targets,
+                covers_targets=tuple(
+                    target for target in targets if target.startswith("day:"))
+                if tool_name == "replace_itinerary_days" else (),
+                requirement_version=(result.get("requirements_version")
+                                     if isinstance(result.get("requirements_version"), int)
+                                     and not isinstance(result.get("requirements_version"), bool)
+                                     else None),
+            ).to_payload()
+            return result
 
         return _tool
 

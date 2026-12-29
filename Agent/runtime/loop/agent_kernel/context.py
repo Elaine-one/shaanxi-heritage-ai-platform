@@ -46,5 +46,10 @@ class KernelContext:
         self.resume_answer_records = tuple(resume_answer_records)
         # before_model 捕获的 context 阶段步号（作用域与回执键同源）。
         self.context_stage_step: int = 0
+        # context_step 捕获的 prepare 定稿投影句柄（PreparedContext，
+        # 供 prepare 与 step 复用）。同进程 before_model → wrap_model_call 传递，
+        # 不落 checkpoint；wrap 消费一次后清空，恢复/阶段回执重放自然
+        # miss（回退完整投影路径）。会话层按 fingerprint 复核后消费。
+        self.prepared_context: Any = None
         # wrap_model_call → 适配器 的当步请求槽（同节点内传递，不跨节点）。
         self.current_model_request: Any = None

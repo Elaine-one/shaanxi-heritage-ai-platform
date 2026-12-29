@@ -345,6 +345,23 @@ def predict_report_readiness(plan_payload, research_records):
             ((facts.get("route") or {}).get("route_time_conflicts") or ())),
         "route_coverage": route_coverage_summary(facts),
         "route_durations": point_route_durations((facts.get("route") or {}).get("rows")),
+        # 工作台单一评估消费的报告侧事实：开放时间冲突与班次证据
+        # 同时供报告与工作台 findings/pending 判定使用。
+        "opening_conflicts": [
+            {
+                "day": day.get("day"),
+                "activity_id": item.get("activity_id"),
+                "title": item.get("title"),
+                "message": item.get("opening_warning"),
+                "optional": bool(item.get("optional")),
+            }
+            for day in days
+            for item in (*day.get("items", ()), *day.get("inactive_items", ()))
+            if item.get("opening_warning")
+        ],
+        "schedule_issues": list(
+            ((facts.get("route") or {}).get("schedule_issues") or ())),
+        "route_status": (facts.get("route") or {}).get("status"),
         "performance_unverified": [
             {
                 "day": day.get("day"),

@@ -4,7 +4,8 @@ import json
 from dataclasses import replace
 
 from Agent.core.contracts import ErrorCode, EventType, InMemoryRuntimeEventStore, RunStatus, for_testing
-from Agent.runtime import ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
+from Agent.runtime import AsyncTool, ControlledLoop, ModelResponse, RuntimeEventProjector, ToolExecutor
+from Agent.runtime.models.model import ToolCallRequest
 from Agent.runtime.execution.task_policy import TaskContract
 from Agent.tests.contract._runtime_fakes import FakeModel as BaseFakeModel, make_tool, tool_call
 
@@ -158,7 +159,15 @@ def test_resume_keeps_total_budget_and_does_not_repeat_completed_tools():
 
 
 def test_reserve_refuses_expansion_but_permits_publish():
-    policy, called = Policy(contract(reserve_tokens=500)), []
+    from Agent.orchestration.report.report_task_policy import (
+        REPORT_STAGE_TOOLS,
+        _finalization_instruction,
+    )
+
+    policy = Policy(contract(reserve_tokens=500,
+        finalization_instruction=_finalization_instruction(
+            allowed_tools=REPORT_STAGE_TOOLS, local_edit=False)))
+    called = []
 
     async def expand():
         called.append("expand")
@@ -178,6 +187,162 @@ def test_reserve_refuses_expansion_but_permits_publish():
     note = model.requests[0].model_history[-1]["content"]
     assert "收尾预留" in note
     assert "save_travel_report" in note
+
+
+def test_finalization_nudge_matches_report_save_contract_shape():
+    """收尾注记的保存要求必须与 save_travel_report 契约一致。
+
+    - 局部编辑任务（begin 指定 edit_sections）：保存契约禁止传 content
+      （report_preparation），注记不得再要求"保存完整攻略"；
+    - 全文形态：保持"保存完整攻略"；
+    - 字段 ``repair_feedback``/``notes`` 不得出现在收尾文案里。
+    """
+    from Agent.orchestration.report.report_task_policy import (
+        REPORT_STAGE_TOOLS,
+        _finalization_instruction,
+    )
+
+    def _nudge(task):
+        policy = Policy(task)
+        model = FakeModel([ModelResponse(content="完成", done=True)])
+        loop, _ = build_loop(model, policy, [])
+        run(loop)
+        return model.requests[0].model_history[-1]["content"]
+
+    local = contract(reserve_tokens=500,
+                     input_state={"goal": {"edit_sections": ["title", "overview"]}})
+    # 收尾注记由任务声明：端到端断言内核逐字消费声明。
+    local_declared = replace(local, finalization_instruction=_finalization_instruction(
+        allowed_tools=REPORT_STAGE_TOOLS, local_edit=True))
+    note = _nudge(local_declared)
+    assert "保存完整攻略" not in note
+    assert "禁止传 content" in note and "edits" in note
+    assert "repair_feedback" not in note
+
+    full_declared = replace(contract(reserve_tokens=500),
+        finalization_instruction=_finalization_instruction(
+            allowed_tools=REPORT_STAGE_TOOLS, local_edit=False))
+    note_full = _nudge(full_declared)
+    assert "保存完整攻略" in note_full
+    assert "repair_feedback" not in note_full and "notes 表达" not in note_full
+
+
+def test_task_activation_note_prefix_is_declared():
+    """任务激活注记前缀由任务声明（TaskContract.activation_note_prefix）。
+
+    报告任务声明领域前缀；未声明（缺省或未配置该属性的任务替身）回退任务
+    无关通用前缀，内核不硬编码领域词。非 pending 任务不产生注记。
+    """
+    from types import SimpleNamespace
+
+    from Agent.runtime.loop.support import _current_task_note
+
+    declared = SimpleNamespace(status="pending", pending_instruction="继续完成保存。",
+                               activation_note_prefix="本次报告任务已激活：",
+                               input_state=None)
+    entries = _current_task_note(declared)
+    assert len(entries) == 1
+    assert entries[0]["content"] == "本次报告任务已激活：继续完成保存。"
+
+    undeclared = SimpleNamespace(status="pending", pending_instruction="继续完成保存。",
+                                 input_state=None)
+    text = _current_task_note(undeclared)[0]["content"]
+    assert text == "本次任务已激活：继续完成保存。"
+    assert "报告" not in text and "攻略" not in text
+
+    assert _current_task_note(SimpleNamespace(
+        status="complete", pending_instruction="x",
+        activation_note_prefix="p", input_state=None)) == []
+
+
+def test_task_note_prefix_flows_into_model_history():
+    """端到端：内核任务注记 = 声明前缀 + pending_instruction。"""
+    policy = Policy(contract(activation_note_prefix="本次报告任务已激活："))
+    model = FakeModel([ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(model, policy, [])
+    run(loop)
+    history = model.requests[0].model_history
+    assert any(entry["content"].startswith("本次报告任务已激活：请完成发布")
+               for entry in history)
+
+
+def test_wall_clock_gate_note_consumes_task_declaration():
+    """墙钟收尾文案优先取任务声明（TaskContract.wall_clock_note）。
+
+    声明非空逐字消费；空声明回退任务无关通用口径（不含报告领域词）。
+    """
+    from types import SimpleNamespace
+
+    from Agent.runtime.loop.policies.notes import _wall_clock_gate_note
+
+    declared = SimpleNamespace(status="pending", summary="",
+                               wall_clock_note="声明的墙钟文案：以任务卡状态为准。")
+    assert _wall_clock_gate_note(declared, {}) == "声明的墙钟文案：以任务卡状态为准。"
+
+    generic = _wall_clock_gate_note(
+        SimpleNamespace(status="pending", summary="", wall_clock_note=""), {})
+    assert "时间上限前剩余时间不足" in generic and "继续" in generic
+    assert "攻略" not in generic and "报告" not in generic
+
+
+def test_report_policy_declares_guidance_wallclock_and_prefix():
+    """报告任务声明族：引导抑制/墙钟收尾/激活前缀。"""
+    from types import SimpleNamespace
+
+    from Agent.orchestration.report.report_task_policy import (
+        REPORT_WALL_CLOCK_NOTE,
+        ReportTaskPolicy,
+    )
+
+    operation = {"operation_id": "op-1", "thread_id": "thread", "status": "open",
+                 "goal_state": "pending", "goal": {}, "source_revision_id": "rev",
+                 "requirements_version": 1, "result_artifact_id": None,
+                 "expected_latest_report_id": None}
+    service = SimpleNamespace(operations=SimpleNamespace(
+        latest_for_run=lambda run_id, actor: operation))
+    task = ReportTaskPolicy(service).current(run_id="run", thread_id="thread",
+                                            actor_user_id="u")
+    assert task.guidance_mode == "none"
+    assert task.wall_clock_note == REPORT_WALL_CLOCK_NOTE
+    assert task.activation_note_prefix == "本次报告任务已激活："
+
+
+def test_finalization_permits_local_read_tools_and_still_blocks_research():
+    """收尾预留只暂停对外研究：本地只读工具（load_skill/search_tools，
+    finalization=True）不被误拒，非收尾工具仍被拒。
+    """
+    from Agent.tools.skill_tools import (
+        build_load_skill_descriptor, build_search_tools_descriptor,
+    )
+
+    # 描述符必须显式声明 finalization=True，收尾阶段才可用。
+    assert build_load_skill_descriptor().finalization is True
+    assert build_search_tools_descriptor().finalization is True
+
+    policy, loaded, researched = Policy(contract(reserve_tokens=500)), [], []
+
+    async def load_skill(name, **kwargs):
+        loaded.append(name)
+        return {"name": name, "body": "技能正文"}
+
+    async def research(**kwargs):
+        researched.append(1)
+        return {}
+
+    load_tool = AsyncTool(descriptor=build_load_skill_descriptor(), func=load_skill)
+    load_call = ToolCallRequest(tool_call_id="s", name="load_skill",
+                                arguments={"name": "export-preview"})
+    model = FakeModel([
+        ModelResponse(tool_calls=[load_call,
+                                  tool_call("r", "internet_search", query="场馆开放时间")]),
+        ModelResponse(content="按技能完成", done=True),
+    ])
+    loop, _ = build_loop(model, policy, [load_tool, make_tool("internet_search", research)])
+    run(loop)
+    assert loaded == ["export-preview"], "收尾期加载技能不得被拒"
+    assert not researched
+    rejected = [r for r in model.requests[1].pending_tool_results if not r.ok]
+    assert len(rejected) == 1 and rejected[0].name == "internet_search"
 
 
 def test_activation_failure_prevents_same_batch_research():
@@ -212,12 +377,11 @@ def test_mutation_scope_guards_are_generic_and_do_not_run_conflicting_writes():
     assert not called and len(model.requests[1].pending_tool_results) == 2
 
 
-# ── 真实失败回归：反复研究不生成报告 ─────────────────────────────────────
+# ── 真实失败场景回归：反复研究不生成报告 ─────────────────────────────────
 #
-# 证据运行记录 24fe22df（卡片入口）：400,000 预算、17 个模型步、60 次工具调用、
-# 53 次相同参数重复检索、0 次工作稿修改、0 次发布；运行记录 53d10095（自然
-# 语言入口）的普通段 12 万预算在报告任务激活前耗尽。以下用例证明失败行为
-# 得到纠正，而不是让假模型照固定顺序返回成功。
+# 典型失控形态：400,000 预算、17 个模型步、60 次工具调用中 53 次为相同参数
+# 重复检索、0 次工作稿修改、0 次发布；或普通段 12 万预算在报告任务激活前耗尽。
+# 用例锁定预算与工具面约束本身，而不是让假模型照固定顺序返回成功。
 
 _RECORD = {"research_record_status": {"status": "persisted",
                                       "record_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}}
@@ -363,8 +527,9 @@ def test_planning_turn_with_existing_revision_is_not_pushed_to_redraft():
 def test_planning_turn_switches_to_planning_token_budget():
     """真实现场：新会话规划请求在落稿前用尽普通问答段额度。
 
-    limits 契约声明「出现规划/攻略工具调用后本段改用 planning_token_budget」，
-    循环此前从未接线。规划工具成功执行后，下一次模型请求必须看到更高预算。
+    limits 契约声明「出现规划/攻略工具调用后本段改用 planning_token_budget」；
+    规划工具成功执行后，下一次模型请求必须看到更高预算，而不是沿用普通
+    问答段额度直到耗尽。
     """
     policy = Policy(None)
 
@@ -464,7 +629,7 @@ def test_budget_reservation_shortfall_ends_gracefully_and_settles_incomplete():
     assert result.status is RunStatus.COMPLETED
     assert "执行上限" in result.content
     assert "未生效" not in result.content
-    # 负向守卫按新措辞（报告→攻略）收紧：不得宣称旧版可看。
+    # 预算耗尽未交付新稿时，文案不得附带“仍可查看”的旧报告承诺。
     assert "仍可查看" not in result.content
     assert model.steps_taken == 0
     assert policy.settled[-1]["status"] == "incomplete"
@@ -656,3 +821,32 @@ def test_report_task_never_receives_apply_findings_edit_nudge():
     texts = [str(note.get("content") or "") for note in notes]
     assert not any("增量写入当前工作稿" in text for text in texts)
     assert "apply_findings" not in nudged
+
+
+def test_guidance_mode_declaration_reaches_model_request():
+    """内核随 ModelRequest 传入任务声明的 guidance_mode。
+
+    steps 两处请求构造（prepare 与 wrap）都以 getattr 口径读
+    TaskContract.guidance_mode；本断言锁住"声明 → 请求字段"的写入链。
+    """
+    policy = Policy(contract(guidance_mode="none"))
+    model = FakeModel([ModelResponse(content="完成", done=True)])
+    loop, _ = build_loop(model, policy, [])
+    run(loop)
+    assert model.requests, "至少一次模型请求"
+    assert all(request.guidance_mode == "none" for request in model.requests)
+
+
+def test_save_window_keeps_discovery_entries_with_edit_tools():
+    """保存窗口收起研究工具时仍须保留技能/工具发现入口，避免死路。"""
+    from Agent.runtime.loop.policies.tool_schedule import (
+        SAVE_WINDOW_TOOLS, narrow_to_save_window,
+    )
+    from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
+
+    assert set(EDIT_TOOL_NAMES) <= SAVE_WINDOW_TOOLS
+    assert {"load_skill", "search_tools"} <= SAVE_WINDOW_TOOLS
+    narrowed = narrow_to_save_window(
+        tuple(SAVE_WINDOW_TOOLS) + ("lookup_travel_route",), active=True)
+    assert "load_skill" in narrowed and "search_tools" in narrowed
+    assert "lookup_travel_route" not in narrowed

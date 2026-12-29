@@ -64,6 +64,10 @@ def build_load_skill_descriptor() -> ToolDescriptor:
         }, "required": ["name"], "additionalProperties": False},
         timeout_seconds=10, idempotent=True,
         recovery_safe=True,  # 只读技能文档，崩溃后未知回执可安全重读
+        # 本地只读文档（非对外检索）：任务收尾预留期仍可加载——报告任务的
+        # 阶段工具面包含本工具，收尾提示也要求"按本轮技能完成"；漏标会把
+        # 收尾期的技能加载误拒为"新的检索已暂停"。
+        finalization=True,
     )
 
 
@@ -107,9 +111,10 @@ def build_search_tools_descriptor() -> ToolDescriptor:
     return ToolDescriptor(
         name=SEARCH_TOOLS_TOOL,
         description=(
-            "按关键词搜索可用工具，并返回匹配工具的完整参数说明（名称、用途、"
-            "入参 schema）。当不确定某个工具是否存在、或需要查看某工具的参数时"
-            "使用。本工具只读，不执行任何操作。"
+            "按关键词搜索可发现的延迟披露工具，并返回匹配工具的完整参数说明"
+            "（名称、用途、入参 schema）。常驻工具的参数说明已在每步工具列表里，"
+            "无需搜索；当不确定某个延迟工具是否存在、或需要查看其参数时使用。"
+            "本工具只读，不执行任何操作。"
         ),
         input_schema={"type": "object", "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 200,
@@ -117,6 +122,9 @@ def build_search_tools_descriptor() -> ToolDescriptor:
         }, "required": ["query"], "additionalProperties": False},
         timeout_seconds=10, idempotent=True,
         recovery_safe=True,  # 只读目录搜索，崩溃后未知回执可安全重试
+        # 本地目录索引（非对外检索）：收尾预留期仍可查工具参数，与 load_skill
+        # 同一判定（按副作用语义，不按"检索"字面）。
+        finalization=True,
     )
 
 

@@ -34,11 +34,16 @@ from Agent.domain.itinerary.route_timing import (
     date_in_evidence, route_schedule_issues, schedule_evidence_issues,
 )
 from Agent.domain.research.usability import (
-    coarse_route_endpoint, record_evidence_text, route_endpoint_compatible, route_evidence_purpose,
-    route_query_endpoints,
+    coarse_route_endpoint, normalize_route_transport_mode, record_evidence_text,
+    route_endpoint_compatible, route_evidence_purpose, route_query_endpoints,
 )
 
 from Agent.domain.itinerary.return_facts import derive_return_fact
+from Agent.domain.itinerary.workspace_assessment import (
+    assess_workspace,
+    point_route_durations as point_route_durations_domain,
+    report_workspace_facts,
+)
 from Agent.domain.plan_artifacts.report_operation import ReportGoal
 from Agent.domain.planning_draft.planning import budget_value_is_unspecified
 from Agent.orchestration.place_scope import place_scope_from_records
@@ -680,14 +685,8 @@ def _plan_activity_texts(plan: ActivityPlan) -> list[str]:
 
 
 def point_route_durations(rows):
-    """只用来源可核实、两端均定位到点的估算倒推接驳上限。"""
-    return {row["activity_id"]: row["duration_minutes"]
-            for row in rows or ()
-            if isinstance(row, Mapping) and row.get("activity_id")
-            and row.get("duration_minutes") is not None
-            and row.get("provenance") == "provider"
-            and all((row.get("endpoint_precision") or {}).get(side) in {"exact", "approximate"}
-                    for side in ("origin", "destination"))}
+    """再导出：唯一实现在 domain 评估服务（工作台/报告同口径）。"""
+    return point_route_durations_domain(rows)
 
 
 def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
@@ -722,7 +721,8 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
                                           (endpoints_query.get("destination"), destination))):
         return None, "route_record_direction_mismatch"
     # 与编辑/自动绑定层同口径：缺省 transport_mode 即 self_driving。
-    recorded_mode = query.get("transport_mode", "self_driving")
+    recorded_mode = normalize_route_transport_mode(
+        query.get("transport_mode"), default="self_driving")
     if recorded_mode != expected_mode:
         return None, "route_record_mode_mismatch"
     payload = _record_payload(record)
@@ -1994,126 +1994,12 @@ def supplementary_conflicts(plan_payload: dict, frozen_records,
 
 def assess_report(plan: ActivityPlan, days: list[dict],
                   goal: ReportGoal | None = None, facts: dict | None = None) -> tuple[str, dict]:
-    """按现有三态语义判定；辅助“待核实”不改变状态。"""
-    conflicts = [
-        {"day": day["day"], "title": item["title"], "warning": item["warning"] or item.get("schedule_note"),
-         "optional": bool(item.get("optional"))}
-        for day in days for item in (*day["items"], *day.get("inactive_items", ()))
-        if item.get("opening_warning", item["warning"])
-        or item.get("schedule_state") in {"closed_or_stopped", "booking_restricted"}
-    ]
-    core_conflicts = [item for item in conflicts if not item["optional"]]
-    if core_conflicts:
-        return "needs_decision", {"reason": "frozen_itinerary_conflict",
-                                  "conflicts": core_conflicts,
-                                  "optional_conflicts": [item for item in conflicts if item["optional"]]}
-    route = (facts or {}).get("route") or {}
-    schedule_issues = list(route.get("schedule_issues") or ())
-    if schedule_issues:
-        return "needs_decision", {
-            "reason": "schedule_evidence_invalid",
-            "schedule_issues": schedule_issues[:8],
-            "optional_conflicts": [item for item in conflicts if item["optional"]],
-        }
-    route_time_conflicts = list(route.get("route_time_conflicts") or ())
-    if route_time_conflicts:
-        return "needs_decision", {
-            "reason": "route_time_conflict",
-            "conflicts": route_time_conflicts,
-            "route_time_conflicts": route_time_conflicts,
-            "optional_conflicts": [item for item in conflicts if item["optional"]],
-        }
-    departures = route.get("departure_issues")
-    if departures is None:
-        departures = [row.model_dump() for row in departure_findings(plan)]
-    tight = [row for row in departures if row["code"] == "transfer_buffer_short"]
-    if tight:
-        return "needs_decision", {"reason": "transfer_buffer_short", "departure_issues": departures[:8]}
-    if route.get("status") in {"partial", "unavailable"}:
-        return "partial", {"reason": "route_facts_incomplete",
-                           "unverified": (route.get("unverified") or [])[:8]}
-    if route.get("status") in {"unverified_source", "mixed_provenance"}:
-        return "partial", {"reason": "route_facts_unverified_source",
-                           "provider_verified_count": route.get("provider_verified_count", 0)}
-    actual_days = {day.day_index for day in plan.days}
-    if plan.requested_days and set(range(1, plan.requested_days + 1)) - actual_days:
-        return "partial", {"reason": "requested_days_incomplete"}
-    fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
-    items = [item for day in plan.days for item in day.items]
-    advisories = []
-    for requirement in (getattr(goal, "core_requirements", ()) or ()):
-        if requirement.kind == "return":
-            wrong_day = requirement.day_index is not None and fact.day_index != requirement.day_index
-            if fact.status != "known" or wrong_day:
-                return "needs_decision", {"reason": "core_return_unmet"}
-        elif requirement.kind == "include_heritage":
-            if not any(item.kind == "heritage" for item in items):
-                return "needs_decision", {"reason": "core_heritage_unmet"}
-        elif requirement.kind == "visit":
-            if requirement.day_index is not None:
-                day_items = [item for day in plan.days
-                             if day.day_index == requirement.day_index
-                             for item in day.items]
-                if not any(item.kind in {"heritage", "poi"} for item in day_items):
-                    return "needs_decision", {"reason": "core_visit_unmet"}
-            else:
-                # 无指定日：只能确认行程中有可参观安排，原文进 advisories
-                if not any(item.kind in {"heritage", "poi"} for item in items):
-                    return "needs_decision", {"reason": "core_visit_unmet"}
-                advisories.append(requirement.statement)
-        elif requirement.kind == "date":
-            if requirement.day_index is not None:
-                if requirement.day_index not in actual_days:
-                    return "needs_decision", {"reason": "core_date_unmet"}
-            else:
-                advisories.append(requirement.statement)
-        elif requirement.kind == "performance" and getattr(goal, "purpose", None) == "executable":
-            return "partial", {"reason": "core_performance_unverified"}
-        elif requirement.kind == "other":
-            # 普通路线/人数/住宿等目标没有结构化校验器；作为内容覆盖提示，
-            # 不把整份报告判成 needs_decision。真正无法执行的核心冲突由
-            # 上面的 return/include_heritage 与日程冲突处理。
-            advisories.append(requirement.statement)
-    if plan.round_trip_required and fact.status != "known":
-        return "partial", {"reason": "return_unverified"}
-    delivery_gaps = list(plan.delivery_gaps())
-    if delivery_gaps:
-        return "partial", {"reason": "core_arrangements_incomplete",
-                           "gap_count": len(delivery_gaps),
-                           "gaps": delivery_gaps[:10],
-                           "optional_conflicts": [item for item in conflicts if item["optional"]],
-                           "advisories": advisories}
-    lodging = (facts or {}).get("lodging") or {}
-    expected_nights = int(lodging.get("expected_nights") or 0)
-    unresolved_nights = int(lodging.get("unresolved_nights") or 0)
-    if expected_nights > 0 and unresolved_nights > 0:
-        return "partial", {"reason": "lodging_coverage_incomplete",
-                           "expected_nights": expected_nights,
-                           "unresolved_nights": unresolved_nights,
-                           "unplaced_nights": int(lodging.get("unplaced_nights") or 0),
-                           "missing_nights": int(lodging.get("missing_nights") or 0),
-                           "night_slots": lodging.get("night_slots") or [],
-                           "optional_conflicts": [item for item in conflicts if item["optional"]],
-                           "advisories": advisories}
-    important_implicit = (
-        ((facts or {}).get("structure") or {}).get("important_implicit_moves") or [])
-    if important_implicit:
-        return "partial", {"reason": "cross_city_implicit_move",
-                           "moves": important_implicit[:8],
-                           "optional_conflicts": [item for item in conflicts if item["optional"]],
-                           "advisories": advisories}
-    optional_dependencies = list(plan.optional_dependencies())
-    if optional_dependencies:
-        return "partial", {"reason": "optional_activity_dependency",
-                           "dependencies": optional_dependencies[:8],
-                           "optional_conflicts": [item for item in conflicts if item["optional"]],
-                           "advisories": advisories}
-    if any(item.get("schedule_state") in {"reservation_required", "workshop_listed",
-                                          "hands_on_unconfirmed", "performance_unconfirmed"}
-           for day in days for item in day["items"] if not item.get("optional")):
-        return "partial", {"reason": "core_experience_unverified"}
-    if departures:
-        return "partial", {"reason": "departure_access_unverified", "departure_issues": departures[:8]}
-    return "complete", {"reason": "core_requirements_satisfied",
-                        "optional_conflicts": [item for item in conflicts if item["optional"]],
-                        "advisories": advisories}
+    """按现有三态语义判定；辅助“待核实”不改变状态。
+
+    判定唯一实现在 domain 评估服务（``assess_workspace``）：与工作台
+    delivery 共用同一事实合并/规则档位/计数口径；本函数只组装报告侧
+    事实并返回 ``(assessment, details)`` 投影（形状与语义不变）。
+    """
+    assessment = assess_workspace(report_workspace_facts(
+        plan, days, goal=goal, facts=facts))
+    return assessment.for_report()

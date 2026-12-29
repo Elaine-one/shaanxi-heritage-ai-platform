@@ -247,6 +247,34 @@ def _service():
     return service, op, base, save, writes
 
 
+def test_full_regeneration_and_title_edit_share_a_revision_without_mutating_the_base():
+    from Agent.orchestration.report.report_task_policy import ReportTaskPolicy
+
+    service, op, base, save, writes = _service()
+    service.operations.latest_for_run = lambda *args: op
+    op.update(assessment=None, reason_code=None, updated_at=op["created_at"],
+              result_artifact_id=None)
+    policy = ReportTaskPolicy(service)
+    task = policy.current(run_id="run", thread_id="t", actor_user_id="u")
+    assert "不提交全文" not in task.pending_instruction
+    assert "保存完整攻略" in task.finalization_instruction
+    old = deepcopy(base.request_parameters)
+    assert save(title="再游江畔", content=_TEXT.replace("沿江慢行。", "走访展馆。"))["saved"]
+    assert base.request_parameters == old
+    regenerated = writes[-1]
+    assert regenerated["request_parameters"]["commentary"]["overview"] == "走访展馆。"
+    base.artifact_id = "b"
+    base.request_parameters = deepcopy(regenerated["request_parameters"])
+    base.metadata = {**regenerated["metadata"], "requirements_version": 1}
+    op.update(operation_id="three", expected_latest_report_id="b")
+    op["goal"]["edit_sections"] = ["title"]
+    task = policy.current(run_id="run", thread_id="t", actor_user_id="u")
+    assert "不传 content" in task.pending_instruction
+    assert save(title="江畔一日")["saved"]
+    assert writes[-1]["request_parameters"] == regenerated["request_parameters"]
+    assert [w["metadata"]["title"] for w in writes] == ["江畔", "再游江畔", "江畔一日"]
+
+
 def test_patch_keeps_unselected_sections_exact_and_old_version_immutable():
     service, op, base, save, writes = _service()
     op["goal"]["edit_sections"] = ["title", "overview"]

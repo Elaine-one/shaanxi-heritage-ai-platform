@@ -336,9 +336,11 @@ class ToolExecutor:
         try:
             self._validate_input(tool, call.arguments)
         except HarnessRuntimeError as exc:
+            details = {"executed": False, "impact": "该调用未执行，未产生任何修改。",
+                       "next_step": "按工具契约修正参数后重试。", **(exc.error.details or {})}
             return ToolResult(tool_call_id=call.tool_call_id, name=call.name, ok=False,
                 error_message=exc.error.message, error_code=exc.code,
-                retryable=False, details=exc.error.details)
+                retryable=False, details=details)
         return None
 
     async def execute_one(
@@ -435,19 +437,29 @@ class ToolExecutor:
                     type(exc).__name__,
                     "".join(_traceback.format_tb(exc.__traceback__))[-2000:])
                 last_error = exc
+        if isinstance(last_error, HarnessRuntimeError):
+            details = last_error.error.details
+        elif not attempts:
+            details = {"executed": False, "impact": "剩余时间不足，未执行调用。",
+                       "next_step": "说明未完成的操作，等待用户继续。"}
+        elif tool.descriptor.mutation_scope:
+            details = {"mutation_scope": tool.descriptor.mutation_scope,
+                       "impact": "写入结果未知，不能断言已保存或已回滚。",
+                       "next_step": "先读取当前状态核实结果，避免重复写入。"}
+        else:
+            details = {"impact": "未取得可信结果。", "next_step": "使用其他可用证据，缺失的结果须标明未核实。"}
         return ToolResult(
             tool_call_id=call.tool_call_id, name=call.name, ok=False,
             error_message=(last_error.error.message if isinstance(last_error, HarnessRuntimeError)
                            else "工具处理超时" if isinstance(last_error, TimeoutError)
-                           else f"工具执行失败（{type(last_error).__name__}）"),
+                           else "工具执行异常，未返回有效结果"),
             error_code=(last_error.code if isinstance(last_error, HarnessRuntimeError)
                         else ErrorCode.TOOL_ERROR),
             retryable=(last_error.retryable if isinstance(last_error, HarnessRuntimeError)
                        else tool.descriptor.retryable),
             duration_seconds=time.perf_counter() - overall_started,
             attempt_count=max(1, attempts),
-            details=(last_error.error.details if isinstance(last_error, HarnessRuntimeError)
-                     else None),
+            details=details,
         )
 
     async def execute_parallel(

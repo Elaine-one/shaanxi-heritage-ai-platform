@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""工具名单一来源（内核回执识别与工具注册共用）。"""
+"""工具名单一来源（内核回执识别与工具注册共用）。
+
+内核与领域共用的规划草稿工具名常量集中在
+``core/contracts/tool_names.py``，本注册表引用这些常量、不重复字面量。
+编辑工具名在本注册表与领域常量（如
+``domain.planning_draft.edit_outcome.REPLACE_DAYS_TOOL``）中分别承担
+调度和领域锚点职责，后续可由 descriptor ``domain``/``stages`` 声明统一承载。
+"""
+from Agent.core.contracts.tool_names import START_PLANNING_TOOL, UPDATE_DRAFT_TOOL
 
 READ_WORKING_DRAFT = "read_working_draft"
 
@@ -15,7 +23,7 @@ EDIT_TOOL_NAMES = frozenset({
 
 #: 编辑工具及会改变工作稿读模型（revision/需求版本/最新报告）的成功工具。
 WORKING_VIEW_MUTATION_TOOLS = EDIT_TOOL_NAMES | frozenset({
-    "start_planning", "update_draft", "save_travel_report",
+    START_PLANNING_TOOL, UPDATE_DRAFT_TOOL, "save_travel_report",
 })
 
 #: 内部编辑操作与对外工具名的绑定（工具层装配与测试翻译共用）。

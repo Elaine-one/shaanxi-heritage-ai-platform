@@ -9,10 +9,10 @@ from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, EventType
 from Agent.domain.itinerary.activity_plan import ActivityPlan
-from Agent.domain.itinerary.return_facts import derive_return_fact
-from Agent.domain.itinerary.working_plan import (
-    classify_findings, delivery_status, finding_counts, working_snapshot,
+from Agent.domain.itinerary.workspace_assessment import (
+    assess_workspace, report_workspace_facts,
 )
+from Agent.domain.itinerary.working_plan import delivery_status, working_snapshot
 from Agent.domain.plan_artifacts.report_operation import (
     ReportGoal, assessment_label, public_operation,
 )
@@ -25,7 +25,6 @@ from Agent.orchestration.report.professional_report import (
     render_professional_report_html,
 )
 from Agent.orchestration.report.simplified_report import (
-    point_route_durations,
     commentary_snapshot,
     edit_commentary,
     assess_report as assess_simplified_report,
@@ -47,81 +46,16 @@ def _error(code, message, *, details=None):
 
 def _report_issue_counts(plan: ActivityPlan, facts, days,
                          supplementary_conflicts=()) -> dict:
-    """报告卡/工作台统一的待确认、未测量交通、待核实数量。"""
-    fact = derive_return_fact(plan, (facts or {}).get("_place_scope"))
-    route_durations = point_route_durations(((facts or {}).get("route") or {}).get("rows"))
-    rows = [item.model_dump() for item in plan.findings(
-        return_fact=fact, route_durations=route_durations)]
-    for row in ((facts or {}).get("route") or {}).get("route_time_conflicts") or ():
-        if isinstance(row, Mapping):
-            rows.append({
-                "code": "route_time_conflict",
-                "day_index": row.get("day_index", row.get("day")),
-                "activity_id": row.get("activity_id"),
-                "message": row.get("message"),
-            })
-    for row in ((facts or {}).get("route") or {}).get("schedule_issues") or ():
-        if isinstance(row, Mapping):
-            rows.append({
-                "code": "schedule_evidence_invalid",
-                "category": "decision",
-                "day_index": row.get("day_index", row.get("day")),
-                "activity_id": row.get("activity_id"),
-                "message": row.get("message"),
-            })
-    for day in days or ():
-        for item in (*day.get("items", ()), *day.get("inactive_items", ())):
-            if item.get("opening_warning"):
-                rows.append({
-                    "code": "opening_hours_conflict",
-                    "day_index": day.get("day"),
-                    "activity_id": item.get("activity_id"),
-                    "message": item.get("opening_warning"),
-                })
-            if (item.get("schedule_note")
-                    and item.get("schedule_state") != "exhibition_only"
-                    and item.get("kind") in {"heritage", "poi", "optional"}):
-                rows.append({
-                    "code": "core_experience_unverified",
-                    "category": ("decision" if item.get("schedule_state") in
-                                 {"closed_or_stopped", "booking_restricted"} else "verification"),
-                    "day_index": day.get("day"),
-                    "activity_id": item.get("activity_id"),
-                    "message": item.get("schedule_note"),
-                })
-    # 报告侧的未测量口径包含“有路线记录但缺有效测量”的段；工作台读模型
-    # 用同一份报告事实重建 findings，这里补进计数，避免 artifact metadata
-    # 比工作台少算。同一活动只计一次。
-    counted_route_ids = {row.get("activity_id") for row in rows
-                         if row.get("code") == "route_unmeasured"}
-    for row in ((facts or {}).get("route") or {}).get("unverified") or ():
-        if not isinstance(row, Mapping):
-            continue
-        activity_id = row.get("activity_id")
-        if not activity_id or activity_id in counted_route_ids:
-            continue
-        counted_route_ids.add(activity_id)
-        rows.append({
-            "code": "route_unmeasured",
-            "day_index": row.get("day", row.get("day_index")),
-            "activity_id": activity_id,
-            "message": (f"第 {row.get('day')} 天「{row.get('title') or '交通'}」"
-                        "尚无有效路线测量依据"),
-        })
-    for row in supplementary_conflicts or ():
-        if isinstance(row, Mapping) and not row.get("optional"):
-            rows.append({
-                "code": "supplementary_research_conflict",
-                "category": "decision",
-                "day_index": row.get("day"),
-                "activity_id": row.get("activity_id"),
-                "message": row.get("message"),
-            })
-    optional_ids = {
-        item.activity_id for day in plan.days for item in day.items
-        if item.kind == "optional"
-    }
-    return finding_counts(classify_findings(plan, rows), optional_activity_ids=optional_ids)
+    """报告卡/工作台统一的待确认、未测量交通、待核实数量。
+
+    计数唯一来源是评估服务：用与 ``assess_report`` 完全相同的
+    WorkspaceFacts 跑一次评估，取其 ``issue_counts`` 投影（含记录侧
+    开放时间冲突、班次证据与"有记录但缺有效测量"的段；同一活动只计
+    一次），保证 artifact metadata 与报告判定/工作台读模型同口径。
+    """
+    assessment = assess_workspace(report_workspace_facts(
+        plan, days, facts=facts, supplementary_conflicts=supplementary_conflicts))
+    return assessment.issue_counts
 
 
 def _clean_report_title(title) -> str:
@@ -143,7 +77,8 @@ def unresolved_edit_failures(working_receipts) -> list:
 def ensure_no_unresolved_edits(working_receipts) -> None:
     """复合请求正确性：本轮还有未保存成功的修改时不得生成/保存报告。
 
-    只看真实回执与目标覆盖（见 steps._edit_call_targets）：无关的成功
+    只看真实回执与目标覆盖（见
+    ``Agent.domain.planning_draft.edit_outcome.call_targets``）：无关的成功
     编辑不能抹掉未完成的修改；Ask 恢复后的回执同样保留在 Run 状态里。
     """
     failures = unresolved_edit_failures(working_receipts)
@@ -230,7 +165,7 @@ class ReportDeliveryService:
             return ReportGoal.model_validate_json(json.dumps(payload, ensure_ascii=False))
 
         def _comparable(goal_value):
-            # 旧操作可能带有已退役的 edit_outcome 字段；比较目标时忽略它。
+            # 存量操作记录可能带有历史 edit_outcome 字段；比较目标时忽略它。
             data = dict(goal_value or {})
             data.pop("edit_outcome", None)
             return data

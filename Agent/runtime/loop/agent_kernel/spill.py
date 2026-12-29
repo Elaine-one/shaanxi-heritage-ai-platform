@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """工具结果过大时只向模型传递预览和读取凭据。
 
-挂载点裁定：本内核里模型看工具结果的**唯一**路径是
+挂载位置：本内核里模型看工具结果的**唯一**路径是
 ``decode_history_messages`` 对 ``model_history`` 的语义投影（LC
 ``ToolMessage`` 只是簿记载体，适配器不消费它）——因此 spill 在结算记录处
 （``before_model`` 结算构建 ``tool_exchange_entry`` 之前）替换模型可见
-正文。``pending_tool_results``（legacy 平价键）、工具回执与 TOOL_RESULT
+正文。``pending_tool_results``（簿记兼容键）、工具回执与 TOOL_RESULT
 事件均在执行期使用全量结果，不受影响。
 
-**与 research_records 的顺序规则**（方案裁定）：结果内嵌
+**与 research_records 的顺序规则**：结果内嵌
 ``research_record_status.record_id``（``capture_research_tool`` 生产形态）
 的已注册只读工具**不重复落盘**——预览引用 capture 侧已有的 record_id
 （读取凭据 ``read_thread_research(record_ids=[...])``）；未注册 capture
@@ -17,7 +17,7 @@
 失败语义：落盘失败由 :class:`SpillStore` 内部降级硬截断（不抛）；spill
 未装配（``rt.spill_store is None``）或阈值关闭（``0``）时原样返回——
 spill 是上下文成本优化，不是正确性依赖；失败结果（含结构化修复信息）
-永不 spill（模型需要它才能补证/重试，D1 契约）。
+永不 spill（模型需要结构化失败信息才能补证/重试）。
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import json
 from collections.abc import Mapping
 
 from Agent.runtime.checkpointing.spill_store import PREVIEW_HEAD_CHARS, PREVIEW_TAIL_CHARS
+from Agent.runtime.tooling.tool_names import READ_WORKING_DRAFT
 from Agent.runtime.tooling.tools import ToolResult
 
 from ..model_history import research_record_id
@@ -41,7 +42,7 @@ __all__ = ["apply_tool_spill", "SPILL_EXEMPT_TOOLS"]
 #: load_skill 的正文长度受 RunContextPolicy.skill_tokens 限制）。
 SPILL_EXEMPT_TOOLS = frozenset({
     "read_spill", "read_thread_research", "read_execution_history",
-    "read_conversation_history", "read_working_draft", "load_skill",
+    "read_conversation_history", READ_WORKING_DRAFT, "load_skill",
     "get_favorites",
 })
 

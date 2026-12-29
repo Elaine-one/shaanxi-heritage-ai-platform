@@ -31,7 +31,8 @@ def report_title_slug(title: str) -> str:
 
 def report_display_basename(*, title: str, created_at: str,
                             report_version: int | None) -> str:
-    """统一显示文件名：``标题_YYYY-MM-DD_V版本.html``（归档与下载同源）。"""
+    """统一显示文件名词干：``标题_YYYY-MM-DD_V版本.html``（下载名与归档键
+    共用；归档键在其上恒追加 artifact 后缀，见 ``report_archive_object_key``）。"""
     date_text = beijing_date_text(created_at)
     stem = f"{report_title_slug(title)}_{date_text}"
     if report_version is not None:

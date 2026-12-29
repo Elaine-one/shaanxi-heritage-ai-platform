@@ -25,12 +25,14 @@ from Agent.infrastructure.persistence.planning_store import (
     MySqlPlanningDraftStore,
     StorageDataError,
 )
+from Agent.infrastructure.persistence.report_store import MySqlReportStore
 
 # 行值使用合法小写 UUID 形态（Plan/PlanRevision 经 validate_id 校验）。
 _PLAN_ID = "00000000-0000-0000-0000-00000000000a"
 _THREAD_ID = "00000000-0000-0000-0000-00000000000b"
 _REVISION_ID = "00000000-0000-0000-0000-00000000000c"
 _REVISION_ID_2 = "00000000-0000-0000-0000-00000000000d"
+_OPERATION_ID = "00000000-0000-0000-0000-00000000000e"
 
 
 def _good_draft_row(draft_id: str, status: str = "collecting") -> tuple:
@@ -42,6 +44,14 @@ def _good_plan_row() -> tuple:
     return (_PLAN_ID, _THREAD_ID, "u1", None, None)
 
 
+def _good_operation_row(operation_id: str = _OPERATION_ID) -> tuple:
+    """report_operations 行（与 report_store._FIELDS 顺序一致）。"""
+    return (operation_id, "u1", _THREAD_ID, _PLAN_ID, "req-key",
+            None, 1, None, "fp", "{}", "pending", "run-x", "tok",
+            "open", None, None, None, None,
+            "2026-01-01T00:00:00", "2026-01-01T00:00:00", None, None)
+
+
 def _good_revision_row(revision_id: str = _REVISION_ID) -> tuple:
     return (revision_id, _PLAN_ID, _THREAD_ID, None, "{}", "working",
             "u1", "2026-01-01T00:00:00")
@@ -50,11 +60,13 @@ def _good_revision_row(revision_id: str = _REVISION_ID) -> tuple:
 class _ScriptedCursor:
     """按查询目标表分发预置行集的最小游标替身。"""
 
-    def __init__(self, *, draft_rows=(), plan_rows=(), revision_rows=()):
+    def __init__(self, *, draft_rows=(), plan_rows=(), revision_rows=(),
+                 operation_rows=()):
         self._rows = {
             "PLANNING_DRAFTS": list(draft_rows),
             "PLANS": list(plan_rows),
             "PLAN_REVISIONS": list(revision_rows),
+            "REPORT_OPERATIONS": list(operation_rows),
         }
         self._current: list = []
 
@@ -253,3 +265,45 @@ class TestPlanRowIsolation:
         ))
         with pytest.raises(ValueError):
             store.list_revisions(_PLAN_ID, "u1")
+
+
+class TestReportRowIsolation:
+    """报告操作行 JSON 列损坏：列表读行级隔离跳过，单行读整读失败。
+
+    ``_record`` 直接 ``json.loads`` goal 等 JSON 列，``JSONDecodeError`` 是
+    ``ValueError`` 子类，全局 ValueError handler 会把它映射成 422（像请求
+    参数错）。行转换点统一走 ``storage_row``
+    边界，与 planning/plan store 同一存储数据错误通道（500）；列表读
+    同用 ``rows_with_isolation`` 行级隔离（坏行告警后跳过）。
+    """
+
+    @staticmethod
+    def _broken_operation_row():
+        return (lambda r: r[:9] + ("{broken",) + r[10:])(_good_operation_row())
+
+    def test_bad_row_skipped_in_list_open_for_run(self, caplog):
+        """列表读：坏行告警（含行标识）后跳过，好行照常返回。"""
+        store = MySqlReportStore(_FakePool(
+            operation_rows=[
+                _good_operation_row(),
+                self._broken_operation_row(),
+            ],
+        ))
+        with caplog.at_level(logging.WARNING,
+                             logger="Agent.infrastructure.persistence.planning_store"):
+            records = store.list_open_for_run("run-x", "u1")
+        assert [r["operation_id"] for r in records] == [_OPERATION_ID]
+        assert records[0]["goal"] == {}
+        # 告警含行标识与原始状态（仅入日志，不回显给客户端）
+        assert "report_operations" in caplog.text
+        assert _OPERATION_ID in caplog.text
+
+    def test_broken_goal_json_raises_storage_data_error_on_single_read(self):
+        """单行读（latest_for_run）：坏行 StorageDataError 整读失败，非 ValueError。"""
+        store = MySqlReportStore(_FakePool(
+            operation_rows=[self._broken_operation_row()],
+        ))
+        with pytest.raises(StorageDataError) as excinfo:
+            store.latest_for_run("run-x", "u1")
+        assert excinfo.value.error.code is ErrorCode.TOOL_ERROR
+        assert not isinstance(excinfo.value, ValueError)

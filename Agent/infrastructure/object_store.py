@@ -56,10 +56,12 @@ def report_archive_object_key(
 
     - 用户名段净化（保留中日文/字母数字/``-``/``_``，其余替换 ``_``，
       长度截断）；显示名缺省时退化为仅 ``用户ID``；
-    - ``suffix`` 用于同名冲突消解（同一用户同日同标题同版本的另一份
-      报告），调用方传入 ``artifact_id`` 前 8 位等短区分符；
-    - ``artifact_id`` 仅用于键稳定性说明，不进键（同名冲突由调用方
-      探测后以 ``suffix`` 处理，键由输入确定性推导）。
+    - ``suffix`` 追加在文件名词干后用于消解同名：唯一生产调用方
+      ``report_store._store_body`` 总是传入完整 ``artifact_id``，
+      即每个归档对象名恒带 artifact 后缀、写入前不做同名探测
+      （键按 artifact 唯一，天然不覆盖既有对象；归档文件名因此
+      与下载名不同，下载名不含该后缀）；
+    - ``artifact_id`` 参数本身不进键，仅为调用方签名稳定性保留。
     """
     owner = _segment(owner_user_id)
     name = _display_segment(display_name)
@@ -85,17 +87,6 @@ def report_object_key(
 ) -> str:
     """历史归档键（仅用于核对既有对象，不再产生新归档）：
     ``reports/<用户ID>/<年>/<月>/<日>/<计划>/v<版本>.html``。
-
-    ``created_at`` 为 UTC ISO 字符串；日期层级按 UTC 归日，保证同一键在
-    不同时区部署下稳定可比。用户与计划分段先做最小化：只保留字母数字、
-    ``-`` 与 ``_``，其余字符替换为 ``_``（对象键不允许路径歧义）。
-    """
-
-
-def report_object_key(
-    owner_user_id: str, created_at: str, plan_id: str, report_version: int,
-) -> str:
-    """审计归档的层级键：``reports/<用户>/<年>/<月>/<日>/<计划>/v<版本>.html``。
 
     ``created_at`` 为 UTC ISO 字符串；日期层级按 UTC 归日，保证同一键在
     不同时区部署下稳定可比。用户与计划分段先做最小化：只保留字母数字、
@@ -179,8 +170,12 @@ class MinioReportObjectStore:
                 response.release_conn()
 
     def exists(self, key: str) -> bool:
-        """同名冲突探测（归档防覆盖）；探测失败按"状态未知"上抛，由调用
-        方保守处理（宁可加区分后缀也不覆盖既有对象）。"""
+        """可选能力（``ReportObjectStore`` 协议成员）：对象存在性探测。
+
+        当前生产写入路径不做同名探测（归档键恒带 artifact 后缀，见
+        ``report_archive_object_key``），故 ``exists`` 无生产调用方，
+        仅供协议完整性/运维核对与测试替身使用。探测失败按"状态未知"
+        上抛，不由调用方猜测。"""
         try:
             self._ensure_bucket()
             self._client.stat_object(self._bucket, key)

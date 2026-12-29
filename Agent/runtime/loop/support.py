@@ -47,11 +47,14 @@ _TOOL_FREQ_THRESHOLDS = {
 }
 # 出现即说明本轮可能要交工作稿（而非纯咨询）：这些工具成功执行过之后，
 # 「连续只有检索」提示按有交付义务处理。
+from Agent.core.contracts.tool_names import START_PLANNING_TOOL, UPDATE_DRAFT_TOOL
 from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES, READ_WORKING_DRAFT
 
-_PLANNING_TOOL_NAMES = frozenset({
-    "start_planning", "update_draft",
-}) | EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
+#: 规划草稿条件写入工具（回执携带需求版本；编辑消解语义见
+#: domain.planning_draft.edit_outcome）。工具名常量的单一来源在
+#: core.contracts.tool_names（内核不写工具名字面量）。
+_PLANNING_DRAFT_TOOLS = frozenset({START_PLANNING_TOOL, UPDATE_DRAFT_TOOL})
+_PLANNING_TOOL_NAMES = _PLANNING_DRAFT_TOOLS | EDIT_TOOL_NAMES | {READ_WORKING_DRAFT}
 _MAX_TRACKED_SIGNATURES = 40
 
 
@@ -177,51 +180,22 @@ def _request_history_fields(state, notes=()):
         prior_tool_calls=tuple(_tool_call_from_dict(d) for d in (state.get("prior_tool_calls") or [])))
 
 
-def _segment_budget(rt, state, task) -> int:
-    """读取当前执行段的 token 预算。
-
-    报告任务采用任务预算。普通对话采用 model_token_budget，规划工具或
-    规划技能的成功回执激活 planning_token_budget。已用额度继续累计。
-    """
-    if task is not None:
-        return task.token_budget
-    if state.get("planning_active") and rt.limits.planning_token_budget:
-        return int(rt.limits.planning_token_budget)
-    return int(rt.limits.model_token_budget)
-
-
-def derived_output_limit(remaining_tokens: int) -> int:
-    """单步输出上限由剩余段预算派生（下限 4096、上限 16384）。
-
-    固定 8192 与段预算脱钩：规划段预算动辄数十万，多日行程的单次终答
-    天然超过该值而触顶。派生值取剩余预算的四分之一，封顶 16384 保证
-    输入+输出预留不轻易越过模型窗口；仍触顶时由续写机制接续。
-    """
-    if remaining_tokens <= 0:
-        return 4096
-    from Agent.runtime.models.model_capabilities import CONTENT_STEP_CAP_TOKENS
-    return max(4096, min(CONTENT_STEP_CAP_TOKENS, int(remaining_tokens) // 4))
-
-
-def _tool_round_limit(rt, state, task=None) -> int:
-    """规划段的工具轮上限可与普通问答不同。
-
-    TaskPolicy 的额度优先（报告任务有自己的轮数）；否则规划段取
-    ``max_planning_tool_rounds``，但绝不把运行中的上限调低（恢复现场可能
-    已经带着更高的 task 值）。普通段仍是 ``max_tool_rounds``。
-    """
-    if task is not None:
-        return int(task.tool_rounds)
-    base = int(state.get("tool_round_limit") or rt.limits.max_tool_rounds)
-    if state.get("planning_active"):
-        return max(base, int(rt.limits.max_planning_tool_rounds))
-    return base
+# ── 预算/限额派生（再导出 policies.budget，保持既有导入路径） ─────
+from .policies.budget import (  # noqa: E402,F401
+    _deadline,
+    _segment_budget,
+    _tool_round_limit,
+    derived_output_limit,
+)
 
 
 def _current_task_note(task):
     if task is None or task.status != "pending":
         return []
-    text = f"本次报告任务已激活：{task.pending_instruction}"
+    # 任务激活前缀由任务声明（TaskContract.activation_note_prefix；旧现场
+    # /测试替身缺声明时回退任务无关通用前缀），内核不写领域词。
+    prefix = str(getattr(task, "activation_note_prefix", "") or "本次任务已激活：")
+    text = f"{prefix}{task.pending_instruction}"
     if task.input_state is not None:
         text += "\n当前任务状态："+json.dumps(unfreeze_json(task.input_state), ensure_ascii=False, separators=(",", ":"))
     return [system_note_entry(text)]
@@ -295,10 +269,6 @@ def _answer_text(value: Any) -> str:
     if isinstance(value, Mapping) and "answer" in value:
         return str(value["answer"])
     return "" if value is None else str(value)
-
-
-def _deadline(state: Mapping[str, Any]) -> datetime:
-    return datetime.fromisoformat(str(state["deadline"]))
 
 
 def _check_limits(
@@ -389,29 +359,6 @@ def _planning_stop_clause(state: Mapping[str, Any]) -> str:
     if state_kind == "no_revision":
         return "这轮还没有保存任何行程安排。"
     return "已记录的内容不会丢。"
-
-
-def _budget_exhausted_note(task: Any, state: Mapping[str, Any] | None = None) -> str:
-    """预算用尽时的用户可见说明（体面收束；不虚构旧报告或输入回滚）。
-
-    无任务版按真实成果状态区分措辞（零保存时不得暗示已有
-    成果）；面向用户的表述不暴露内部工具名，执行细节由模型侧注记承担。
-    """
-    # 不再把执行限制说成"预算/额度耗尽"；
-    # 上限、保留物与下一步用游客能理解的话说明。
-    if task:
-        from Agent.runtime.execution.task_policy import SAVED_TASK_STATUSES
-        if getattr(task, "status", None) in SAVED_TASK_STATUSES:
-            summary = str(getattr(task, "summary", "") or "").strip()
-            return ((summary + " ") if summary else "") + (
-                "本轮处理到执行上限；已保存的成果不受影响，如需补充或修改可继续说明。")
-        return ("这次攻略处理到执行上限就停了，还没做完的部分会保留；"
-                "攻略是否已保存以攻略卡的实际状态为准。")
-    if state is None:
-        state = {}
-    outcome = _planning_stop_clause(state)
-    return (f"（系统：这次处理到执行上限就停了；{outcome} "
-            "回复「继续」即可接着处理。）")
 
 
 def _progress_notes(state: Mapping[str, Any], task: Any) -> tuple[list[dict], list[str]]:

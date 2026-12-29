@@ -534,7 +534,11 @@ class TestRunContextWiring:
         pending = captured[1].pending_tool_results
         by_id = {r.tool_call_id: r for r in pending}
         assert by_id["tc-dark"].ok is False
-        assert by_id["tc-dark"].error_code is ErrorCode.THREAD_FORBIDDEN
+        # 能力面拒绝是校验类错误（含工具名/原因/可用面，可行动），
+        # 不再占用线程越权错误码。
+        assert by_id["tc-dark"].error_code is ErrorCode.VALIDATION_ERROR
+        assert "工具不可用: dark" in str(by_id["tc-dark"].error_message)
+        assert by_id["tc-dark"].details["allowed_tools"] == ["echo"]
         assert by_id["tc-echo"].ok is True
 
     async def test_all_calls_filtered_executor_never_invoked(self):

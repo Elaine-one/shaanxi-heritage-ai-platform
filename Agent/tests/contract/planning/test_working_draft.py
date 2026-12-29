@@ -59,7 +59,7 @@ async def test_first_write_rejects_empty_revision_and_accepts_null(composition):
     [{"day_index": 1, "kind": "poi", "title": "越过当天结束", "start_time": "23:30", "duration_minutes": 120}],
 ])
 async def test_structurally_invalid_activity_proposal_has_no_revision(composition, activities):
-    """CONS-02/03/05: regression oracle written before replacing the old path."""
+    """结构矛盾的活动提案整体拒绝，不保存为新的工作稿版本。"""
     executor = _executor(composition)
     result = await executor.execute_one(ToolCallRequest(
         tool_call_id="invalid-proposal", name="add_activities", arguments={
@@ -440,8 +440,8 @@ async def test_requirements_change_blocks_report_until_draft_resubmitted(composi
 async def test_return_unclosed_is_report_blocker_before_generation(composition):
     """返程未闭环必须在生成入口预检。
 
- 返程 ambiguous 会让报告 owner plan_fact_missing 拒绝；此前该缺口只在
- 报告 Run 内暴露 → 17 次重试、305 万 token、0 保存。A3 预检把它提前。
+ 返程 ambiguous 会让报告 owner 以 plan_fact_missing 拒绝；在生成入口
+ 预检可在启动报告 Run 前暴露缺口，避免进入报告任务后反复重试仍无法保存。
  """
     accepted = await submit(composition, operation="replace_days", days=[
         {"day_index": 1, "items": [transport("西安", "宝鸡")]},
@@ -613,7 +613,7 @@ async def test_route_reference_must_match_endpoints_and_invalidates_only_changed
     assert first.ok, first.error_message
     before = saved(composition, first)
     identity = saved(composition, first).payload["days"][0]["items"][0]["activity_id"]
-    # E2：端点变化后模型仍携带旧 route_record_id。旧路线必须被确定性清掉，
+    # 端点变化后模型仍携带旧 route_record_id：旧路线绑定必须被确定性清掉，
     # 不能把"改起点就撞位置链、改回起点就撞路线"的循环留给模型。
     stale = await submit(composition, "update", revision=before.revision_id, day_index=1, activity_id=identity,
                          destination=place("韩城"), route_record_id=key, observation_ids=[key])
@@ -733,7 +733,7 @@ async def test_route_mode_change_and_invalid_binding_are_revalidated(composition
 
 @pytest.mark.asyncio
 async def test_route_mismatch_with_a_different_record_is_still_rejected(composition):
-    """E2 只清"同一个旧路线"；模型换一条不匹配的新路线仍必须拒绝。"""
+    """端点变化后只清理旧绑定的 route_record_id；不匹配的新路线仍必须拒绝。"""
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="lookup_travel_route",
         query={"origin": "西安", "destination": "渭南", "transport_mode": "self_driving"},
@@ -810,7 +810,7 @@ async def test_model_cannot_mark_proposal_as_user_fact_or_submit_unknown_heritag
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["query_heritage_graph", "search_heritage_knowledge", "query_heritage"])
 async def test_queried_heritage_without_observation_ids_reports_the_exact_record_to_cite(composition, source):
-    """D1：查询项目缺引用时，返回可执行路径（字段 + 本会话真实 record_id），补齐后成功。"""
+    """查询项目缺引用时，返回可执行路径（字段 + 本会话真实 record_id），补齐后成功。"""
     store = composition.persistence.research_store
     record_id = store.record(
         thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name=source,
@@ -886,7 +886,7 @@ async def test_favorite_heritage_still_writes_without_query_evidence(composition
 
 @pytest.mark.asyncio
 async def test_route_record_without_observation_ids_is_auto_bound(composition):
-    """E2：route_record_id 已说明"用了哪条记录"，不再要求模型手工抄一遍。"""
+    """route_record_id 已说明"用了哪条记录"，自动并入 observation_ids 完成绑定。"""
     store = composition.persistence.research_store
     key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
@@ -912,6 +912,48 @@ async def test_public_transit_route_uses_the_provider_mode_name(composition):
     assert accepted.ok, accepted.error_message
     item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
     assert item.mode == "public_transit" and item.route_record_id == key
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query_mode,activity_mode", [
+    ("driving", "driving"),
+    ("public_transit", "public_transit"),
+])
+async def test_canonical_route_query_modes_bind_and_revalidate(composition, query_mode, activity_mode):
+    """查询工具接受 canonical 词表后，持久化记录中的 driving/public_transit 必须可绑定。"""
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": query_mode},
+        result={"result": {"capability": {"state": "available"},
+                           "duration_minutes": 130, "distance_km": 120}})
+    accepted = await submit(composition, "add", day_index=1,
+        **transport(route_record_id=key, observation_ids=[key], mode=activity_mode))
+    assert accepted.ok, accepted.error_message
+    item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
+    assert item.mode == activity_mode and item.route_record_id == key
+    # 后续编辑仍须通过路线绑定校验（日程与绑定失效校验共用归一逻辑）。
+    revision = saved(composition, accepted)
+    dining = await submit(composition, "add", revision=revision.revision_id, day_index=1,
+                          kind="rest", title="休息")
+    assert dining.ok, dining.error_message
+
+
+@pytest.mark.asyncio
+async def test_auto_route_binding_accepts_canonical_query_mode(composition):
+    store = composition.persistence.research_store
+    key = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_route",
+        query={"origin": "西安", "destination": "华阴", "transport_mode": "driving"},
+        result={"result": {
+            "endpoints": {"origin": {"name": "西安", "admin_region": ""},
+                          "destination": {"name": "华阴", "admin_region": ""}},
+            "capability": {"state": "available"},
+            "duration_minutes": 65, "distance_km": 120}})
+    accepted = await submit(composition, "add", day_index=1, **transport())
+    assert accepted.ok, accepted.error_message
+    item = ActivityPlan.from_payload(saved(composition, accepted).payload).days[0].items[0]
+    assert item.mode == "driving" and item.route_record_id == key
 
 
 @pytest.mark.asyncio
@@ -1104,8 +1146,8 @@ async def test_synthetic_replay_of_the_real_edit_failures_converges(composition)
         result={"result": {"capability": {"state": "available"}, "duration_minutes": 130}})
     binding = await submit(composition, "add", revision=revision.revision_id, day_index=1,
         **transport(route_record_id=route))
-    # E2：route_record_id 自动并入 observation_ids 后，真正的错误是路线不匹配
-    # （记录是 public_transport，活动是 driving），不再停在手工绑定提示上。
+    # route_record_id 自动并入 observation_ids 后，剩下的错误若是路线不匹配
+    # （记录是 public_transport，活动是 driving），直接报路线不匹配而非手工绑定提示。
     assert not binding.ok and binding.details["kind"] == "route_observation_mismatch"
     moved = await submit(composition, "add", revision=revision.revision_id, day_index=1,
         **transport(destination="华阴", route_record_id=route, observation_ids=[route],
@@ -1269,7 +1311,7 @@ async def test_new_non_heritage_activity_cannot_carry_heritage_id(composition):
 
 @pytest.mark.asyncio
 async def test_update_locates_activity_by_unique_title_when_id_is_stale(composition):
-    """E2：模型用标题/旧 ID 时，唯一匹配可自动定位；不得误编辑。"""
+    """模型用标题/旧 ID 时，唯一匹配可自动定位；不得误编辑。"""
     accepted = await submit(composition, "replace_days", days=[
         {"day_index": 1, "items": [
             {"kind": "poi", "title": "社火博物馆", "place": place("社火博物馆"),
@@ -2142,7 +2184,7 @@ def test_unknown_travel_days_never_claims_complete(composition):
 
 
 def test_report_readiness_uses_report_layer_prediction_for_records_and_routes():
-    """P1 跨层对齐：记录中的开放时间与无效路线记录与报告层判定一致。"""
+    """记录中的开放时间与无效路线记录同报告层判定一致。"""
     from Agent.orchestration.report.report_readiness import predict_report_readiness
     from Agent.domain.planning_draft.planning import (
         PlanningDraft, PlanningDraftStatus, PlanningRequirements,
@@ -2506,7 +2548,7 @@ async def test_regional_route_cannot_bind_to_a_specific_place(composition):
 @pytest.mark.asyncio
 async def test_auto_route_skips_needs_clarification_and_keeps_unmeasured(composition):
     """查失败的路线记录（needs_clarification/无 capability）不得被自动绑定：
-    无有效证据时交通保持未测量，编辑照常保存（修复毒化绑定）。"""
+    无有效证据时交通保持未测量，编辑照常保存（避免绑定无效路线记录）。"""
     composition.persistence.research_store.record(
         thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
         tool_name="lookup_travel_route",
@@ -3326,3 +3368,132 @@ async def test_schedule_evidence_aligns_times_clears_stale_route_and_enforces_ap
     assert page2_key not in cleared_item.observation_ids
     assert cleared_item.start_time is None
     assert cleared_item.duration_minutes is None
+
+
+# ── 结构化编辑回执（目标口径与错误码由领域定义） ─────────
+
+
+@pytest.mark.asyncio
+async def test_successful_edit_carries_structured_receipt(composition):
+    """成功回执附带 edit_receipt：目标来自模型原始参数，replace 声明覆盖日。"""
+    result = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": "午间休息"}]},
+        {"day_index": 2, "items": [{"kind": "rest", "title": "自由活动"}]},
+    ])
+    assert result.ok, result.error_message
+    receipt = result.content["edit_receipt"]
+    assert receipt["targets"] == ["day:1", "day:2"]
+    assert receipt["covers_targets"] == ["day:1", "day:2"]
+    assert receipt["failure_targets"] == []
+    assert receipt["error_code"] is None
+    assert receipt["requirement_version"] == result.content["requirements_version"]
+
+    updated = await submit(
+        composition, "update", revision=result.content["working_revision_id"],
+        day_index=1, activity_id=result.content["activity_ids"][0],
+        title="调整后的午间休息")
+    assert updated.ok, updated.error_message
+    receipt = updated.content["edit_receipt"]
+    assert receipt["targets"] == ["activity:{}".format(result.content["activity_ids"][0]), "day:1"]
+    assert receipt["covers_targets"] == []
+
+
+def _settle_edit(receipts, result, **arguments):
+    from Agent.runtime.loop.agent_kernel.edit_ledger import reduce_round_receipts
+
+    call = ToolCallRequest(tool_call_id=result.tool_call_id, name=result.name, arguments=arguments)
+    return reduce_round_receipts(
+        receipts, [call], [result], rejected_ids=set(),
+        edit_tools=frozenset(EDIT_TOOL_BY_OPERATION.values()),
+        planning_tools=frozenset(), read_tool="read_working_draft")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["update", "remove"])
+async def test_incomplete_id_needs_the_same_full_activity_to_resolve(composition, operation):
+    from Agent.core.contracts import HarnessRuntimeError
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
+
+    initial = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": title}
+                                   for title in ("休息", "自由活动", "午休")]}])
+    target, other, _ = initial.content["activity_ids"]
+    change = {"time_note": "提前"} if operation == "update" else {}
+    revision = initial.content["working_revision_id"]
+    failed = await submit(composition, operation, revision=revision,
+                          activity_id=target[:8], day_index=1, **change)
+    assert not failed.ok
+    assert failed.details["edit_receipt"]["failure_targets"] == [f"activity:{target}"]
+    receipts = _settle_edit({}, failed, activity_id=target[:8], day_index=1)
+    unrelated = await submit(composition, operation, revision=revision, activity_id=other, **change)
+    assert unrelated.ok, unrelated.error_message
+    receipts = _settle_edit(receipts, unrelated, activity_id=other)
+    with pytest.raises(HarnessRuntimeError):
+        ensure_no_unresolved_edits(receipts)
+    corrected = await submit(composition, operation, revision=unrelated.content["working_revision_id"],
+                             activity_id=target, **change)
+    assert corrected.ok, corrected.error_message
+    ensure_no_unresolved_edits(_settle_edit(receipts, corrected, activity_id=target))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial", [False, True])
+async def test_atomic_remove_failure_keeps_all_located_targets_until_they_are_deleted(composition, partial):
+    from Agent.core.contracts import HarnessRuntimeError
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
+
+    initial = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "rest", "title": title}
+                                   for title in ("早间休息", "下午休息", "晚间休息", "自由活动")]}])
+    assert initial.ok, initial.error_message
+    first, second, unrelated, _ = initial.content["activity_ids"]
+    revision = initial.content["working_revision_id"]
+    receipts = {}
+
+    async def remove(ids):
+        nonlocal receipts, revision
+        result = await submit(composition, "remove", revision=revision, activity_ids=ids)
+        receipts = _settle_edit(receipts, result, activity_ids=ids)
+        if result.ok:
+            revision = result.content["working_revision_id"]
+        return result
+
+    missing = second[:8] if partial else str(uuid4())
+    failed = await remove([first, missing] if partial else [first, missing, second])
+    assert not failed.ok
+    assert failed.details["missing_activity_ids"] == [missing]
+    assert failed.details["removed_activity_ids"] == []
+    assert "read_working_draft" in failed.details["next_step"]
+    assert (await remove([unrelated])).ok
+    with pytest.raises(HarnessRuntimeError) as blocked:
+        ensure_no_unresolved_edits(receipts)
+    assert set(blocked.value.error.details["failed_targets"]) == {
+        f"activity:{first}", f"activity:{second}"}
+    assert (await remove([first])).ok
+    with pytest.raises(HarnessRuntimeError) as partial:
+        ensure_no_unresolved_edits(receipts)
+    assert partial.value.error.details["failed_targets"] == [f"activity:{second}"]
+    assert (await remove([second])).ok
+    ensure_no_unresolved_edits(receipts)
+    assert receipts["edit_failures"] == 1 and receipts["edit_successes"] == 3
+
+
+@pytest.mark.asyncio
+async def test_failed_edit_receipt_classifies_invalid_target(composition):
+    """无效 activity_id 失败回执：领域错误码 + 工具级失败目标，文案保留。"""
+    result = await submit(composition, operation="update",
+                          revision=None, day_index=1, activity_id=str(uuid4()))
+    assert not result.ok
+    receipt = result.details["edit_receipt"]
+    assert receipt["error_code"] == "activity_target_not_found"
+    assert receipt["failure_targets"] == ["tool:update_activity"]
+    assert "目标活动不存在" in result.error_message
+
+    rejected = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [{"kind": "heritage", "title": "无来源项目",
+                                    "heritage_id": " heritage-x"}]}])
+    assert not rejected.ok
+    receipt = rejected.details["edit_receipt"]
+    assert receipt["error_code"] == "edit_rejected"
+    # 非目标失效类拒绝按原始目标跟踪（day:1），不降级为工具级。
+    assert receipt["failure_targets"] == ["day:1"]

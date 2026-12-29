@@ -1,12 +1,9 @@
 # -*- coding: utf-8 -*-
-"""报告阶段的工具面（根治"报告里改稿/查地图"）。
+"""报告阶段的工具面约束：报告任务不能改稿或无限扩展检索。
 
-：报告 Run 与规划轮拿到同一套工具，模型在报告里
-- 调 `edit_working_draft` 补行程 → report_operation 被 superseded(source_changed)
- → 重开报告 → 再改 → 再作废（单会话 2 次 superseded + 2 次 budget_exhausted）；
-- 逐页 `read_thread_research`（17 次）→ 13 步烧掉 45.8 万 token。
-
-修复：任务契约声明阶段白名单，运行期与目录可用集取交集。
+若报告 Run 与规划轮拿到同一套工具，模型可能在报告里调用编辑工具补行程，
+导致 report_operation 因 source_changed 反复作废重开；也可能逐页重复读取
+研究记录耗尽预算。任务契约声明阶段白名单，与运行期可用集取交集以收窄工具面。
 """
 
 from __future__ import annotations
@@ -58,8 +55,8 @@ def test_unknown_task_or_open_whitelist_keeps_runtime_set():
 def test_empty_intersection_fails_closed():
     """白名单与运行期完全不重合时返回空集（零工具），不得回退全量。
 
- 旧实现 ``narrowed or allowed`` 会在工具改名/目录裁剪时静默取消整段
- 收窄，让模型拿到运行期全量工具（契约审计 ）。
+ 若用 ``narrowed or allowed`` 回退，工具改名/目录裁剪导致空交集时会
+ 静默取消整段收窄，让模型拿到运行期全量工具。
  """
     rt = SimpleNamespace(allowed_tools=("only_tool",))
     task = SimpleNamespace(allowed_tools=("save_travel_report",))
@@ -67,11 +64,11 @@ def test_empty_intersection_fails_closed():
 
 
 def test_stage_whitelist_blocks_execution_not_just_schema():
-    """回归：执行门必须用阶段交集，不能只收窄 schema。
+    """执行门必须用阶段交集，不能只收窄 schema。
 
- 旧实现 ``_plan_tool_batch`` 用 ``rt.allowed_tools``（运行期全量）做执行
- 门，报告阶段调用白名单外的 ``update_draft`` 会照常执行（只是模型看不到
- schema）；``search_tools`` 也按运行期集披露。这里用真实内核装配路径
+ 若 ``_plan_tool_batch`` 用 ``rt.allowed_tools``（运行期全量）做执行门，
+ 报告阶段调用白名单外的 ``update_draft`` 会照常执行（只是模型看不到
+ schema）；``search_tools`` 也会按运行期集披露。这里用真实内核装配路径
  断言：模型强行发出 ``update_draft`` 时 executor 不得被调用。
  """
     import asyncio
@@ -216,14 +213,31 @@ def test_recovery_reject_helper_marks_stage_foreign_calls():
 
     calls = [ToolCallRequest("c1", "update_draft", {}),
              ToolCallRequest("c2", "read_working_draft", {})]
-    rejections = _reject_disallowed_calls(calls, ("read_working_draft",))
+    rejections = _reject_disallowed_calls(
+        calls, ("read_working_draft",), stage_note="报告任务阶段工具面（本阶段不能修改工作稿）")
     assert set(rejections) == {"c1"}
     assert rejections["c1"]["kind"] == "reject"
-    assert rejections["c1"]["result"]["error_code"] == "THREAD_FORBIDDEN"
-    assert "工具不可用" in rejections["c1"]["result"]["error_message"]
+    # 阶段工具面拒绝是校验类错误，不是线程越权（不污染权限指标）。
+    assert rejections["c1"]["result"]["error_code"] == "VALIDATION_ERROR"
+    message = rejections["c1"]["result"]["error_message"]
+    assert "工具不可用" in message
+    # 回执可行动：包含阶段原因与可用工具面。
+    assert "报告任务阶段工具面" in message
+    assert "read_working_draft" in message
+    details = rejections["c1"]["result"]["details"]
+    assert details["tool"] == "update_draft"
+    assert details["allowed_tools"] == ["read_working_draft"]
+    assert "next_step" in details
     # 运行期不限制时（None）不做额外拒绝；空阶段集=零工具，全部拒绝（fail-closed）。
     assert _reject_disallowed_calls(calls, None) == {}
     assert set(_reject_disallowed_calls(calls, ())) == {"c1", "c2"}
+    # 可用工具面较多时有界截断，不无限膨胀回执。
+    many = tuple(f"tool_{i}" for i in range(40))
+    crowded = _reject_disallowed_calls(
+        [ToolCallRequest("c9", "update_draft", {})], many)
+    truncated = crowded["c9"]["result"]["details"]["allowed_tools"]
+    assert len(truncated) == 24
+    assert "…" in crowded["c9"]["result"]["error_message"]
 
 
 def test_research_digest_lists_terms_and_count():

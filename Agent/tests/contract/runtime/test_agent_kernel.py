@@ -661,10 +661,17 @@ class TestAskSuspendResume:
         assert second["interaction_history"] == [{"prompt": "玩几天？", "answer": "3"}]
         assert second["interaction"] is None
         # 用户原话证据累积：初始消息 + 本轮结构化 Ask 答案按时间序保留
-        assert second["user_evidence"] == [
+        from datetime import datetime
+        records = second["user_evidence"]
+        assert len(records) == 2
+        times = [datetime.fromisoformat(r["answered_at"]) for r in records]
+        assert all(t.tzinfo is not None for t in times)
+        assert times[0] <= times[1]
+        assert [{k: v for k, v in r.items() if k != "answered_at"} for r in records] == [
             {"kind": "message", "text": "帮我规划"},
             {"kind": "ask_answer", "question_id": "q1", "field": "",
-             "prompt": "玩几天？", "answer": "3"},
+             "prompt": "玩几天？", "answer": "3",
+             "interaction_id": payload["interaction_id"]},
         ]
         # 答案以 ToolMessage 回填（LC 配对）
         tool_messages = [m for m in second["messages"] if getattr(m, "tool_call_id", None)]
@@ -686,12 +693,12 @@ class TestAskSuspendResume:
         assert exc_info.value.code is ErrorCode.CHECKPOINT_FAILURE
 
     def test_resume_after_long_pause_passes_archive_deadline_check(self):
-        """挂起超过墙钟的 Ask 恢复不得被旧 deadline 拦在归档预同步。
+        """挂起超过墙钟的 Ask 恢复不得被挂起前 deadline 拦在归档预同步。
 
-        预同步发生在答案消费（deadline 延长）**之前**，此前用未延长的
-        deadline 检查——挂起时长超过 wall_clock 的恢复必然报"执行归档
-        提交时已超过本轮时限"，延长逻辑根本没机会执行。修复后预同步用
-        ``_extend_deadline_over_pause``：把挂起时长加回再检查。
+        预同步发生在答案消费（deadline 延长）**之前**；若按未延长的 deadline
+        检查，挂起时长超过 wall_clock 的恢复必然报"执行归档提交时已超过本轮
+        时限"，延长逻辑没有机会执行。预同步须先用
+        ``_extend_deadline_over_pause`` 把挂起时长加回再检查。
         """
         from Agent.core.contracts import utc_now
 
@@ -948,7 +955,7 @@ class TestDirectAskUserIsCorrectable:
                          if type(m).__name__ == "ToolMessage"]
         assert tool_messages, "模型直调 ask_user 必须收到工具错误结果"
         content = str(tool_messages[-1].content)
-        assert "参数未通过校验" in content and "questions" in content
+        assert "参数需通过校验" in content and "questions" in content
         # 模型实际看到的历史（pending_tool_results 投影）也必须是纠正文案；
         # executor 的“工具不存在”会让模型误判提问能力不可用。
         exchange = [entry for entry in final["model_history"]
@@ -956,6 +963,56 @@ class TestDirectAskUserIsCorrectable:
         result = exchange["results"][-1]
         visible = str(result.get("error_message") or result.get("content") or "")
         assert "提问卡能力正常" in visible and "工具不存在" not in visible
+
+    def test_mixed_ask_batch_executes_tools_and_rejects_ask(self):
+        """ask_user 与普通工具同批：普通工具照常执行，ask_user 得到
+        “必须单独调用”的可纠正错误——任何调用都不被静默丢弃。"""
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from Agent.core.contracts import InMemoryRuntimeEventStore, for_testing
+        from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
+        from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
+        from Agent.runtime.loop.agent_state import initial_agent_state
+        from Agent.runtime.loop.support import LoopRuntimeContext
+        from Agent.runtime.models.model import ToolCallRequest as TCR
+        from Agent.tests.contract._runtime_fakes import FakeModel, make_tool
+
+        reads: list[dict] = []
+
+        async def _search(**kwargs):
+            reads.append(kwargs)
+            return {"results": ["ok"]}
+
+        class MixedAskThenDone(FakeModel):
+            async def step(self, request):
+                if not request.pending_tool_results:
+                    return ModelResponse(content="", tool_calls=[
+                        TCR(tool_call_id="call_a", name="search",
+                            arguments={"q": "x"}),
+                        TCR(tool_call_id="call_b", name="ask_user",
+                            arguments={"question": "几天行程？"})])
+                return ModelResponse(content="好的", done=True, token_usage=1)
+
+        rt = LoopRuntimeContext(
+            model=MixedAskThenDone([]),
+            executor=ToolExecutor([make_tool("search", _search)],
+                                  default_timeout_seconds=10),
+            projector=RuntimeEventProjector(InMemoryRuntimeEventStore()),
+            limits=for_testing(), is_cancelled=lambda: False)
+        ctx = KernelContext(rt=rt, run_id="r-ask-mixed", thread_id="t-ask-mixed")
+        graph, adapter = build_agent_loop_graph(checkpointer=InMemorySaver())
+        adapter.kernel = ctx
+        final = asyncio.run(graph.ainvoke(
+            initial_agent_state(user_input="x", deadline_seconds=300),
+            {"configurable": {"thread_id": "ckpt:r-ask-mixed"}},
+            context=ctx, durability="sync"))
+        assert reads, "同批普通工具必须真实执行，不得随提问一起丢弃"
+        assert final["content_parts"][-1] == "好的"
+        tool_messages = [m for m in final["messages"]
+                         if type(m).__name__ == "ToolMessage"]
+        by_id = {str(m.tool_call_id): str(m.content) for m in tool_messages}
+        assert "results" in by_id["call_a"]
+        assert "单独调用" in by_id["call_b"]
 
     def test_synthetic_ask_user_without_site_still_fails_closed(self):
         """合成调用（ask_user_ 前缀）缺现场 = 真装配错误 → CHECKPOINT_FAILURE。"""
@@ -1410,7 +1467,7 @@ class TestWallClockGateBehavior:
         assert final["content_parts"][-1] == "收尾回答"
 
     def test_wall_clock_gate_has_stop_floor_and_keeps_base_output(self):
-        from Agent.runtime.loop.agent_kernel.steps import _wall_clock_limits_for_remaining
+        from Agent.runtime.loop.policies.budget import _wall_clock_limits_for_remaining
         assert _wall_clock_limits_for_remaining(36, 36, 16384) == (True, 0)
         assert _wall_clock_limits_for_remaining(46, 36, 16384) == (False, 16384)
         assert _wall_clock_limits_for_remaining(10.2, 10, 4096) == (False, 4096)
@@ -1420,7 +1477,7 @@ class TestWallClockGateBehavior:
 class TestWallClockMidCallDeadline:
     """模型调用中途撞上墙钟截止点：体面 incomplete 收尾，不落 FAILED。
 
-    真实运行记录 48d041a9 中单次生成耗时可接近墙钟，若调用再慢几秒会被
+    真实运行中单次模型生成耗时可接近墙钟，若调用再慢几秒会被
     provider 的 asyncio 超时截断并整轮 FAILED；此处与调用前闸门同口径：
     保留已保存成果、记入已发生预留费用、输出时间不足说明并允许「继续」。
     """
@@ -1521,13 +1578,13 @@ class TestSavedTaskWallClockUsage:
             return []
 
     @classmethod
-    def _run(cls, *, deadline_seconds, mid_call):
+    def _run(cls, *, deadline_seconds, mid_call, task=None):
         from Agent.runtime import RuntimeEventProjector, ToolExecutor
         from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
 
-        task = cls._task()
+        task = task if task is not None else cls._task()
         policy = cls._Policy(task)
         pending = AuxiliaryUsage()
         pending.charge(37, 1)
@@ -1575,6 +1632,35 @@ class TestSavedTaskWallClockUsage:
         assert final["total_tokens"] == 100
         assert final["model_steps"] == 1
 
+    def test_pending_task_wall_clock_note_is_declared_by_task(self):
+        """非保存态任务的墙钟收尾文案由任务声明（TaskContract.wall_clock_note）。
+
+        报告等任务在 TaskContract 声明自己的文案，内核闸门逐字消费，不在内核
+        硬编码报告措辞。
+        """
+        from dataclasses import replace
+
+        from Agent.orchestration.report.report_task_policy import REPORT_WALL_CLOCK_NOTE
+
+        declared = replace(self._task(), status="pending", summary="",
+                           wall_clock_note=REPORT_WALL_CLOCK_NOTE)
+        final, model, _ = self._run(deadline_seconds=-1, mid_call=False, task=declared)
+        assert model.steps_taken == 0
+        assert final["content_parts"][-1] == REPORT_WALL_CLOCK_NOTE
+        assert final.get("budget_exhausted") is True
+
+    def test_pending_task_without_wall_clock_note_falls_back_to_generic(self):
+        """未声明 wall_clock_note 的任务回退任务无关通用口径（不带领域词）。"""
+        from dataclasses import replace
+
+        undeclared = replace(self._task(), status="pending", summary="",
+                             wall_clock_note="")
+        final, model, _ = self._run(deadline_seconds=-1, mid_call=False, task=undeclared)
+        note = final["content_parts"][-1]
+        assert model.steps_taken == 0
+        assert "时间上限前剩余时间不足" in note and "继续" in note
+        assert "攻略" not in note and "报告" not in note
+
 
 class TestReportTruncatedToolCallRetry:
     """报告保存调用被长度截断：不得把未执行工具当业务失败，应在任务内压缩重试。"""
@@ -1584,6 +1670,9 @@ class TestReportTruncatedToolCallRetry:
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
         from Agent.runtime.execution.task_policy import TaskContract
+        from Agent.orchestration.report.report_task_policy import (
+            REPORT_TRUNCATION_DECLARATIONS,
+        )
 
         task = TaskContract(
             key="report", token_budget=600000, model_steps=35, tool_rounds=30,
@@ -1592,6 +1681,8 @@ class TestReportTruncatedToolCallRetry:
             pending_instruction="", status="pending",
             summary="攻略还未保存。", operation_id="op-open",
             input_state={"source_revision_id": "rev-src"},
+            retry_on_truncation=True,
+            **REPORT_TRUNCATION_DECLARATIONS,
         )
         policy = TestSavedTaskWallClockUsage._Policy(task)
         model = FakeModel([
@@ -1631,6 +1722,9 @@ class TestReportTruncatedToolCallRetry:
         from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
         from Agent.runtime.loop.support import LoopRuntimeContext
         from Agent.runtime.execution.task_policy import TaskContract
+        from Agent.orchestration.report.report_task_policy import (
+            REPORT_TRUNCATION_DECLARATIONS,
+        )
 
         task = TaskContract(
             key="report", token_budget=600000, model_steps=35, tool_rounds=30,
@@ -1639,6 +1733,8 @@ class TestReportTruncatedToolCallRetry:
             pending_instruction="", status="pending",
             summary="攻略还未保存。", operation_id="op-open",
             input_state={"source_revision_id": "rev-src"},
+            retry_on_truncation=True,
+            **REPORT_TRUNCATION_DECLARATIONS,
         )
         policy = TestSavedTaskWallClockUsage._Policy(task)
         model = FakeModel([
@@ -2234,7 +2330,8 @@ def test_nonexistent_update_activity_target_resolved_by_later_success():
         if kwargs.get("activity_id") == "ghost":
             raise HarnessRuntimeError.from_error(
                 code=ErrorCode.VALIDATION_ERROR,
-                message="目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序")
+                message="目标活动不存在或缺少 day_index；请用 read_working_draft 返回的 activity_id 与所属日序",
+                details={"kind": "activity_target_not_found"})
         return {"working_revision_id": "rev-2", "requirements_version": 1}
 
     model = FakeModel([
@@ -2329,9 +2426,12 @@ class TestPlanningSaveWindow:
                                     deadline_seconds=100, planning_active=True)
         base = datetime.fromisoformat(state["deadline"]) - timedelta(seconds=100)
         clock = {"offset": 0.0}
-        monkeypatch.setattr(
-            steps_module, "utc_now",
-            lambda: base + timedelta(seconds=clock["offset"]))
+        fake_now = lambda: base + timedelta(seconds=clock["offset"])
+        monkeypatch.setattr(steps_module, "utc_now", fake_now)
+        from Agent.runtime.loop.policies import budget as budget_policy
+        from Agent.runtime.loop.policies import tool_schedule as schedule_policy
+        monkeypatch.setattr(budget_policy, "utc_now", fake_now)
+        monkeypatch.setattr(schedule_policy, "utc_now", fake_now)
         seen, research_calls = [], []
 
         async def slow_research(**kwargs):

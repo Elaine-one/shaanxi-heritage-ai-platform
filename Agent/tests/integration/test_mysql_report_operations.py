@@ -340,7 +340,7 @@ def test_report_body_stored_in_objects_before_publish(state):
 
 
 def test_archive_same_name_collision_gets_artifact_suffix_not_overwrite():
-    """同名键已存在（探测命中）→ 追加 artifact 短后缀，不覆盖既有对象。"""
+    """归档键恒追加完整 artifact 后缀（写入前无同名探测）→ 不覆盖既有对象。"""
     from Agent.infrastructure.object_store import (
         InMemoryReportObjectStore,
         report_archive_object_key,

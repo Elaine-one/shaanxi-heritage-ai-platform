@@ -26,10 +26,10 @@ def report_task_descriptor():
         "工作稿至少有一个行程日与活动才能激活；空工作稿先按规划技能形成，报告任务内不能改稿。"
         "若已有 UI 预建操作（任务注记给出 operation_id/goal.purpose），必须沿用其 purpose；"
         "否则按用户原话声明 purpose=draft（意向建议）或 executable（要落实核心安排）。"
-        "core_requirements 只写用户明确的行程目标（如第 N 天返回/某安排，kind=return/date 时填 day_index），"
-        "statement 用真实用户消息/需求快照中的原话，不要把文风/格式写进去。"
+        "core_requirements 只写用户明确的行程目标，statement 用真实用户消息/需求快照中的原话，"
+        "kind=return/date 等需填 day_index，不要把文风/格式写进去。"
         "非局部编辑且 purpose=executable 时 core_requirements 不可为空：从用户已明确的目标中至少填一条"
-        "（如出行日期/天数 kind=date、必看非遗或体验 kind=include_heritage、指定到访 kind=visit、"
+        "（出行日期/天数 kind=date、必看非遗或体验 kind=include_heritage、指定到访 kind=visit、"
         "返程 kind=return、其他明确安排 kind=other）；只有 purpose=draft 且没有额外核心要求时才传 []。"
         "若服务端提示核心目标缺失，按回执 next_step 补全后重试，不要反复原样提交空列表。"
         "style 仅在用户明确说“旅行杂志风/杂志感”时传 travel-magazine。"
@@ -58,33 +58,25 @@ def report_task_descriptor():
 
 
 def simplified_report_descriptor():
+    # 只保留调用契约（前置、参数、返回状态）；写作规范/查证/冲突处理以
+    # export-preview 技能为单一来源，此处不再手写第二份长文。
     return ToolDescriptor(name=REPORT_SAVE_TOOL, description=(
         "保存本次攻略。先调用 begin_report_task 形成目标，再读取当前工作稿和本会话研究记录；"
-        "资料足够时可直接保存，不强制额外工具调用。灵活活动不得自行补写未经安排的时间，出发衔接待核实时须保留不确定性。"
-        "若 begin 指定 edit_sections，禁止传 content；仅指定 title 才传新标题，其余指定章节用 edits。"
-        "每项含 section 和 text，追加一段省略 find，替换则传可唯一定位的 find 原文，勿复述未修改段落。"
-        "没有指定局部修改时必须传 title 和 content。content 为完整 Markdown 攻略，包含 `## 总览`、`### 第 1 天` 到 `### 第 N 天`、"
-        "`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`。"
-        "逐日的具体时间、地点、交通与开放时间由服务端按工作稿渲染；正文只写解说、看点、建议与取舍，"
-        "不另写逐日时间表，不新增/删除/调换活动或改写时间。"
-        "只使用工作稿和本会话研究记录中的事实；资料没有覆盖的价格、开放、预约、场次等写“待核实”，不编造店名或数字。"
-        "不写项目简介、历史和名录资料。仅为影响出行的缺口用 internet_search/fetch_webpage "
-        "查场馆或主办方公告，注明来源与查询日期。项目存在不能证明当天有演出或可预约。"
-        "铁路车次与时长以 12306/官方为准，不得把综合公交估算写成高铁车程或硬编码最快时长；"
-        "结构化班次时刻由服务端按工作稿班次证据渲染（参考班次/目标日期班次分级；"
-        "confirmed 需服务端可核验的用户确认依据，模型不得把参考班次写成已确认班次），"
-        "正文引用车次与时刻必须与其一致，不得把参考日期班次写成出行日已确认班次或另写一套冲突时刻；"
-        "路线统计只表述已测量路段，不把部分里程/耗时写成全程合计。"
-        "预算要区分用户预算口径与已可估算的支出，给出先订什么、预留多少与价格缺口，"
-        "不要写成已核算的“全程总预算”。"
-        "正文面向出行者，避免平台机制解释和重复免责声明；"
-        "title 只写行程主题（目的地/天数/核心体验），不要附带“意向预览/最终攻略/已保存”等状态后缀。"
+        "资料足够时可直接保存，不强制额外工具调用。"
+        "begin 指定 edit_sections 时禁止传 content：仅指定 title 才传新标题，其余指定章节用 edits"
+        "（每项含 section 和 text；追加一段省略 find，替换则传可唯一定位的 find 原文，勿复述未修改段落）。"
+        "没有指定局部修改时必须传 title 和 content；content 为完整 Markdown 攻略，包含 `## 总览`、"
+        "`### 第 1 天` 到 `### 第 N 天`、`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`；"
+        "逐日具体时间、地点、交通与开放时间由服务端按工作稿渲染，正文只写解说、看点、建议与取舍。"
         "报告阶段不能修改工作稿；用户要求改行程时说明需回到规划对话修改，不保存新版。"
+        "写作规范、事实边界（未覆盖信息写“待核实”）、补查与冲突处理以本轮 export-preview 技能/参考规范为准"
+        "（含项目简介边界、12306 车次口径、班次/路线统计表述与预算费用口径）。"
+        "title 只写行程主题（目的地/天数/核心体验），不要附带状态后缀。"
         "返回 saved=true 才表示已保存；assessment=complete 表示按本次 purpose 的核心要求完整交付"
         "（draft 是完整意向预览，executable 且 complete 才是可直接执行的最终攻略）；"
         "partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"
         "面向用户只说已保存/已生成新版攻略或 assessment_label，不复述 report_version、"
-        "版本序号、artifact/operation ID 等内部字段。"),
+        "版本序号、artifact/operation ID 等内部字段。失败时旧报告保留，不能宣称已生成。"),
         input_schema={"type": "object", "properties": {
             "operation_id": {"type": "string"},
             "title": {"type": "string", "minLength": 1, "maxLength": 120},

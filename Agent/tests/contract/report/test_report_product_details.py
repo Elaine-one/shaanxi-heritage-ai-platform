@@ -268,6 +268,8 @@ def test_route_evidence_purpose_distinguishes_regional_estimate_and_local_transf
     assert route_evidence_purpose(route(["exact", "approximate"])) == "local_transfer_estimate"
     assert route_evidence_purpose(route(["exact", "region"])) == "regional_transit_estimate"
     assert route_evidence_purpose(route(["exact", "exact"], "self_driving")) == "driving_estimate"
+    assert route_evidence_purpose(route(["exact", "exact"], "driving")) == "driving_estimate"
+    assert route_evidence_purpose(route(["exact", "exact"], "public_transit")) == "local_transfer_estimate"
     assert route_evidence_purpose({"tool_name": "lookup_travel_transit"}) == "not_applicable"
     page = {"result": {"text": "2026-12-21 08:00 D180 12:40 榆林",
                        "queried_at": "2026-12-19T00:00:00Z",

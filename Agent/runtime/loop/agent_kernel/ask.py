@@ -26,16 +26,20 @@ __all__ = ["AskInterceptMiddleware", "invalid_ask_result"]
 
 
 def invalid_ask_result() -> dict:
-    """模型直调 ask_user 参数不合法时的可纠正结果（单一文案源）。
+    """ask_user 未建立交互时的可纠正结果（单一文案源）。
 
+    覆盖两种可自纠原因：参数未通过校验，或同一响应与其他工具混合调用。
     批计划直接执行工具时不经过 ``AskInterceptMiddleware``；若不在此处
     复用同一文案，模型会收到 executor 的“工具不存在”，从而误判提问能力
     不可用。"""
     return {
         "ok": False,
-        "error": "这次提问没有建立：参数未通过校验（提问卡能力正常）",
+        "error": ("这次提问没有建立：ask_user 必须单独调用"
+                  "（同一响应不要同时调用其它工具），且参数需通过校验"
+                  "（提问卡能力正常）"),
         "next_step": (
-            "请二选一：单题用 question（字符串）；"
+            "请在下一轮只调用 ask_user 一个工具："
+            "单题用 question（字符串）；"
             "一次问多个条件用 questions 数组，每项至少含 "
             "id（本批唯一）与 prompt；options 为字符串数组"
             "（最多 6 个），field 可选；**一批最多 4 题**，"

@@ -225,6 +225,78 @@ def test_formed_task_projection_keeps_the_fixed_purpose_on_rebind():
     assert "保持 purpose/核心目标一致" in contract.pending_instruction
 
 
+def test_only_bound_sections_select_local_save_even_with_a_previous_report():
+    from Agent.runtime.loop.policies.notes import truncated_retry_note
+    from Agent.runtime.loop.support import _current_task_note
+
+    def notes(**changes):
+        op = _operation(expected_latest_report_id="artifact-old", **changes)
+        task = ReportTaskPolicy(_Service(_Operations(op))).current(
+            run_id="r-1", thread_id="t-1", actor_user_id="u-1")
+        return "\n".join([_current_task_note(task)[0]["content"], task.finalization_instruction,
+                          truncated_retry_note(task, ["save_travel_report"], "save_travel_report")])
+
+    pending = notes(goal_state="pending")
+    assert "begin_report_task" in pending
+    assert "只提交修改的章节" not in pending and "保存完整攻略" not in pending
+    full = notes()
+    assert "content 提交完整攻略" in full and "保存完整攻略" in full
+    assert "不提交全文" not in full and "禁止传 content" not in full
+    local = notes(goal={"purpose": "draft", "edit_sections": ["title"]})
+    assert "仅修改 title" in local and "禁止传 content" in local
+    assert "完整攻略" not in local and "逐日解说" not in local
+
+
+def test_formed_pending_instruction_is_single_canonical_block():
+    """已形成目标的注记只保留一段「尚未交付」，操作号口径唯一。
+
+    历史实现把两段同题注记拼接进同一注记，且“begin_report_task 返回的
+    最新 operation_id”与“本操作 operation_id”两种口径在重绑场景下互相
+    冲突——合并为单一模板后只允许“以当前有效操作为准”一种表述。
+    """
+    contract = ReportTaskPolicy(_Service(_Operations(_operation(
+        goal={"purpose": "executable", "source_message_id": "m-1",
+              "core_requirements": []},
+        goal_state="formed")))).current(
+            run_id="r-1", thread_id="t-1", actor_user_id="u-1")
+    instruction = contract.pending_instruction
+    assert instruction.count("本次报告任务尚未交付") == 1
+    assert "operation_id 以当前有效操作为准" in instruction
+    assert "begin_report_task 返回的最新 operation_id" not in instruction
+    assert "本操作 operation_id" not in instruction
+    # 关键写作/重绑/诚实约束在合并后仍保留。
+    assert "supersedes_operation_id" in instruction
+    assert "export-preview 技能" in instruction
+    assert "save_travel_report" in instruction
+    assert "不能只在对话中宣称完成" in instruction
+
+
+def test_formed_pending_instruction_stays_bounded():
+    """注记合并后长度必须低于两段拼接时的水平，防止重复文案回潮。"""
+    contract = ReportTaskPolicy(_Service(_Operations(_operation(
+        goal={"purpose": "executable", "source_message_id": "m-1",
+              "core_requirements": []},
+        goal_state="formed")))).current(
+            run_id="r-1", thread_id="t-1", actor_user_id="u-1")
+    assert len(contract.pending_instruction) < 600
+
+
+def test_trip_facts_text_joins_without_double_punctuation():
+    """事实注记以分号连接、末尾句号收束，段尾不得出现「。；」双标点。"""
+    from Agent.orchestration.report.report_task_policy import _trip_facts_text
+
+    facts = {
+        "day_count": 3, "nights": {}, "lodging": {}, "route": {},
+        "heritage": [{"name": "皮影戏"}],
+        "coverage": {}, "budget": {"value": None}, "structure": {},
+    }
+    text = _trip_facts_text(facts)
+    assert "。；" not in text
+    assert text.endswith("。")
+    assert "行程关联项目（仅供辨认）：皮影戏" in text
+    assert "预算未定" in text
+
+
 
 def test_complete_draft_report_does_not_claim_final_guide():
     draft = _summary(_operation(status="saved", assessment="complete",

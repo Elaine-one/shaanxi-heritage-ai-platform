@@ -911,18 +911,6 @@ def _artifact_svc(deps: CanonicalDeps) -> InMemoryArtifactService:
     return deps.artifact_service
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 @router.post("/revisions/{revision_id}/artifacts", response_model=ArtifactResponse,
              status_code=status.HTTP_201_CREATED)
 async def request_artifact(

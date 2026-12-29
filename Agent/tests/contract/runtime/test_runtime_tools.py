@@ -56,6 +56,19 @@ class TestToolExecutorBasics:
         result = asyncio.run(ex.execute_one(tool_call("id1", "needs_key", country="CN")))
         assert result.ok is False
         assert "city" in result.error_message
+        assert result.details["executed"] is False and result.details["next_step"]
+
+    def test_unknown_write_outcome_requires_verification_without_exposing_exception(self):
+        async def uncertain():
+            raise ValueError("private-tool-detail")
+
+        descriptor = make_descriptor("edit").model_copy(update={"mutation_scope": "working_plan"})
+        result = asyncio.run(self._executor([AsyncTool(descriptor, uncertain)]).execute_one(
+            tool_call("write", "edit")))
+        assert not result.ok and not result.retryable
+        assert result.details["mutation_scope"] == "working_plan"
+        assert "未知" in result.details["impact"] and "核实" in result.details["next_step"]
+        assert "private-tool-detail" not in str(result) and "ValueError" not in str(result)
 
 
 class TestToolTimeoutAndRetry:

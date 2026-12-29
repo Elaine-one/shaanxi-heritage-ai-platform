@@ -26,6 +26,30 @@ class TaskContract:
     #: 报告任务与规划轮共享工具面时，模型会越过阶段边界（在报告里改稿、
     #: 查地图），触发 superseded 循环和 token 空转；阶段工具面必须由任务声明。
     allowed_tools: tuple[str, ...] = ()
+    # ── 任务域声明（内核只消费声明，不内联领域特判）──
+    #: 上下文引导模式："planning"（规划引导注入，默认）| "none"（报告等
+    #: 任务抑制规划 guidance）。消费方 planning_model 按"非 planning 即
+    #: 抑制"处理。
+    guidance_mode: str = "planning"
+    #: 正文/保存调用被单步输出上限截断时，是否允许任务内压缩重试
+    #: （替代内核 ``task.key == "report"`` 特判）。
+    retry_on_truncation: bool = False
+    #: 截断重试声明族（retry_on_truncation 任务的配套文案）：
+    #: 最终必须完整调用的保存工具；截断的是其他工具时的领域尾句；
+    #: 保存调用本身被截断的领域说明；无工具调用的正文截断续写说明。
+    truncation_save_tool: str = ""
+    truncation_tool_note: str = ""
+    truncation_note: str = ""
+    truncation_resume_note: str = ""
+    #: 任务收尾预留注记（进入收尾三件事的域文案；空 = 内核通用兜底）。
+    finalization_instruction: str = ""
+    #: 任务墙钟收尾的用户可见文案（非保存态停机说明；空 = 内核任务无关
+    #: 通用口径。消费方见 policies.notes._wall_clock_gate_note；预算收尾
+    #: 注记是独立的结构文案，不在本字段内）。
+    wall_clock_note: str = ""
+    #: 任务激活注记前缀（内核任务注记 = 前缀 + pending_instruction；
+    #: 空串在消费方回退任务无关通用前缀，不拼领域词）。
+    activation_note_prefix: str = ""
 
     def __post_init__(self):
         if self.input_state is not None:

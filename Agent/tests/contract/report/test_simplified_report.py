@@ -787,7 +787,7 @@ def test_workbench_and_report_share_route_unmeasured_count():
     draft = SimpleNamespace(
         draft_id="d", version=1, manual_preferences=[], favorite_preferences=[],
         requirements=SimpleNamespace(
-            entries={},
+            entries={}, deferred=frozenset(),
             value_of=lambda key: "西安" if key == "departure_location" else None))
     plan = SimpleNamespace(plan_id="p1", latest_report_id=None)
     revision = SimpleNamespace(revision_id="rev-route", payload=payload)
@@ -2531,7 +2531,7 @@ def test_load_supplementary_research_records_only_after_cutoff():
 
 
 def test_legacy_goal_with_edit_outcome_still_loads():
-    """历史操作 goal 里的退役字段 edit_outcome 仍可读取，不做数据破坏。"""
+    """存量操作 goal 中携带的 edit_outcome 字段仍可正常读取，不做破坏性改写。"""
     from Agent.domain.plan_artifacts.report_operation import ReportGoal
 
     goal = ReportGoal.model_validate_json(
@@ -2854,6 +2854,16 @@ def test_route_record_without_explicit_mode_defaults_to_self_driving():
     payload["requested_days"] = 1
     records = [records[0]]
     records[0]["query"].pop("transport_mode", None)
+    facts = build_trip_facts(payload, records)
+    assert facts["route"]["status"] == "complete"
+    assert facts["route"]["rows"][0]["distance_km"] == 100
+
+
+def test_trip_facts_accept_canonical_route_query_mode():
+    """查询工具持久化的 canonical driving 与研究记录/报告口径一致，不误判为不匹配。"""
+    payload, records = _trip_payload()
+    for record in records:
+        record["query"]["transport_mode"] = "driving"
     facts = build_trip_facts(payload, records)
     assert facts["route"]["status"] == "complete"
     assert facts["route"]["rows"][0]["distance_km"] == 100

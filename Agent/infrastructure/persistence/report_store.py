@@ -14,6 +14,8 @@ from Agent.domain.plan_artifacts.report_operation import (
     ReportGoal, REPORT_TERMINATION_REASONS, terminal_operation_outcome)
 from Agent.core.contracts import HarnessRuntimeError
 
+from .planning_store import rows_with_isolation, storage_row
+
 _LOG = logging.getLogger(__name__)
 
 _FIELDS = ("operation_id", "owner_user_id", "thread_id", "plan_id", "request_key",
@@ -68,9 +70,12 @@ def _record(row):
     if row is None:
         return None
     result = dict(zip(_FIELDS, row))
-    result["goal"] = json.loads(result["goal"])
-    result["requirements_snapshot"] = json.loads(result["requirements_snapshot"]) if result["requirements_snapshot"] else None
-    result["review_state"] = json.loads(result["review_state"]) if result["review_state"] else None
+    # 行反序列化边界：JSON 列损坏按 StorageDataError 整读失败（500），
+    # 不伪装成请求校验（422）；与 planning_store.storage_row 同一通道。
+    with storage_row("report_operations", result["operation_id"], result["status"]):
+        result["goal"] = json.loads(result["goal"])
+        result["requirements_snapshot"] = json.loads(result["requirements_snapshot"]) if result["requirements_snapshot"] else None
+        result["review_state"] = json.loads(result["review_state"]) if result["review_state"] else None
     return result
 
 
@@ -167,7 +172,7 @@ class MySqlReportStore:
                 "AND owner_user_id=%s AND status='open' "
                 "ORDER BY created_at DESC,operation_id DESC",
                 (run_id, actor))
-            return [_record(row) for row in cursor.fetchall()]
+            return rows_with_isolation(cursor.fetchall(), _record)
 
     def has_open_for_run(self, run_id, actor):
         """Exact open-operation check for retirement; never limited or cached."""
@@ -190,7 +195,7 @@ class MySqlReportStore:
             cursor.execute(f"SELECT {_COLUMNS} FROM report_operations WHERE run_id=%s "
                            "AND owner_user_id=%s ORDER BY created_at DESC,operation_id DESC LIMIT %s",
                            (run_id, actor, limit))
-            records = [row for row in (_record(item) for item in cursor.fetchall()) if row]
+            records = [row for row in rows_with_isolation(cursor.fetchall(), _record) if row]
             if records:
                 self._owned_thread(cursor, records[0]["thread_id"], actor)
             return records

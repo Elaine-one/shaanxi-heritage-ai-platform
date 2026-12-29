@@ -21,7 +21,8 @@ from Agent.domain.plan_artifacts.plan import InMemoryPlanRepository
 from Agent.runtime import ModelResponse, RuntimeEventProjector, ToolExecutor
 from Agent.runtime.loop.agent_kernel import KernelContext, build_agent_loop_graph
 from Agent.runtime.loop.agent_state import initial_agent_state
-from Agent.runtime.loop.support import LoopRuntimeContext, _planning_stop_clause, _budget_exhausted_note
+from Agent.runtime.loop.support import LoopRuntimeContext, _planning_stop_clause
+from Agent.runtime.loop.policies.notes import _budget_exhausted_note
 from Agent.runtime.tooling.tools import ToolCallRequest
 from Agent.tools.report_preparation import build_report_task_tool, report_task_descriptor
 from Agent.tools.working_draft import (

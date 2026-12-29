@@ -76,7 +76,7 @@ def build_tool_execution_context(
     rt = ctx.rt
     tool_execution_context = dict(rt.execution_context or {})
     # 本轮用户原话（run 级、不持久化）：报告工具用它判断"用户是否明确要求生成"，
-    # 避免模型在"帮我安排一下"这类规划请求里自行启动报告（E1）。
+    # 避免模型在"帮我安排一下"这类规划请求里自行启动报告。
     user_input = state.get("user_input") or state.get("initial_user_input")
     if isinstance(user_input, str) and user_input.strip():
         tool_execution_context["_user_input"] = user_input
@@ -212,8 +212,8 @@ def _batch_reads_mergeable(rt, call_objs: Sequence[ToolCallRequest]) -> bool:
     按描述符显式字段判定：recovery_safe 幂等读取、无 mutation_scope、
     非任务激活、且显式 ``persists_research=False``。capture 包装的研究
     落库工具（含高德 walking 等 recovery_safe 读取）不满足末条，不得
-    合并——否则跳过执行会丢失研究记录/record_id。版本化读取
-    （read_working_draft/read_thread_research）有独立复用契约，同样排除。
+    合并——否则跳过执行会丢失研究记录/record_id。工作稿/研究记录的
+    版本化读取有独立复用契约，同样排除。
     任一调用是写工具、任务激活或未知工具时整批不合并，保持逐调用真实
     执行（读取可能与同批写/研究生产存在状态依赖）。
     """
