@@ -285,8 +285,17 @@ def _latest_working_draft_pin(entries, *, preserve, character_limit):
     return None
 
 
-def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
+def _default_project_characters() -> int:
+    """投影字符上限缺省与窗口派生同源（唯一预算来源；AST 守卫禁字面量）。"""
+    from Agent.runtime.models.token_estimation import resolve_context_budgets
+
+    return resolve_context_budgets(None).project_characters
+
+
+def project_history(entries, *, character_limit=None, keep_recent_exchanges=2,
                     working_set_character_limit=12000, pin_skills=True):
+    if character_limit is None:
+        character_limit = _default_project_characters()
     entries = _bound_live_observations([unfreeze_json(entry) for entry in entries])
     if _size(entries) <= character_limit:
         return entries
@@ -354,17 +363,18 @@ def project_history(entries, *, character_limit=24000, keep_recent_exchanges=2,
 
 def assemble_step(request, guidance, *, reminders=(), project_execution=True,
                   character_limit=None):
-    sections = [dict(section) for section in request.context.sections
-        if section.get("provenance", {}).get("planning_draft") is not True]
+    # 每步投影始终从 Run 初装配（rt.context）出发；初装配不含引导段，
+    # guidance 由 PlanningStateModel 每步注入一次，传入的 sections 原样保留。
+    sections = [dict(section) for section in request.context.sections]
     if guidance:
         sections.insert(0, {"source": ContextSource.SYSTEM_INSTRUCTION, "text": guidance,
-            "provenance": {"planning_draft": True, "prompt_kind": "system_core"}})
+            "provenance": {"prompt_kind": "system_core"}})
     # 把动态提醒放在静态指令之后，供供应方复用稳定前缀。
     for index, reminder in enumerate(reminders):
         if reminder:
             sections.insert(1 + index, {"source": ContextSource.SYSTEM_INSTRUCTION,
                 "text": str(reminder),
-                "provenance": {"planning_draft": True, "prompt_kind": "dynamic_reminder"}})
+                "provenance": {"prompt_kind": "dynamic_reminder"}})
     context = ContextOutput(thread_id=request.context.thread_id, sections=sections,
         total_tokens=sum(estimate_text_tokens(section.get("text", "")) for section in sections),
         trimmed_sources=list(request.context.trimmed_sources), dropped_sources=list(request.context.dropped_sources))

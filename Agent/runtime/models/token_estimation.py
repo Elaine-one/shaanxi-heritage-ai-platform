@@ -24,6 +24,9 @@ __all__ = [
     "CJK_MIN_CODEPOINT",
     "ContextBudgetSpec",
     "count_cjk",
+    "derive_compaction_output_tokens",
+    "derive_run_history_tokens",
+    "derive_run_layer_budgets",
     "estimate_text_tokens",
     "estimate_wire_tokens",
     "is_cjk",
@@ -61,7 +64,13 @@ def estimate_wire_tokens(text: str) -> int:
 
 @dataclass(frozen=True)
 class ContextBudgetSpec:
-    """各层上下文预算的单一来源（窗口派生，缺省为现行上限）。"""
+    """各层上下文预算的单一来源（窗口派生，缺省为现行上限）。
+
+    ``tool_surface_tokens`` / ``fixed_notes_tokens`` 为可选预留项：工具
+    schema 常驻面与每步固定注记的隐式成本声明位。当前生产链路尚未扣减
+    这两项（默认 0，保持压缩触发行为不变）；接入时由 ``BudgetFinalizer``
+    计入 ``available_tokens`` 判定。
+    """
 
     history_tokens: int
     recent_tokens: int
@@ -71,10 +80,75 @@ class ContextBudgetSpec:
     #: 窗口扣除输出预留与安全余量后的可用量；供压缩策略收紧输出预算，
     #: 与 window−reserved−safety 公式同源，避免各层重复计算而漂移。
     available_tokens: int
+    #: 派生本 spec 的源窗口（None=窗口未知档）；供 Run 层历史阈值等
+    #: 依赖原始窗口（而非 available）的公式作为纯派生函数使用。
+    context_window_tokens: int | None = None
+    #: 工具 schema 预留（参考规模：常驻 11 工具 ≈5.4k tok；默认 0）。
+    tool_surface_tokens: int = 0
+    #: 每步固定注记预留（任务注记/nudge；默认 0）。
+    fixed_notes_tokens: int = 0
 
 
 #: 输出预留缺省（未指定模型能力时的保守默认，与单步上限封顶一致）。
 _DEFAULT_RESERVED_OUTPUT_TOKENS = 16384
+
+# 窗口未知的缺省代表值（各层取缺省上限；本模块是预算字面量的唯一白名单）。
+_DEFAULT_HISTORY_TOKENS = 16000
+_DEFAULT_RECENT_TOKENS = 4000
+_DEFAULT_CHUNK_TOKENS = 24000
+_DEFAULT_ASSEMBLY_TOKENS = 32768
+_DEFAULT_PROJECT_CHARACTERS = 24000
+_DEFAULT_AVAILABLE_TOKENS = 32768
+
+#: 压缩/摘要输出的统一派生公式（小窗口收紧，避免预留过大）。
+_COMPACT_OUTPUT_CAP_TOKENS = 8192
+_COMPACT_OUTPUT_FLOOR_TOKENS = 1024
+
+# 执行历史（Run 层）压缩阈值的自适应档（公式为 spec 的纯派生）。
+_RUN_HISTORY_BASE_TOKENS = 24000
+_RUN_HISTORY_CAP_TOKENS = 96000
+_RUN_RETAIN_CAP_TOKENS = 8000
+_RUN_SUMMARY_INPUT_CAP_TOKENS = 24000
+_RUN_SKILL_CAP_TOKENS = 8000
+
+
+def derive_compaction_output_tokens(available_tokens: int) -> int:
+    """压缩模型调用的输出预算：min(cap, max(floor, available//4))。
+
+    会话层摘要与 Run 层执行摘要共用同一公式（原两处各写一份）。
+    """
+    return min(_COMPACT_OUTPUT_CAP_TOKENS,
+               max(_COMPACT_OUTPUT_FLOOR_TOKENS, int(available_tokens) // 4))
+
+
+def derive_run_layer_budgets(context_window_tokens: int | None,
+                             available_tokens: int) -> dict[str, int]:
+    """Run 层执行上下文各阈值的纯派生（公式为 spec 的纯派生函数）。
+
+    history 随窗口自适应（1/8 窗口放大、封顶），其余各层取缺省上限与
+    available 的较小者；completion 与会话层摘要同公式。
+    """
+    history = derive_run_history_tokens(context_window_tokens, available_tokens)
+    return {
+        "history_tokens": history,
+        "retain_tokens": min(_RUN_RETAIN_CAP_TOKENS, history // 3),
+        "summary_input_tokens": min(_RUN_SUMMARY_INPUT_CAP_TOKENS, int(available_tokens)),
+        "skill_tokens": min(_RUN_SKILL_CAP_TOKENS, int(available_tokens)),
+        "completion_tokens": derive_compaction_output_tokens(available_tokens),
+    }
+
+
+def derive_run_history_tokens(context_window_tokens: int | None,
+                              available_tokens: int) -> int:
+    """Run 层历史压缩阈值：小窗口保守档，大窗口按 1/8 窗口放大封顶。
+
+    避免大窗口下 5 万 token 就触发一次 40-50s 的压缩调用（压缩成本高于
+    保留上下文）；窗口未知时返回保守缺省档。
+    """
+    if context_window_tokens is None:
+        return _RUN_HISTORY_BASE_TOKENS
+    return min(max(_RUN_HISTORY_BASE_TOKENS, int(context_window_tokens) // 8),
+               _RUN_HISTORY_CAP_TOKENS, int(available_tokens))
 
 
 def resolve_context_budgets(
@@ -92,9 +166,12 @@ def resolve_context_budgets(
     取保守缺省 16384；显式值（含 0）按实使用，供装配/压缩/投影同口径派生。
     """
     defaults = ContextBudgetSpec(
-        history_tokens=16000, recent_tokens=4000, chunk_tokens=24000,
-        assembly_tokens=32768, project_characters=24000,
-        available_tokens=32768)  # 窗口未知的代表值（各层取缺省上限）
+        history_tokens=_DEFAULT_HISTORY_TOKENS,
+        recent_tokens=_DEFAULT_RECENT_TOKENS,
+        chunk_tokens=_DEFAULT_CHUNK_TOKENS,
+        assembly_tokens=_DEFAULT_ASSEMBLY_TOKENS,
+        project_characters=_DEFAULT_PROJECT_CHARACTERS,
+        available_tokens=_DEFAULT_AVAILABLE_TOKENS)
     if context_window_tokens is None:
         return defaults
     reserved = (_DEFAULT_RESERVED_OUTPUT_TOKENS
@@ -111,6 +188,7 @@ def resolve_context_budgets(
         assembly_tokens=min(defaults.assembly_tokens, available),
         project_characters=min(defaults.project_characters, available),
         available_tokens=available,
+        context_window_tokens=int(context_window_tokens),
     )
 
 

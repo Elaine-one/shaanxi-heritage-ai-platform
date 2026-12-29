@@ -328,7 +328,7 @@ class TestProductionFactoryBoundary:
         assert signature.parameters["executor"].default is inspect.Parameter.empty
 
     def test_dev_server_canonical_provider_path_still_requires_limits(self):
-        """C8 本地入口可显式用 canonical 七键，但运行时限制仍 fail-closed。"""
+        """本地 dev_server 入口可显式用 canonical 七键，但运行时限制仍 fail-closed。"""
         from Agent.bootstrap.dev_server import _load_dev_model_and_verify_url
         from Agent.core.contracts import RuntimeLimitsError
 
@@ -776,68 +776,6 @@ class TestRetryAndCancellation:
                 thread_id=new_thread_id(), run_id=new_run_id(), user_input="hi"))
         assert excinfo.value.retries_exhausted is False
         assert AuthFailed.calls == 1
-
-    async def test_complete_passthrough_reuses_retry_chain(self):
-        """辅助步出口：``complete`` 直通底层 provider，仍走
-        有界重试链（不吞异常，降级由调用方承担）。"""
-        class FlakyProvider:
-            def __init__(self):
-                self.calls = 0
-
-            async def complete(self, request):
-                self.calls += 1
-                if self.calls < 2:
-                    raise ModelProviderFailureError(
-                        ModelProviderFailureKind.UNAVAILABLE)
-                return ModelCallResult(content="ok", finish_reason="stop")
-
-            def stream(self, request):
-                raise NotImplementedError
-
-            async def aclose(self):
-                pass
-
-        provider = FlakyProvider()
-        model = self._model(provider, max_retries=3)
-        result = await model.complete(ModelCallRequest(
-            messages=(ModelCallMessage(role="user", content="hi"),),
-            tools=(), run_id=new_run_id(), thread_id=new_thread_id(),
-        ))
-        assert result.content == "ok"
-        assert provider.calls == 2
-
-    async def test_stream_passthrough_yields_provider_frames(self):
-        """叙述层出口：``stream`` 直通底层 provider 的流事件，
-        不经 step 聚合（终止校验由 provider 承担，降级由调用方承担）。"""
-        from Agent.runtime.model_provider import ModelStreamTextDelta
-
-        class StreamingProvider:
-            def __init__(self):
-                self.seen = None
-
-            async def complete(self, request):
-                raise NotImplementedError
-
-            def stream(self, request):
-                self.seen = request
-                return self._frames()
-
-            async def _frames(self):
-                yield ModelStreamTextDelta(text="你")
-                yield ModelStreamTextDelta(text="好")
-
-            async def aclose(self):
-                pass
-
-        provider = StreamingProvider()
-        model = self._model(provider, max_retries=2)
-        request = ModelCallRequest(
-            messages=(ModelCallMessage(role="user", content="hi"),),
-            tools=(), run_id=new_run_id(), thread_id=new_thread_id(),
-        )
-        chunks = [frame async for frame in model.stream(request)]
-        assert [frame.text for frame in chunks] == ["你", "好"]
-        assert provider.seen is request  # 原请求直通，不改写
 
     async def test_cancellation_propagates_unchanged(self):
         class CancellingProvider:
@@ -1423,8 +1361,8 @@ class TestStreamingSinkForwarding:
 
     async def test_retry_allowed_when_deltas_parsed_but_never_projected(self):
         # 报告任务形态：stream_sink=None——解析到的 delta 从未投影给用户，
-        # 不构成外部可见副作用；一次瞬时失败后仍应重试（此前被误判为
-        # "已输出"而直接失去重试）。
+        # 不构成外部可见副作用；一次瞬时失败后仍应重试（不能因内部解析到
+        # delta 就误判为已向用户输出而跳过重试）。
         class ScriptedStreamProvider:
             def __init__(self):
                 self.stream_calls = 0
@@ -1921,12 +1859,31 @@ class TestProviderRuntimeModelAdapter:
         assert response.request_interaction is False
         assert len(response.tool_calls) == 1
 
-    async def test_ask_user_takes_priority_over_other_tool_calls(self):
-        # 与其他工具调用并存时 ask_user 优先（挂起问询先于执行）；其余
-        # 调用丢弃——resume 后模型按新输入重新决定。
+    async def test_ask_user_mixed_with_other_tools_keeps_whole_batch(self):
+        """ask_user 与其他工具同批时不得提取交互，也不得静默丢弃任何调用。
+
+        静默丢弃同批工具会让模型误以为它们已执行且拿不到任何回执。正确
+        形态：整批按普通工具轮进入内核——其它调用照常执行，ask_user 由
+        批计划回传“必须单独调用”的可纠正错误，模型下一轮单独重发提问。
+        """
         provider = ScriptedProvider([ModelCallResult(
             tool_calls=(
                 ModelToolCall(tool_call_id="c1", name="search", arguments={"q": "x"}),
+                ModelToolCall(
+                    tool_call_id="c2", name="ask_user",
+                    arguments={"question": "几天行程？", "options": ["2 天", "3 天"]},
+                ),
+            ),
+        )])
+        model = ProviderRuntimeModel(provider)
+        response = await model.step(self._model_request())
+        assert response.request_interaction is False
+        assert [call.tool_call_id for call in response.tool_calls] == ["c1", "c2"]
+
+    async def test_pure_ask_user_call_still_suspends_for_answer(self):
+        """ask_user 是唯一工具调用时保持既有挂起行为。"""
+        provider = ScriptedProvider([ModelCallResult(
+            tool_calls=(
                 ModelToolCall(
                     tool_call_id="c2", name="ask_user",
                     arguments={"question": "几天行程？", "options": ["2 天", "3 天"]},

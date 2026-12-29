@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RuntimeModel 生产适配（请求组装、重试/降级、结果收窄）。
-
-自 ``Agent/runtime/model_provider.py`` RuntimeModel 生产适配段原样迁移。
-"""
+"""RuntimeModel 生产适配（请求组装、重试/降级、结果收窄）。"""
 
 from __future__ import annotations
 
@@ -17,6 +14,7 @@ from typing import Any, Callable
 
 from Agent.core.contracts import (
     ContextOutput,
+    ContextSource,
     ErrorCode,
     HarnessRuntimeError,
     ToolCatalog,
@@ -73,6 +71,12 @@ _CONTEXT_INVALID_MESSAGE = "模型输入上下文非法，运行已安全终止"
 # 模型侧澄清提问工具（transport 层拦截，永不进入 tool_step）。
 # 公开常量：工具描述符（tools/agent_tools.py）与拦截逻辑共用同一名字真相源。
 ASK_USER_TOOL_NAME = "ask_user"
+
+# 用户历史数据的来源决定消息角色。即使旧投影带有提示词标记，也不能将
+# 用户原话提升为系统指令。
+_USER_DATA_SOURCES = frozenset({
+    ContextSource.TRANSCRIPT_WINDOW.value, ContextSource.USER_MEMORY.value,
+})
 _ASK_USER_TOOL_NAME = ASK_USER_TOOL_NAME
 _ASK_USER_MAX_OPTIONS = 6
 _TOOL_RESULT_INVALID_MESSAGE = "模型工具回填结果非法，运行已安全终止"
@@ -161,14 +165,28 @@ class ProviderRuntimeModel:
     # ── 请求组装 ────────────────────────────────────────────────────────
 
     @staticmethod
+    def _section_source(section) -> str:
+        """段来源的归一化值（兼容枚举成员与反序列化后的纯字符串）。
+
+        ``ContextSource`` 是 ``str`` 枚举：内存中的段携带枚举成员，而
+        checkpoint/JSON 往返后是纯字符串；直接 ``str(member)`` 会得到
+        ``ContextSource.X`` 而非值，导致按值比较永远不命中。
+        """
+        source = section.get("source")
+        if isinstance(source, ContextSource):
+            return source.value
+        return str(source or "")
+
+    @staticmethod
     def _system_section_texts(
         context: ContextOutput, *, exclude_prompt_kinds: set[str] | None = None,
     ) -> list[str]:
-        """系统消息可用的段落文本（不含 USER_INPUT）。
+        """系统消息可用的段落文本（不含 USER_INPUT 与历史会话数据段）。
 
         ``USER_INPUT`` 段是装配期的可审计投影，真正发送时已由下方第一条
         user 消息承载；再并入 system 会在每次模型调用里重复一份当前输入
         （上限 2000 token，30 步 Run 最坏约 6 万 token 纯浪费）。
+        历史原文、摘要和长期偏好由 :meth:`_user_data_messages` 作为数据发送。
         """
         excluded = exclude_prompt_kinds or set()
         texts: list[str] = []
@@ -176,8 +194,10 @@ class ProviderRuntimeModel:
             provenance = section.get("provenance", {})
             if provenance.get("prompt_kind") in excluded:
                 continue
-            if (provenance.get("kind") == "input"
-                    or str(section.get("source") or "") == "user_input"):
+            if provenance.get("kind") == "input":
+                continue
+            source = ProviderRuntimeModel._section_source(section)
+            if source == ContextSource.USER_INPUT.value or source in _USER_DATA_SOURCES:
                 continue
             text = str(section.get("text") or "")
             if text.strip():
@@ -185,14 +205,28 @@ class ProviderRuntimeModel:
         return texts
 
     @staticmethod
+    def _user_data_messages(context: ContextOutput) -> list[ModelCallMessage]:
+        """历史和跨行程偏好使用 user 角色，顺序在本次用户输入之前。"""
+        return [
+            ModelCallMessage(role="user", content=str(section.get("text") or ""))
+            for section in context.sections
+            if ProviderRuntimeModel._section_source(section) in _USER_DATA_SOURCES
+            and str(section.get("text") or "").strip()
+        ]
+
+    @staticmethod
     def _split_system_messages(context: ContextOutput) -> list[ModelCallMessage]:
         """静态提示分轨：system_core 段为第一条 system 消息（逐字节
         稳定——provider 前缀缓存的计费基础），dynamic_reminder 段
         各成一条、稳定次序紧随其后；其余段并入末条 system 消息（与既有
-        ordered_text 语义一致的动态尾部）。任一形态缺失时回退单消息。"""
-        core_texts = [str(section.get("text") or "") for section in context.sections
+        ordered_text 语义一致的动态尾部；历史会话数据段除外——见
+        :meth:`_user_data_messages`）。任一形态缺失时回退单消息。"""
+        instructions = [s for s in context.sections
+                        if ProviderRuntimeModel._section_source(s)
+                        == ContextSource.SYSTEM_INSTRUCTION.value]
+        core_texts = [str(section.get("text") or "") for section in instructions
                       if section.get("provenance", {}).get("prompt_kind") == "system_core"]
-        reminder_texts = [str(section.get("text") or "") for section in context.sections
+        reminder_texts = [str(section.get("text") or "") for section in instructions
                           if section.get("provenance", {}).get("prompt_kind") == "dynamic_reminder"]
         if not core_texts:
             # 无静态核标记（旧装配/非规划入口）：退回单消息形态。
@@ -220,12 +254,16 @@ class ProviderRuntimeModel:
             if self._static_prompt_reminder:
                 messages.extend(self._split_system_messages(context))
             else:
-                # 旧单 system 形态同样不得重复 USER_INPUT（由 user 消息承载）。
+                # 旧单 system 形态同样不得重复 USER_INPUT（由 user 消息承载），
+                # 也不得并入历史会话数据段（见 _user_data_messages）。
                 system_text = "\n".join(self._system_section_texts(context))
                 if system_text.strip():
                     messages.append(
                         ModelCallMessage(role="system", content=system_text)
                     )
+            # 历史会话数据在 system 指令之后、当前用户输入之前以 user 角色
+            # 进入；system 消息里不再出现任何历史正文。
+            messages.extend(self._user_data_messages(context))
         # 第一条用户消息：多轮时取**原始输入**（``user_input`` 已被 resume
         # 答案改写，不能再用它当首条）；单轮或直接调用时回退到 ``user_input``。
         first_user = request.initial_user_input or request.user_input
@@ -615,15 +653,20 @@ class ProviderRuntimeModel:
     def _extract_ask_user(self, result: ModelCallResult) -> ModelCallResult:
         """把模型的 ``ask_user`` 工具调用转成结构化 interaction。
 
-        每轮只处理首个 ask_user，它可以包含多道题。有效提问走挂起与恢复，
-        不进入外部工具执行路径。参数不合法时保留原调用，由交互中间件
-        返回可供模型修正的错误。
+        每轮只处理首个 ask_user，它可以包含多道题，且必须是本响应唯一的
+        工具调用。有效提问走挂起与恢复，不进入外部工具执行路径。参数不
+        合法或同响应还调用了其它工具时保留原调用整批进入工具轮：其它工具
+        照常执行，ask_user 由批计划回传“必须单独调用”的可纠正错误——
+        不得只提取提问而静默丢弃同批工具调用（模型会误以为它们已执行，
+        且拿不到任何回执）。
         """
         call = next(
             (c for c in result.tool_calls if c.name == _ASK_USER_TOOL_NAME),
             None,
         )
         if call is None:
+            return result
+        if len(result.tool_calls) > 1:
             return result
         batch = self._extract_ask_user_questions(
             call.arguments, max_questions=self._max_questions_per_batch)
@@ -952,47 +995,6 @@ class ProviderRuntimeModel:
             streamed=streamed,
             continuation={"reasoning_content": result.reasoning_content} if result.reasoning_content is not None else None,
         )
-
-    def _preflight_request_window(self, request: ModelCallRequest) -> None:
-        """直通出口的上下文预检（与 ``step`` 同一口径；无窗口配置时跳过）。"""
-        if self._context_window_tokens is None:
-            return
-        output_tokens = request.max_output_tokens or 0
-        input_estimate = self._measure_call_request(
-            request, output_tokens=output_tokens).input_tokens
-        if input_estimate + output_tokens > self._context_window_tokens:
-            raise ModelProviderFailureError(
-                ModelProviderFailureKind.CONTEXT_OVERFLOW,
-                reason="context_overflow_preflight")
-
-    async def complete(self, request: ModelCallRequest) -> ModelCallResult:
-        """单轮补全直通（管线内辅助步的显式出口）。
-
-        供 ``ModelTextCompleter``（出发地歧义仲裁 / 行程叙述撰写）使用：
-        复用 provider 的有界重试链，但**不经** ``step``——不带 Run 级
-        wall-clock 预算、不做工具历史构造（请求方自带 ``tools=()``）。
-        仍做上下文窗口预检；调用方对失败自有降级路径（仲裁回落"如实呈现
-        歧义"、叙述回落确定性呈现），本方法不吞异常。
-        """
-        self._preflight_request_window(request)
-        return await self._complete_with_retries(
-            request, retry_key=request.run_id or "provider")
-
-    def stream(self, request: ModelCallRequest):
-        """流式单轮直通（叙述层：长输出的分块读取语义）。
-
-        与 :meth:`complete` 同边界——不经 ``step``、不做工具历史构造；
-        逐帧产出内层 provider 的规范化流事件（``ModelStreamTextDelta``/
-        ``ModelStreamToolCall``/``ModelStreamDone``）。流式下读取超时只
-        约束**分块间隔**而非整体解码时长，慢解码不再被误杀；终止校验
-        （finish_reason 缺失 fail-closed）仍由 provider 承担。
-        """
-        async def _frames():
-            self._preflight_request_window(request)
-            async for frame in self._provider.stream(request):
-                yield frame
-
-        return _frames()
 
     async def aclose(self) -> None:
         """释放 provider 底层资源（幂等；所有权归构造方/工厂的调用方）。"""

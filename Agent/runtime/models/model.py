@@ -105,9 +105,18 @@ class ModelRequest:
     # 降级：本次调用预算门需额外计入的**已记账预留**
     # （主模型失败后结转给次模型）。0=无结转（既有行为）。
     carry_charged: int = 0
-    #: 当前阶段任务键（如 report）。仅用于上下文装配按职责隔离（报告任务
-    #: 不再注入规划 guidance）；None=普通对话/规划。
+    #: 当前阶段任务键（如 report）。审计/装配身份标识；None=普通对话/规划。
     task_key: str | None = None
+    #: 当前任务的引导模式声明（TaskContract.guidance_mode）：
+    #: "planning"（默认）注入规划 guidance，非 planning（报告任务声明
+    #: "none"）抑制。上下文装配按声明隔离职责，不再按任务键特判。
+    guidance_mode: str = "planning"
+    #: ``prepare_context`` 产出的定稿投影句柄
+    #: (:class:`Agent.context.prepared.PreparedContext`)。仅内核 wrap 装配
+    #: 时在进程内传递（``KernelContext.prepared_context`` → 本字段），
+    #: **绝不落 checkpoint/序列化**；None=回退完整投影路径（恢复、首次、
+    #: 句柄失效）。会话层按 fingerprint 复核后才消费。
+    prepared_projection: Any | None = None
 
 
 @dataclass(frozen=True)

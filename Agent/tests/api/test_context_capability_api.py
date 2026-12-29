@@ -21,6 +21,7 @@ from Agent.core.contracts import (
     for_testing,
 )
 from Agent.domain import InMemoryArtifactService, InMemoryPlanRepository
+from Agent.runtime.session.conversation_context import ConversationContextModel
 from Agent.runtime import (
     InMemoryHeritageHarness,
     ModelResponse,
@@ -38,6 +39,7 @@ from Agent.threads import (
     ThreadMetadata,
     TranscriptMessage,
 )
+from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
 from _identity_stub import SessionIdentityProviderStub
 
 from Agent.core.contracts import new_message_id, new_thread_id
@@ -92,9 +94,15 @@ def _build():
         ),
         checkpoint_provider=rs._provider,
     )
+    # 与生产装配同构：模型经会话投影层包装（每步从 Transcript owner 重建
+    # 窗口；初装配只承载引用声明）。
+    run_model = ConversationContextModel(
+        model, thread_repo=trepo, transcript_repo=tr,
+        summary_store=InMemoryConversationSummaryStore(trepo, tr),
+    )
     harness = InMemoryHeritageHarness(
         deps=deps_h, thread_repo=trepo, transcript_repo=tr,
-        recovery_store=rs, model=model, executor=executor,
+        recovery_store=rs, model=run_model, executor=executor,
     )
     plan_repo = InMemoryPlanRepository()
     stub = SessionIdentityProviderStub()

@@ -122,7 +122,8 @@ class TestCanonicalReferencesWork:
     def _budget(self):
         return AssemblyBudget(total_tokens=10000, per_source_tokens={})
 
-    def test_legit_refs_assemble_with_authorized_window_text(self):
+    def test_legit_refs_assemble_reference_only(self):
+        """合法引用通过装配校验；正文不进初装配输出。"""
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
         ref = seeded.append("user", "第一轮历史正文")
         sref = SummaryReference(
@@ -140,12 +141,13 @@ class TestCanonicalReferencesWork:
         out = PriorityContextAssembler(
             system_instruction="sys", transcript_resolver=seeded.resolver(),
         ).assemble(req)
-        assert ref.message_id in out.ordered_text
-        assert "第一轮历史正文" in out.ordered_text
-        # JSON roundtrip 仍通过校验
+        assert "第一轮历史正文" not in out.ordered_text
+        assert ref.message_id not in out.ordered_text
+        # JSON roundtrip 仍通过校验（refs 是 ContextRequest 的持久形态）
         dumped = req.model_dump(mode="json")
         rebuilt = ContextRequest.model_validate(dumped)
         assert rebuilt.thread_id == req.thread_id
+        assert [r.message_id for r in rebuilt.recent_window_refs] == [ref.message_id]
 
 
 class TestThreadOwnerIsolation:
@@ -198,10 +200,9 @@ class TestThreadOwnerIsolation:
         out = PriorityContextAssembler(
             system_instruction="sys", transcript_resolver=seeded.resolver(),
         ).assemble(req)
-        assert m1.message_id in out.ordered_text
-        assert m2.message_id in out.ordered_text
-        assert "第一句授权正文" in out.ordered_text
-        assert "第二句授权正文" in out.ordered_text
+        # 同 Thread 多引用通过 owner 校验；正文引用声明不进入初装配输出
+        assert "第一句授权正文" not in out.ordered_text
+        assert "第二句授权正文" not in out.ordered_text
 
 
 class TestContextPublicExports:

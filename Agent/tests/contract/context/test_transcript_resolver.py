@@ -6,7 +6,7 @@
 伪造/不存在/重复/缺失/非法结构/仓储故障一律统一安全错误，不泄露
 受保护 ID 或正文；唯一真相源仍是 TranscriptRepository。
 
-：读取范围反例——resolver 只经精确读取协议
+读取范围约束：resolver 只经精确读取协议
 （``get_messages_by_ids``）按显式引用 ID 集合取数，禁止按 Thread 全量
 读取后内存过滤；输出顺序只由引用顺序决定。
 """
@@ -16,10 +16,7 @@ import inspect
 import pytest
 
 import Agent.context.transcript_resolver as transcript_resolver_module
-from Agent.context.v1_context import PriorityContextAssembler
 from Agent.core.contracts import (
-    AssemblyBudget,
-    ContextRequest,
     MessageReference,
     ThreadStatus,
     TranscriptResolutionError,
@@ -291,7 +288,7 @@ class TestResolverFailClosed:
 
 
 class TestResolverErrorHygiene:
-    """安全错误不泄露受保护 message_id / 正文（ 脱敏原则）。"""
+    """安全错误不泄露受保护 message_id / 正文（错误信息脱敏）。"""
 
     def test_error_messages_do_not_leak_ids_or_content(self):
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
@@ -326,7 +323,7 @@ class TestResolverErrorHygiene:
 
 class _ExactReadSpy:
     """精确读取探针：记录 ``get_messages_by_ids`` 实参；全量列表读取接口
- 被触碰即失败（行为级证明 resolver 只走精确读取路径，）。"""
+ 被触碰即失败（行为级证明 resolver 只走精确读取路径）。"""
 
     def __init__(self, repo):
         self._repo = repo
@@ -387,23 +384,24 @@ class TestResolverExactRead:
         assert [m.content for m in resolved] == ["窗口内正文-A", "窗口内正文-B"]
 
     def test_window_text_excludes_out_of_window_history(self):
-        """模型输入只出现窗口内正文，窗口外正文绝不出现。"""
+        """授权解析只返回显式引用的窗口内正文；窗口外正文绝不出现。
+
+        （初装配不再渲染窗口正文后，"模型输入只出现窗口内正文"的边界由
+        ConversationContextModel 每步窗口重建承担；本断言收窄到 resolver
+        产出本身的精确读取边界。）
+        """
         seeded = SeededTranscriptContext(thread_id=new_thread_id())
         for i in range(50):
             seeded.append("user", f"窗口外正文-{i:02d}")
         r1 = seeded.append("assistant", "窗口内正文-A")
         r2 = seeded.append("user", "窗口内正文-B")
-        out = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=seeded.resolver(),
-        ).assemble(ContextRequest(
-            thread_id=seeded.thread_id, user_input="当前问题",
+        resolved = seeded.resolver().resolve(
+            thread_id=seeded.thread_id,
             actor_user_id=seeded.actor_user_id,
-            recent_window_refs=[r1, r2],
-            budget=AssemblyBudget(total_tokens=100000, per_source_tokens={}),
-        ))
-        assert "窗口内正文-A" in out.ordered_text
-        assert "窗口内正文-B" in out.ordered_text
-        assert "窗口外正文-" not in out.ordered_text
+            references=[r1, r2],
+        )
+        assert [m.content for m in resolved] == ["窗口内正文-A", "窗口内正文-B"]
+        assert not any("窗口外正文-" in m.content for m in resolved)
 
     def test_output_order_follows_references_despite_repo_order(self):
         """仓储故意乱序返回时，resolver 仍按引用顺序输出（不依赖仓储序）。"""

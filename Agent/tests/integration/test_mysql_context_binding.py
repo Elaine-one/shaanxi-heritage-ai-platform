@@ -178,6 +178,20 @@ def _harness(comps, model, executor, *, assembler=None):
     )
 
 
+def _conversation_model(comps, model):
+    """生产组合形态：ConversationContextModel 每步从 Transcript owner 重建窗口。"""
+    from Agent.runtime.session.conversation_context import (
+        ConversationContextModel, ConversationContextPolicy,
+    )
+    return ConversationContextModel(
+        model,
+        thread_repo=comps.thread_store,
+        transcript_repo=comps.transcript_store,
+        summary_store=comps.conversation_summary_store,
+        policy=ConversationContextPolicy(),
+    )
+
+
 def _run(coro):
     return asyncio.run(coro)
 
@@ -211,7 +225,9 @@ class TestMySqlContextCapabilityBinding:
             [ModelResponse(content="完成", done=True, token_usage=1)],
             on_step=lambda r: captured.append(r),
         )
-        harness = _harness(comps, model, ToolExecutor(
+        # 生产组合：ConversationContextModel 负责每步窗口正文（初装配只保留
+        # 引用声明，不在 PriorityContextAssembler 预渲染 Transcript）。
+        harness = _harness(comps, _conversation_model(comps, model), ToolExecutor(
             [_echo_tool()], default_timeout_seconds=10))
 
         async def drive():
@@ -227,7 +243,7 @@ class TestMySqlContextCapabilityBinding:
         assert request.context is not None, "持久化路径模型输入未经组装"
         assert request.context.thread_id == tid
         assert "当前问题" in request.context.ordered_text
-        # 同 Thread 授权历史正文经 resolver 进入模型输入
+        # 同 Thread 授权历史正文经 ConversationContextModel 进入模型输入
         assert "历史正文标记" in request.context.ordered_text
         assert request.allowed_tools == ("echo",)
         assert model.steps_taken == 1
@@ -264,58 +280,69 @@ class TestMySqlContextCapabilityBinding:
             str(m.role.value).lower() != "assistant" for m in messages
         )
 
-    def test_persistent_run_window_out_history_not_in_model_input(
+    def test_persistent_run_initial_assembler_reference_only_and_history_owner(
         self, comps, user_id, cleanup,
     ):
-        """真实 MySQL 路径窗口外历史不进入模型输入；
- assembler 实际请求的精确读取集合只包含窗口内 IDs。"""
+        """初始装配不预渲染历史正文；生产会话层从 MySQL Transcript owner 重建
+        同 Thread 授权历史并隔离其他线程正文。"""
         tid = new_thread_id()
         cleanup["threads"].append(tid)
         comps.thread_store.create(ThreadMetadata(thread_id=tid, user_id=user_id))
-        # 最早 3 条为窗口外、最近 7 条为窗口内历史；+ 当前消息共 11 条，
-        # 窗口 = 最近 8 条（含当前），窗口外 3 条全部出局。
-        out_texts = [f"窗口外正文-{i}" for i in range(3)]
-        in_texts = [f"窗口内正文-{i}" for i in range(7)]
-        seq = 0
-        for text in out_texts + in_texts:
-            seq += 1
+        other_tid = new_thread_id()
+        cleanup["threads"].append(other_tid)
+        comps.thread_store.create(ThreadMetadata(thread_id=other_tid, user_id=user_id))
+        in_texts = [f"历史正文-{i}" for i in range(7)]
+        for seq, text in enumerate(in_texts, 1):
             comps.transcript_store.append(TranscriptMessage(
                 message_id=new_message_id(), thread_id=tid, sequence=seq,
                 role=MessageRole.USER, content=text, run_id=None,
             ))
+        comps.transcript_store.append(TranscriptMessage(
+            message_id=new_message_id(), thread_id=other_tid, sequence=1,
+            role=MessageRole.USER, content="跨线程正文", run_id=None,
+        ))
 
+        # ① 仅默认初装配（无会话层）：历史正文不在模型中，只保留当前输入。
         captured = []
-        model = FakeModel(
+        raw_model = FakeModel(
             [ModelResponse(content="完成", done=True, token_usage=1)],
             on_step=lambda r: captured.append(r),
         )
-        harness = _harness(comps, model, ToolExecutor(
+        harness = _harness(comps, raw_model, ToolExecutor(
             [], default_timeout_seconds=10))
 
-        async def drive():
+        async def drive_open():
             handle = await harness.start_run(StartRunCommand(
                 thread_id=tid, user_input="当前问题", actor_user_id=user_id))
             return handle.run_id, await _wait_terminal(harness, handle.run_id)
 
-        run_id, final = _run(drive())
+        run_id, final = _run(drive_open())
         cleanup["runs"].append(run_id)
         assert final.status is RunStatus.COMPLETED, final
-        assert captured, "模型未被调用"
-        text = captured[0].context.ordered_text
-        for t in out_texts:
-            assert t not in text
-        for t in in_texts:
-            assert t in text
-        assert "当前问题" in text
-        # assembler 实际请求的精确读取集合（provenance message_refs）经
-        # 真实 MySQL 精确读取只返回这些 IDs 对应消息；窗口外正文不在其中。
-        window = next(
-            s for s in captured[0].context.sections
-            if s["source"] == ContextSource.TRANSCRIPT_WINDOW.value
+        assert captured and "当前问题" in captured[0].context.ordered_text
+        for text in in_texts:
+            assert text not in captured[0].context.ordered_text
+
+        # ② 生产组合（ConversationContextModel）：同 Thread 历史进入模型输入，
+        # 其他线程正文不进入。
+        captured_owner = []
+        owner_model = FakeModel(
+            [ModelResponse(content="完成", done=True, token_usage=1)],
+            on_step=lambda r: captured_owner.append(r),
         )
-        refs = list(window["provenance"]["message_refs"])
-        fetched = comps.transcript_store.get_messages_by_ids(tid, refs)
-        assert len(fetched) == len(refs)
-        assert {m.message_id for m in fetched} == set(refs)
-        assert not ({m.content for m in fetched} & set(out_texts))
-        assert {m.content for m in fetched} == set(in_texts) | {"当前问题"}
+        owner_harness = _harness(comps, _conversation_model(comps, owner_model),
+                                 ToolExecutor([], default_timeout_seconds=10))
+
+        async def drive_owner():
+            handle = await owner_harness.start_run(StartRunCommand(
+                thread_id=tid, user_input="当前问题", actor_user_id=user_id))
+            return handle.run_id, await _wait_terminal(owner_harness, handle.run_id)
+
+        run_id, final = _run(drive_owner())
+        cleanup["runs"].append(run_id)
+        assert final.status is RunStatus.COMPLETED, final
+        text = captured_owner[0].context.ordered_text
+        assert "当前问题" in text
+        for marker in in_texts:
+            assert marker in text
+        assert "跨线程正文" not in text

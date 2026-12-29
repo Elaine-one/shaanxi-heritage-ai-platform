@@ -4,8 +4,7 @@
 覆盖：
 - LLM_REASONING_RESERVE_TOKENS 解析/缺省推导/校验；
 - 业务内容预算 → provider 输出上限换算（含推理预留与硬上限）；
-- 辅助网关 / 主 Agent 内核 / 标题 / 摘要 / 纯文本补全的输出预算换算；
-- 直通出口上下文预检与截断语义；
+- 辅助网关 / 主 Agent 内核 / 标题 / 摘要的输出预算换算；
 - 流式与非流式下推理输出计入输出上限与预留结算。
 """
 from __future__ import annotations
@@ -43,7 +42,6 @@ from Agent.runtime.models.model_capabilities import (
 )
 from Agent.runtime.model_provider import (
     CanonicalLlmConfigError,
-    ModelCallMessage,
     ModelCallResult,
     ModelCallRequest,
     ModelProviderFailureKind,
@@ -476,7 +474,7 @@ def test_reasoning_reserve_is_included_in_context_window_preflight():
     assert provider.calls == []
 
 
-# ── 主 Agent 内核 / 标题 / 摘要 / 纯文本补全的预算换算 ──────────────────
+# ── 主 Agent 内核 / 标题 / 摘要的预算换算 ────────────────────────────────
 
 
 class _CapabilityLoopModel:
@@ -604,90 +602,6 @@ def test_run_summary_budget_includes_reasoning_reserve():
         model, policy=RunContextPolicy(history_tokens=1200, retain_tokens=600))
     asyncio.run(manager.prepare(request))
     assert model.calls[0].budget.max_output_tokens == 8192 + 8192
-
-
-def test_text_completers_apply_capability_output_budget():
-    from Agent.runtime.presentation.text_completer import ModelStreamTextCompleter, ModelTextCompleter
-
-    class Provider:
-        capabilities = ModelCapabilities(
-            reasoning_output=True, reasoning_reserve_tokens=8192)
-
-        def __init__(self):
-            self.requests = []
-
-        async def complete(self, request):
-            self.requests.append(request)
-            return ModelCallResult(content="文本")
-
-        async def stream(self, request):
-            self.requests.append(request)
-            yield ModelStreamTextDelta(text="文本")
-            yield ModelStreamDone(usage=None, finish_reason="stop")
-
-    provider = Provider()
-    assert asyncio.run(ModelTextCompleter(provider)("问题")) == "文本"
-    assert provider.requests[-1].max_output_tokens == 4096 + 8192
-    assert asyncio.run(ModelTextCompleter(provider, content_tokens=512)("问题")) == "文本"
-    assert provider.requests[-1].max_output_tokens == 512 + 8192
-    assert asyncio.run(ModelStreamTextCompleter(provider)("问题")) == "文本"
-    assert provider.requests[-1].max_output_tokens == 4096 + 8192
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_text_completers_reject_truncated_output(stream):
-    from Agent.runtime.presentation.text_completer import ModelStreamTextCompleter, ModelTextCompleter
-
-    class TruncatedProvider:
-        capabilities = ModelCapabilities(
-            reasoning_output=True, reasoning_reserve_tokens=8192)
-
-        async def complete(self, request):
-            return ModelCallResult(content="部分", finish_reason="length")
-
-        async def stream(self, request):
-            yield ModelStreamTextDelta(text="部分")
-            yield ModelStreamDone(usage=None, finish_reason="length")
-
-    provider = TruncatedProvider()
-    completer = (
-        ModelStreamTextCompleter(provider) if stream
-        else ModelTextCompleter(provider))
-    with pytest.raises(AuxiliaryOutputUnavailable) as caught:
-        asyncio.run(completer("问题"))
-    assert caught.value.reason == "output_truncated"
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_direct_completer_preflight_rejects_context_overflow(stream):
-    class UnusedProvider:
-        async def complete(self, request):
-            raise AssertionError("预检失败不得到达 provider")
-
-        def stream(self, request):
-            raise AssertionError("预检失败不得到达 provider")
-
-        async def aclose(self):
-            pass
-
-    model = ProviderRuntimeModel(
-        UnusedProvider(), max_retries=0, context_window_tokens=1000)
-    request = ModelCallRequest(
-        messages=(ModelCallMessage("user", "很长的问题" * 100),),
-        tools=(), run_id="run", thread_id="thread", max_output_tokens=100)
-
-    async def run():
-        if stream:
-            async for _ in model.stream(request):
-                pass
-        else:
-            await model.complete(request)
-
-    with pytest.raises(HarnessRuntimeError) as caught:
-        asyncio.run(run())
-    assert caught.value.code is ErrorCode.MODEL_PROVIDER_REJECTED
-    assert caught.value.error.details == {"reason": "context_overflow_preflight"}
-    assert "已尝试压缩" not in caught.value.error.message
 
 
 def test_conversation_summary_budget_includes_reasoning_reserve():

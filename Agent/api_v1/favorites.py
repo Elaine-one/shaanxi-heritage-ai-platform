@@ -15,7 +15,7 @@
   identity provider 判定的 actor 做交叉断言（不一致即 fail-closed）；
 
 与 ``auth.py`` 同族（请求域桥接：转发浏览器凭据到 Django），因此留在传输
-层包内；上下文装配器部分见 ``Agent.context.planning_aware``。
+层包内；规划引导注入见 ``runtime/session/planning_model.py``（每步一次）。
 
 无全局状态；所有资源显式注入。
 """

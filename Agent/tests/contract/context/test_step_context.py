@@ -50,7 +50,7 @@ def test_old_exchange_projection_keeps_references_without_fabricating_observatio
 
 
 def test_elided_round_keeps_query_signature_so_research_is_not_repeated():
-    """真实失败轨迹（卡片入口 run 24fe22df）：模型丢失已查事实后
+    """真实失败轨迹：模型丢失已查事实后
  以相同参数重复 query_heritage 25 次。省略注必须保留"查过什么"，否则模型
  无法判断资料已到手。"""
     history = [
@@ -88,6 +88,12 @@ def test_projection_stays_bounded_with_many_research_rounds():
 
 
 def test_guidance_refresh_and_history_projection_share_immutable_step_boundary():
+    """每步投影不改写初装配段、刷新 guidance、投影历史（不可变步边界）。
+
+    装配器不预注入引导段，步骤投影保留初装配段原样（production 初装配
+    没有引导段，这里
+    用普通段替身锁定"不丢段"契约）。
+    """
     seen = []
 
     class Model:
@@ -96,12 +102,13 @@ def test_guidance_refresh_and_history_projection_share_immutable_step_boundary()
             return ModelResponse(done=True)
 
     context = ContextOutput(thread_id="thread", sections=[{"source": "system_instruction", "text": "旧事实",
-        "provenance": {"planning_draft": True}}], total_tokens=3)
+        "provenance": {"kind": "core"}}], total_tokens=3)
     request = ModelRequest(thread_id="thread", run_id="run", actor_user_id="actor", context=context,
         model_history=tuple(exchange(i, "公开资料" * 3000) for i in range(5)))
     wrapper = PlanningStateModel(Model(), lambda *args: "最新需求版本 8")
     asyncio.run(wrapper.step(request))
-    assert "最新需求版本 8" in seen[0].context.ordered_text and "旧事实" not in seen[0].context.ordered_text
+    assert "最新需求版本 8" in seen[0].context.ordered_text
+    assert "旧事实" in seen[0].context.ordered_text  # 初装配段不被步骤投影丢弃
     assert "旧事实" in request.context.ordered_text
     assert request.model_history[0]["kind"] == "tool_exchange"
     assert len(json.dumps(unfreeze_json(seen[0].model_history[0]), ensure_ascii=False)) < 2500

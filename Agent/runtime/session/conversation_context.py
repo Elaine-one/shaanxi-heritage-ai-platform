@@ -8,38 +8,81 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from uuid import uuid4
 from pydantic import ValidationError
 
 from Agent.core.contracts import ContextOutput, ContextSource, ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
+from Agent.context.budgets import finalize_budget
+from Agent.context.prepared import (
+    PreparedContext, projection_fingerprint, spliced_history,
+)
 from Agent.threads.context_checkpoint import (
     ConversationSummary, SummaryContent, require_thread_owner, transcript_digest, transcript_body,
 )
 from Agent.runtime.models.auxiliary_model import BoundedAuxiliaryGateway, AuxiliaryOutputUnavailable
 from Agent.runtime.models.model_capabilities import resolve_provider_output_tokens
 from ..model_provider import estimate_wire_tokens
+from Agent.runtime.execution.run_context import ARCHIVE_READER
 from Agent.runtime.execution.run_context import MAX_FORCE_ATTEMPTS_PER_SPAN as _MAX_FORCE_ATTEMPTS_PER_SPAN
 from Agent.runtime.execution.run_context import RunContextManager
 from Agent.runtime.session.conversation_titles import ConversationTitleGenerator
 
 
+_DEFAULTS_CACHE = None
+
+
+def _conversation_defaults():
+    """缺省档由 resolve_context_budgets(None) 派生（唯一预算来源）。
+
+    本模块不再出现 16000/4000/24000/8192 等预算字面量（AST 守卫
+    ``test_budget_sources`` 锁定）；直接构造 ``ConversationContextPolicy()``
+    与窗口未知档完全同值。首次访问惰性求值并缓存（避免类定义前向引用）。
+    """
+    global _DEFAULTS_CACHE
+    if _DEFAULTS_CACHE is None:
+        from Agent.runtime.models.token_estimation import (
+            derive_compaction_output_tokens, resolve_context_budgets,
+        )
+
+        spec = resolve_context_budgets(None)
+        _DEFAULTS_CACHE = SimpleNamespace(
+            history_tokens=spec.history_tokens,
+            recent_tokens=spec.recent_tokens,
+            chunk_tokens=spec.chunk_tokens,
+            summary_output_tokens=derive_compaction_output_tokens(spec.available_tokens),
+            project_characters=spec.project_characters,
+            assembly_tokens=spec.assembly_tokens,
+            available_tokens=spec.available_tokens,
+        )
+    return _DEFAULTS_CACHE
+
+
 @dataclass(frozen=True)
 class ConversationContextPolicy:
-    history_tokens: int = 16000
-    recent_tokens: int = 4000
-    chunk_tokens: int = 24000
+    # 缺省值由 _conversation_defaults 派生（见 field default）；
+    # 预算数值唯一来源是 resolve_context_budgets。
+    history_tokens: int = field(default_factory=lambda: _conversation_defaults().history_tokens)
+    recent_tokens: int = field(default_factory=lambda: _conversation_defaults().recent_tokens)
+    chunk_tokens: int = field(default_factory=lambda: _conversation_defaults().chunk_tokens)
     # Completion usage includes provider reasoning, not just visible JSON.
-    summary_output_tokens: int = 8192
+    summary_output_tokens: int = field(default_factory=lambda: _conversation_defaults().summary_output_tokens)
     summary_characters: int = 2400
     max_chunks_per_step: int = 4
-    # 执行历史投影字符上限（与窗口派生同源，见 from_window）。
-    project_characters: int = 24000
+    # 执行历史投影字符上限（与窗口派生同源，见 from_spec）。
+    project_characters: int = field(default_factory=lambda: _conversation_defaults().project_characters)
     # 已压缩范围内保留的最近真实用户原话字符预算（类 Codex 用户消息保真层）：
     # 与摘要并存，避免迭代摘要丢失用户否定/纠正/约束。
     user_message_characters: int = 1600
+    # 最终 sections 的总预算口径（BudgetFinalizer 断言）：取窗口可用量
+    # （window−reserved−safety，与 provider 预检同源）而非初装配
+    # assembly_tokens——最终投影在初装配之上叠加会话窗口/技能资产/运行摘要，
+    # 用初装配预算断言会把合法叠加误报为超限。
+    assembly_tokens: int = field(default_factory=lambda: _conversation_defaults().assembly_tokens)
+    available_tokens: int = field(default_factory=lambda: _conversation_defaults().available_tokens)
 
     def __post_init__(self):
         if (min(self.history_tokens, self.recent_tokens, self.chunk_tokens,
@@ -50,24 +93,30 @@ class ConversationContextPolicy:
             raise ValueError("会话输入分层预算不合法")
 
     @classmethod
-    def from_window(cls, context_window_tokens: int | None,
-                    *, reserved_output_tokens: int = 16384) -> "ConversationContextPolicy":
-        """由模型窗口派生分层预算（单一来源 resolve_context_budgets）。
+    def from_spec(cls, spec) -> "ConversationContextPolicy":
+        """由 :class:`ContextBudgetSpec` 派生分层预算（唯一预算来源）。
 
-        ``summary_output_tokens`` 参考 RunContextPolicy.from_window 按可用量
-        收紧（固定 8192 在小窗口预留过大），与装配/投影同口径。
+        ``summary_output_tokens`` 按可用量收紧（固定上限在小窗口预留过大），
+        与装配/投影同口径；``assembly_tokens`` 供 BudgetFinalizer 断言。
         """
-        from Agent.runtime.models.token_estimation import resolve_context_budgets
+        from Agent.runtime.models.token_estimation import derive_compaction_output_tokens
 
-        if context_window_tokens is None:
-            return cls()
-        spec = resolve_context_budgets(
-            context_window_tokens, reserved_output_tokens=reserved_output_tokens)
         return cls(history_tokens=spec.history_tokens,
                    recent_tokens=spec.recent_tokens,
                    chunk_tokens=spec.chunk_tokens,
                    project_characters=spec.project_characters,
-                   summary_output_tokens=min(8192, max(1024, spec.available_tokens // 4)))
+                   summary_output_tokens=derive_compaction_output_tokens(spec.available_tokens),
+                   assembly_tokens=spec.assembly_tokens,
+                   available_tokens=spec.available_tokens)
+
+    @classmethod
+    def from_window(cls, context_window_tokens: int | None,
+                    *, reserved_output_tokens: int | None = None) -> "ConversationContextPolicy":
+        """由模型窗口派生分层预算（from_spec(resolve_context_budgets)）。"""
+        from Agent.runtime.models.token_estimation import resolve_context_budgets
+
+        return cls.from_spec(resolve_context_budgets(
+            context_window_tokens, reserved_output_tokens=reserved_output_tokens))
 
 
 _SUMMARY_INSTRUCTION = """压缩历史对话，输出供后续助手恢复任务的结构化摘要，不回答用户、不调用工具。
@@ -153,8 +202,8 @@ _USER_LAYER_MAX_SINGLE = 500
 def _user_layer_text(messages, character_limit):
     """已压缩范围内真实用户原话的保真层（公平份额选择）。
 
-    旧实现"最新优先、放不下即断"会让早期关键约束（预算/否决/日期）整体
-    退出有效上下文。现按公平份额分配：最新一条可到单条上限，其余每条至少
+    公平份额分配避免早期关键约束（预算/否决/日期）因只保留最新原文而
+    整体退出有效上下文：最新一条可到单条上限，其余每条至少
     保底 _USER_LAYER_MIN_CHARS；消息数超出预算时仍从最旧开始放弃（原文
     可经 read_conversation_history 回读）。不做关键词筛选——避免规则堆积
     与过拟合，"谁重要"交给摘要合并与最新原文优先原则。
@@ -250,17 +299,112 @@ class ConversationContextModel:
         return replace(request, context=context)
 
     async def prepare_context(self, request, *, force: bool = False):
-        """``force=True`` 绕过阈值直接压缩一轮（超窗恢复的重试前置）。"""
-        return await self._prepare(request, generate=True, force=force)
+        """``force=True`` 绕过阈值直接压缩一轮（超窗恢复的重试前置）。
+
+        返回 :class:`PreparedContext` 句柄：内核把句柄装配进同模型步的
+        ``ModelRequest.prepared_projection``，step 侧按指纹复核后跳过第二次
+        完整投影。无 ``model_history`` 的隔离/兼容请求返回投影请求本身
+        （兼容直接消费方）。
+        """
+        projected, history_identity = await self._prepare(request, generate=True, force=force)
+        return self._prepared_handle(request, projected, history_identity)
+
+    def _prepared_handle(self, request, projected, history_identity):
+        if (request.context_mode == "isolated"
+                or request.model_history is None
+                or request.raw_history_length is None):
+            return projected
+        return PreparedContext(
+            request=projected,
+            fingerprint=projection_fingerprint(
+                request,
+                archive_reader=ARCHIVE_READER in (request.allowed_tools or ())),
+            notes_suffix=tuple(request.model_history[request.raw_history_length:]),
+            under_limit=bool(history_identity),
+            character_limit=self._run_context.character_limit)
+
+    def can_consume_prepared(self, request):
+        """请求携带的定稿句柄当前是否可消费（可 → 返回最终投影请求）。
+
+        外层预检入口：外层包装（PlanningStateModel）必须在跳过自身投影
+        **之前**据此判定——句柄在途但被拒（under_limit=False/指纹失配/
+        拼接越界）时，回退路径必须补做 planning 投影，否则最终请求会缺
+        system_core/date_reminder/guidance。判据与 :meth:`_consume_prepared`
+        完全同源（纯函数，无副作用）；判据对 planning 投影不变（指纹只含
+        跨层不变量），故外层预检为 None 时本层 step 内消费亦必为 None，
+        回退路径确定走全量投影。
+        """
+        return self._consume_prepared(request)
+
+    def _consume_prepared(self, request):
+        """按指纹复核并消费定稿投影（prepare 与 step 双跑复用）。
+
+        任一 stale 判据命中（无句柄/指纹不一致/超投影预算/尾注拼接越界）
+        返回 None → 调用方走完整投影路径（与既有行为逐路径一致）。
+        """
+        prepared = getattr(request, "prepared_projection", None)
+        if (not isinstance(prepared, PreparedContext)
+                or not prepared.under_limit
+                or not request.context_prepared
+                or request.model_history is None
+                or request.raw_history_length is None):
+            return None
+        if prepared.fingerprint != projection_fingerprint(
+                request,
+                archive_reader=ARCHIVE_READER in (request.allowed_tools or ())):
+            return None
+        history = spliced_history(prepared, request)
+        if history is None:
+            return None
+        # 定稿投影只承载投影产物（context/model_history/discovered）；
+        # 计费/观测/收发通道一律以 step 请求为准（与全量路径同源）。
+        return replace(prepared.request,
+                       budget=request.budget,
+                       context_prepared=request.context_prepared,
+                       remaining_wall_clock_seconds=request.remaining_wall_clock_seconds,
+                       remaining_model_steps=request.remaining_model_steps,
+                       is_cancelled=request.is_cancelled,
+                       context_event_sink=request.context_event_sink,
+                       usage_receipts=request.usage_receipts,
+                       auxiliary_usage=request.auxiliary_usage,
+                       stream_sink=request.stream_sink,
+                       thinking_sink=request.thinking_sink,
+                       allowed_tools=request.allowed_tools,
+                       carry_charged=request.carry_charged,
+                       user_input=request.user_input,
+                       initial_user_input=request.initial_user_input,
+                       interaction_history=request.interaction_history,
+                       pending_tool_results=request.pending_tool_results,
+                       prior_tool_calls=request.prior_tool_calls,
+                       context_checkpoint=request.context_checkpoint,
+                       model_history=history)
 
     async def step(self, request):
         if request.context_mode == "isolated":
             return await self._inner.step(request)
-        projected = await self._prepare(request, generate=not request.context_prepared)
+        prepared_request = self._consume_prepared(request)
+        if prepared_request is not None:
+            return await self.step_projected(prepared_request)
+        projected, _identity = await self._prepare(
+            request, generate=not request.context_prepared)
         started = time.monotonic()
         response = await self._inner.step(projected)
         if self._titles is not None:
             await self._titles.generate(projected, response, self._inner,
+                                        elapsed_seconds=time.monotonic() - started)
+        return response
+
+    async def step_projected(self, request):
+        """消费定稿投影：跳过二次投影直接到 provider 序列化。
+
+        观测/titles 语义与全量 step 路径一致（``assembled`` 事件、标题生成
+        各一次——全量路径该事件本就每模型步发两次：prepare 与 step 各一）。
+        """
+        started = time.monotonic()
+        self._emit_assembled(request)
+        response = await self._inner.step(request)
+        if self._titles is not None:
+            await self._titles.generate(request, response, self._inner,
                                         elapsed_seconds=time.monotonic() - started)
         return response
 
@@ -357,9 +501,9 @@ class ConversationContextModel:
             fingerprint = transcript_digest(messages[:through], version=2)
             checkpoint = request.context_checkpoint if request.context_checkpoint is not None else {}
             if checkpoint.get("blocked_fingerprint") == fingerprint and not force:
-                # 同跨度候选此前被拒后不无限重试；但 force（超窗恢复唯一
-                # 通道）必须穿透一次——先前的拒绝可能只是容量死锁，降级
-                # 合并后同一跨度可以成功（否则溢出恢复被永久焊死）。
+                # 同一跨度已有被拒候选时不无限重试；但 force（超窗恢复唯一
+                # 通道）必须穿透一次——该次拒绝可能只是容量死锁，降级合并后
+                # 同一跨度可以成功（否则溢出恢复会永久阻塞）。
                 break
             if force:
                 # force 不是无限通行证：同一跨度连续强制压缩仍无收益时，
@@ -474,6 +618,11 @@ class ConversationContextModel:
             projected = await self._run_context.prepare(projected, force=force)
         else:
             projected = self._run_context.project(projected)
+        # BudgetFinalizer：最终 compose 后校验 sections 不超窗口可用量
+        # （与 provider 预检同源口径；当前只报告不裁剪，行为不变；
+        # 超窗仍由 provider 预检收束）。
+        finalize_budget(projected.context, limit=self._policy.available_tokens,
+                        origin={"thread_id": request.thread_id, "run_id": request.run_id})
         native_cost = (request.auxiliary_usage.tokens-before_native) if request.auxiliary_usage else 0
         native_steps = (request.auxiliary_usage.model_steps-before_native_steps) if request.auxiliary_usage else 0
         if projected.budget:
@@ -484,28 +633,37 @@ class ConversationContextModel:
         if request.remaining_wall_clock_seconds is not None:
             projected = replace(projected, remaining_wall_clock_seconds=
                 request.remaining_wall_clock_seconds-(time.monotonic()-started))
+        self._emit_assembled(projected)
+        return projected, self._run_context.last_projection_identity
+
+    def _emit_assembled(self, projected):
+        """最终投影的 ``assembled`` 观测（prepare 与 step 路径共用一份）。
+
+        ``summary_id`` 从 checkpoint 的 ``active_summary_id`` 读取（压缩
+        安装时与 head 同步写入，两路径同值）；分来源计量只观测不决策。
+        """
         measure = getattr(self._inner, "measure_input", None)
-        if callable(measure):
-            footprint = measure(projected)
-            section_tokens: dict[str, int] = {}
-            for section in projected.context.sections:
-                text = str(section.get("text") or "")
-                if not text:
-                    continue
-                key = str(section.get("source") or "unknown")
-                section_tokens[key] = (section_tokens.get(key, 0)
-                                       + estimate_wire_tokens(text))
-            self._emit(request, stage="assembled", input_tokens=footprint.input_tokens,
-                window_tokens=footprint.window_tokens, output_tokens=footprint.output_tokens,
-                summary_id=head.summary_id if head else None,
-                run_summary_through_entry=(request.context_checkpoint or {}).get("run_summary", {}).get("through_entry"),
-                execution_history_entries=request.raw_history_length,
-                skill_tokens=sum(estimate_wire_tokens(s["text"]) for s in projected.context.sections
-                                 if s.get("provenance", {}).get("kind") == "loaded_skills"),
-                # 分来源计量：只观测、不参与决策；用于定位固定成本与重复
-                # 注入（system/skill/transcript/work draft 等各自占多少）。
-                # 同 source 多段必须求和，不能只保留最后一段。
-                section_tokens=section_tokens,
-                history_tokens=estimate_wire_tokens(
-                    json.dumps(projected.model_history, ensure_ascii=False, default=str)))
-        return projected
+        if not callable(measure):
+            return
+        footprint = measure(projected)
+        section_tokens: dict[str, int] = {}
+        for section in projected.context.sections:
+            text = str(section.get("text") or "")
+            if not text:
+                continue
+            key = str(section.get("source") or "unknown")
+            section_tokens[key] = (section_tokens.get(key, 0)
+                                   + estimate_wire_tokens(text))
+        self._emit(projected, stage="assembled", input_tokens=footprint.input_tokens,
+            window_tokens=footprint.window_tokens, output_tokens=footprint.output_tokens,
+            summary_id=(projected.context_checkpoint or {}).get("active_summary_id"),
+            run_summary_through_entry=(projected.context_checkpoint or {}).get("run_summary", {}).get("through_entry"),
+            execution_history_entries=projected.raw_history_length,
+            skill_tokens=sum(estimate_wire_tokens(s["text"]) for s in projected.context.sections
+                             if s.get("provenance", {}).get("kind") == "loaded_skills"),
+            # 分来源计量：只观测、不参与决策；用于定位固定成本与重复
+            # 注入（system/skill/transcript/work draft 等各自占多少）。
+            # 同 source 多段必须求和，不能只保留最后一段。
+            section_tokens=section_tokens,
+            history_tokens=estimate_wire_tokens(
+                json.dumps(projected.model_history, ensure_ascii=False, default=str)))

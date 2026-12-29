@@ -82,7 +82,6 @@ from Agent.runtime.execution.harness import HeritageHarness
 from Agent.runtime.models.model import RuntimeModel
 from Agent.runtime.execution.persistent_harness import PersistentHeritageHarness
 
-from Agent.context.planning_aware import PlanningAwareContextAssembler
 from Agent.domain.planning_draft.planning import (
     compute_readiness,
     render_no_draft_guidance,
@@ -110,8 +109,7 @@ def _working_plan_reconciler(plan_store):
 def _planning_snapshot_provider(planning_store, plan_store):
     """规划工作空间的 owner 只读快照（有界）。
 
-    只返回身份、需求版本、内容指纹与缺口，不把整份工作稿放进执行上下文；
-    用于启动时预置 ``planning_has_revision`` 与状态展示，不做意图判断。
+    提供版本、工作稿状态及用户发言时的时间参照。只保留求值需要的两个字段。
     """
     from Agent.core.contracts import ErrorCode
     from Agent.domain.itinerary.working_plan import (
@@ -133,6 +131,11 @@ def _planning_snapshot_provider(planning_store, plan_store):
         return {
             "revision_id": revision.revision_id if revision is not None else None,
             "requirements_version": draft.version,
+            "time_anchor": {
+                "version": draft.version,
+                "plan_date": draft.requirements.value_of("plan_date"),
+                "travel_days": draft.requirements.value_of("travel_days"),
+            },
             "payload_digest": digest(revision.payload or {}) if revision is not None else None,
             "itinerary_state": itinerary_state(draft, itinerary),
             "gap": planning_completion_gap(draft, itinerary),
@@ -229,14 +232,17 @@ def _planning_guidance_provider(planning_store, plan_store=None, *,
                     raise
                 working.append("工作稿版本需显式转换；未重排或覆盖历史。")
             else:
-                planned_text = "、".join(
-                    str(day) for day in (view.get("planned_day_indices") or ())) or "无"
-                missing_text = "、".join(
-                    str(day) for day in (view.get("missing_day_indices") or ())) or "无"
+                planned = list(view.get("planned_day_indices") or ())
+                missing = list(view.get("missing_day_indices") or ())
+                planned_text = "、".join(str(day) for day in planned)
+                missing_text = "、".join(str(day) for day in missing)
+                coverage = (f"已安排第 {planned_text} 天" if planned
+                            else "尚未安排任何一天")
+                coverage += (f"，缺第 {missing_text} 天" if missing
+                             else "（无缺失日）")
                 working.append(
                     f"当前工作稿：{view.get('working_revision_id') or '尚未保存'}"
-                    f"（需求版本 {view.get('requirements_version')}；"
-                    f"已安排第 {planned_text} 天，缺第 {missing_text} 天）")
+                    f"（需求版本 {view.get('requirements_version')}；{coverage}）")
                 delivery = view.get("delivery") or {}
                 if not delivery.get("can_generate_report"):
                     blockers = "；".join(
@@ -628,14 +634,11 @@ def build_canonical_persistent_composition(
             context_assembler=(
                 context_assembler
                 if context_assembler is not None
-                else PlanningAwareContextAssembler(
-                    inner=default_context_assembler(
-                        transcript_resolver=default_transcript_resolver(
-                            thread_repo=persistence.thread_store,
-                            transcript_repo=persistence.transcript_store,
-                        )
-                    ),
-                    guidance_provider=planning_guidance_provider,
+                else default_context_assembler(
+                    transcript_resolver=default_transcript_resolver(
+                        thread_repo=persistence.thread_store,
+                        transcript_repo=persistence.transcript_store,
+                    )
                 )
             ),
             knowledge_retrieval=knowledge_retrieval,

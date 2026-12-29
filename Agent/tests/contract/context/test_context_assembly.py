@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Context Assembly 契约测试（正式规格 §7.1 / ）。
+"""Context Assembly 契约测试。
 
 覆盖：来源 owner 边界与禁止字段、预算/确定性裁剪、provenance、优先级
 组装、上下文不泄露敏感对象、引用收窄（MessageReference/SummaryReference）。
@@ -67,10 +67,16 @@ class TestContextRequestForbidden:
 
 
 class TestContextOwnerBoundary:
-    """各来源 owner：recent_window 经 resolver 只取显式引用的授权正文
- （窗口正文进入模型输入，引用/预算语义不变）。"""
+    """各来源 owner：recent_window 只承载引用（正文不在初装配预渲染）。
 
-    def test_recent_window_resolves_authorized_history_text(self):
+    初装配不读取/渲染 Transcript 窗口，避免每 Run 多一次窗口读取；
+    最终窗口正文由 ConversationContextModel 每步从
+    Transcript owner 重建（owner/摘要一致性校验在该层，
+    见 ``test_conversation_context.py``）。resolver 单元契约见
+    ``test_transcript_resolver.py``。
+    """
+
+    def test_recent_window_stays_reference_only(self):
         budget = AssemblyBudget(total_tokens=500, per_source_tokens={})
         seeded = SeededTranscriptContext(thread_id=_tid())
         seeded.append("user", "第一轮用户输入")
@@ -82,19 +88,29 @@ class TestContextOwnerBoundary:
             summary_reference=_sref(seeded.thread_id),
             budget=budget,
         )
+        resolver = seeded.resolver()
         out = PriorityContextAssembler(
-            system_instruction="sys", transcript_resolver=seeded.resolver(),
+            system_instruction="sys", transcript_resolver=resolver,
         ).assemble(req)
-        window = next(s for s in out.sections if s["source"] == ContextSource.TRANSCRIPT_WINDOW.value)
-        # 同 Thread 授权历史正文以受控形式进入模型输入
-        assert "第一轮用户输入" in window["text"]
-        assert "第一轮助手回答" in window["text"]
-        # role / sequence / message_id provenance 保留
-        assert "user (seq=1" in window["text"]
-        assert "assistant (seq=2" in window["text"]
-        assert window["provenance"]["message_refs"] == tuple(
-            r.message_id for r in seeded.refs
+        # 初装配不读 Transcript、不产出窗口正文段
+        assert not any(
+            s["source"] == ContextSource.TRANSCRIPT_WINDOW.value
+            for s in out.sections
         )
+        assert all("第一轮" not in str(s.get("text") or "") for s in out.sections)
+
+        class _Counting:
+            calls = 0
+
+            def resolve(self, *, thread_id, actor_user_id, references):
+                self.calls += 1
+                return []
+
+        counting = _Counting()
+        PriorityContextAssembler(
+            system_instruction="sys", transcript_resolver=counting,
+        ).assemble(req)
+        assert counting.calls == 0  # 每 Run 额外的 transcript 读取消除
 
     def test_recovery_only_references(self):
         budget = AssemblyBudget(total_tokens=500, per_source_tokens={})
@@ -211,9 +227,9 @@ class TestOutputContract:
         with pytest.raises(ValidationError):
             out.total_tokens = 999
 
-    def test_window_text_is_authorized_projection_not_full_transcript(self):
-        """授权窗口正文进入模型输入；窗口外正文
- 不进入——Context 仍不是第二 Transcript 真相源。"""
+    def test_window_refs_are_audit_only_not_full_transcript(self):
+        """初装配只保留引用声明；窗口外/内正文都不进入初装配输出——
+        Context 不是第二 Transcript 真相源（正文投影归每步窗口重建）。"""
         budget = AssemblyBudget(total_tokens=100000, per_source_tokens={})
         seeded = SeededTranscriptContext(thread_id=_tid())
         r1 = seeded.append("user", "user说：窗口内第一句")
@@ -229,15 +245,14 @@ class TestOutputContract:
             system_instruction="sys", transcript_resolver=seeded.resolver(),
         ).assemble(req)
         full = out.ordered_text
-        # 仅显式引用窗口内的授权正文进入
-        assert "窗口内第一句" in full
-        assert "窗口内第二句" in full
-        # 窗口外历史正文不进入（resolver 只解析显式 refs）
+        # 初装配输出不含任何 Transcript 正文（窗口内/外都不出现）
+        assert "窗口内第一句" not in full
+        assert "窗口内第二句" not in full
         assert "窗口外第三句" not in full
 
 
 class _InconsistentResolver:
-    """产出与引用不一致的 resolver（一致性 fail-closed 反例替身）。"""
+    """产出与引用不一致的 resolver（resolver 单元替身，供一致性反例）。"""
 
     def __init__(self, result):
         self._result = result
@@ -248,8 +263,10 @@ class _InconsistentResolver:
         return self._result
 
 
-class TestTranscriptWindowResolutionGuard:
-    """resolver 产出一致性 fail-closed 与预算裁剪。"""
+class TestTranscriptWindowReferenceContract:
+    """窗口引用在初装配只作声明；正文解析与一致性守卫不在初装配执行，
+    resolver 自身的 owner/一致性 fail-closed 契约见
+    ``test_transcript_resolver.py``。"""
 
     def _request(self, seeded, refs, *, actor_user_id="unset", budget=None):
         return ContextRequest(
@@ -270,85 +287,13 @@ class TestTranscriptWindowResolutionGuard:
         r2 = seeded.append("assistant", "第二句正文")
         return seeded, [r1, r2]
 
-    def test_resolver_missing_output_rejected(self):
+    def test_refs_do_not_trigger_resolver_even_when_inconsistent(self):
+        """初装配不再消费 resolver：产出是否一致不在装配路径上。"""
         seeded, refs = self._seeded_with_two()
-        resolver = _InconsistentResolver([])  # 缺失返回
-        asm = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=resolver,
-        )
-        with pytest.raises(TranscriptResolutionError):
-            asm.assemble(self._request(seeded, refs))
-        assert resolver.calls == 1
-
-    def test_resolver_mismatched_order_rejected(self):
-        seeded, refs = self._seeded_with_two()
-        real = seeded.resolver().resolve(
-            thread_id=seeded.thread_id,
-            actor_user_id=seeded.actor_user_id,
-            references=refs,
-        )
-        resolver = _InconsistentResolver(list(reversed(real)))
-        asm = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=resolver,
-        )
-        with pytest.raises(TranscriptResolutionError):
-            asm.assemble(self._request(seeded, refs))
-
-    def test_resolver_foreign_object_rejected(self):
-        seeded, refs = self._seeded_with_two()
-        resolver = _InconsistentResolver([object(), object()])
-        asm = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=resolver,
-        )
-        with pytest.raises(TranscriptResolutionError):
-            asm.assemble(self._request(seeded, refs))
-
-    def test_missing_actor_rejected_before_resolver_call(self):
-        seeded, refs = self._seeded_with_two()
-        resolver = _InconsistentResolver([])
-        asm = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=resolver,
-        )
-        with pytest.raises(TranscriptResolutionError):
-            asm.assemble(self._request(seeded, refs, actor_user_id=None))
-        assert resolver.calls == 0  # 未触碰 resolver 即 fail-closed
-
-    def test_window_text_respects_per_source_budget(self):
-        """窗口正文受 per_source 预算约束：截断记录 trimmed，不超预算。"""
-        seeded, refs = self._seeded_with_two()
-        budget = AssemblyBudget(
-            total_tokens=100000,
-            per_source_tokens={ContextSource.TRANSCRIPT_WINDOW: 5},
-        )
+        resolver = _InconsistentResolver([])  # 缺失返回（旧路径会 fail-closed）
         out = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=seeded.resolver(),
-        ).assemble(self._request(seeded, refs, budget=budget))
-        assert ContextSource.TRANSCRIPT_WINDOW.value in out.trimmed_sources
-        window = next(s for s in out.sections
-                      if s["source"] == ContextSource.TRANSCRIPT_WINDOW.value)
-        assert window["text"]  # 仍在（被截断），未整体丢弃
-        assert out.total_tokens <= budget.total_tokens
-
-    @pytest.mark.parametrize("long_answer_last", [False, True])
-    def test_old_long_answer_cannot_remove_the_latest_user_correction(self, long_answer_last):
-        seeded = SeededTranscriptContext(thread_id=_tid())
-        first = seeded.append("user", "希望玩七天")
-        correction = "改为第六天返回西安，第七天在家休息"
-        ordered = ([('user', correction), ('assistant', '长回答' * 6000)] if long_answer_last
-                   else [('assistant', '长回答' * 6000), ('user', correction)])
-        refs = [first] + [seeded.append(role, body) for role, body in ordered]
-        request = self._request(seeded, refs, budget=AssemblyBudget(total_tokens=10000,
-            per_source_tokens={ContextSource.TRANSCRIPT_WINDOW: 200}))
-        output = PriorityContextAssembler(system_instruction="", transcript_resolver=seeded.resolver()).assemble(request)
-        window = next(section for section in output.sections if section["source"] == ContextSource.TRANSCRIPT_WINDOW.value)
-        assert correction in window["text"]
-        assert "长回答" not in window["text"]
-        omitted = refs[-1 if long_answer_last else 1].message_id
-        assert omitted in window["provenance"]["omitted_message_refs"]
-        assert omitted not in window["provenance"]["message_refs"]
-        assert ContextSource.TRANSCRIPT_WINDOW.value in output.trimmed_sources
-        assert output.total_tokens <= 201
-        # 只改变模型输入；原始授权解析仍返回完整旧回答。
-        raw = seeded.resolver().resolve(thread_id=seeded.thread_id,
-            actor_user_id=seeded.actor_user_id, references=refs)
-        assert any(message.content == '长回答' * 6000 for message in raw)
+            system_instruction="", transcript_resolver=resolver,
+        ).assemble(self._request(seeded, refs))
+        assert resolver.calls == 0
+        assert not any(s["source"] == ContextSource.TRANSCRIPT_WINDOW.value
+                       for s in out.sections if s.get("text"))

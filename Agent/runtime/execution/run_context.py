@@ -1,7 +1,8 @@
 """Run-local model surface over an immutable native execution archive."""
 import hashlib
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -136,13 +137,37 @@ class RunSummary(BaseModel):
     body: RunSummaryBody
 
 
+_RUN_DEFAULTS_CACHE = None
+
+
+def _run_defaults():
+    """缺省档由 resolve_context_budgets(None) 派生（唯一预算来源）。
+
+    本模块不再出现 24000/8000/8192 等预算字面量（AST 守卫
+    ``test_budget_sources`` 锁定）；直接构造 ``RunContextPolicy()`` 与
+    窗口未知档完全同值。首次访问惰性求值并缓存。
+    """
+    global _RUN_DEFAULTS_CACHE
+    if _RUN_DEFAULTS_CACHE is None:
+        from Agent.runtime.models.token_estimation import (
+            derive_run_layer_budgets, resolve_context_budgets,
+        )
+
+        spec = resolve_context_budgets(None)
+        _RUN_DEFAULTS_CACHE = SimpleNamespace(**derive_run_layer_budgets(
+            spec.context_window_tokens, spec.available_tokens))
+    return _RUN_DEFAULTS_CACHE
+
+
 @dataclass(frozen=True)
 class RunContextPolicy:
-    history_tokens: int = 24000
-    retain_tokens: int = 8000
-    summary_input_tokens: int = 24000
-    skill_tokens: int = 8000
-    completion_tokens: int = 8192
+    # 缺省值由 _run_defaults 派生；预算数值唯一来源是 resolve_context_budgets
+    # 及其纯派生函数（derive_run_layer_budgets）。
+    history_tokens: int = field(default_factory=lambda: _run_defaults().history_tokens)
+    retain_tokens: int = field(default_factory=lambda: _run_defaults().retain_tokens)
+    summary_input_tokens: int = field(default_factory=lambda: _run_defaults().summary_input_tokens)
+    skill_tokens: int = field(default_factory=lambda: _run_defaults().skill_tokens)
+    completion_tokens: int = field(default_factory=lambda: _run_defaults().completion_tokens)
 
     def __post_init__(self):
         if min(self.history_tokens, self.retain_tokens, self.summary_input_tokens,
@@ -150,33 +175,25 @@ class RunContextPolicy:
             raise ValueError("执行上下文分层预算不合法")
 
     @classmethod
-    def from_window(cls, context_window_tokens: int | None,
-                    *, reserved_output_tokens: int = 16384) -> "RunContextPolicy":
-        """由模型窗口派生执行上下文分层预算（与会话层同一推导源）。
+    def from_spec(cls, spec) -> "RunContextPolicy":
+        """由 :class:`ContextBudgetSpec` 派生执行上下文分层预算。
 
-        窗口未知时返回缺省档；已知时各层取缺省与可用量的较小者，
-        可用量与 resolve_context_budgets 同口径（窗口−预留−安全余量），
-        本层独立的对象构造、共享同一公式语义。
+        各阈值公式（含历史压缩阈值的 1/8 窗口自适应与封顶）集中于
+        ``token_estimation.derive_run_layer_budgets``（spec 的纯派生）。
         """
+        from Agent.runtime.models.token_estimation import derive_run_layer_budgets
+
+        return cls(**derive_run_layer_budgets(
+            spec.context_window_tokens, spec.available_tokens))
+
+    @classmethod
+    def from_window(cls, context_window_tokens: int | None,
+                    *, reserved_output_tokens: int | None = None) -> "RunContextPolicy":
+        """由模型窗口派生执行上下文分层预算（from_spec(resolve) 同口径）。"""
         from Agent.runtime.models.token_estimation import resolve_context_budgets
 
-        if context_window_tokens is None:
-            return cls()
-        # available 由单一来源派生（窗口−预留−安全余量），不再各写一份公式。
-        spec = resolve_context_budgets(
-            context_window_tokens, reserved_output_tokens=reserved_output_tokens)
-        available = spec.available_tokens
-        # 历史压缩阈值随窗口自适应：小窗口维持 24000 保守档；大窗口（如
-        # 960k）按 1/8 窗口放大并封顶 96000，避免 5 万 token 就触发一次
-        # 40-50s 的压缩模型调用（压缩成本高于保留上下文）。
-        history = min(max(24000, context_window_tokens // 8), 96000, available)
-        return cls(
-            history_tokens=history,
-            retain_tokens=min(8000, history // 3),
-            summary_input_tokens=min(24000, available),
-            skill_tokens=min(8000, available),
-            completion_tokens=min(8192, max(1024, available // 4)),
-        )
+        return cls.from_spec(resolve_context_budgets(
+            context_window_tokens, reserved_output_tokens=reserved_output_tokens))
 
 
 _INSTRUCTION = """生成执行现场的恢复摘要，只输出完整JSON。
@@ -227,9 +244,23 @@ class ExecutionHistoryReader:
 
 
 class RunContextManager:
-    def __init__(self, model, *, policy=None, skill_loader=None, character_limit: int = 24000):
+    def __init__(self, model, *, policy=None, skill_loader=None, character_limit: int | None = None):
         self.model, self.policy, self.skill_loader = model, policy or RunContextPolicy(), skill_loader
+        if character_limit is None:
+            # 执行历史投影字符上限缺省与窗口派生同源（唯一预算来源）。
+            from Agent.runtime.models.token_estimation import resolve_context_budgets
+
+            character_limit = resolve_context_budgets(None).project_characters
         self._character_limit = character_limit
+        # 最近一次 project() 是否走了投影恒等分支（输入总字符量未超预算，
+        # 历史原样保留）。定稿投影句柄复用用它判定 prepare 定稿历史能否被
+        # step 侧尾注拼接精确复用；同调用方在 project 返回后立即读取，
+        # 不跨调用/跨 Run 复用。
+        self.last_projection_identity = False
+
+    @property
+    def character_limit(self) -> int:
+        return self._character_limit
 
     def _raw(self, request):
         entries = list(request.model_history or ())
@@ -322,6 +353,11 @@ class RunContextManager:
         summary = candidate if candidate is not None else self._summary(request, entries, count)
         assets, manifest = self._skills(unfreeze_json(entries[:count]))
         tail = unfreeze_json(entries[summary.through_entry if summary else 0:])
+        # 投影恒等判据（保守口径：bound_live 重写可能进一步缩小体积，
+        # 预判恒等只允"确定恒等"，宁可漏判回退完整路径）。
+        self.last_projection_identity = (
+            len(json.dumps(tail, ensure_ascii=False, separators=(",", ":")))
+            <= self._character_limit)
         # Bodies are restored once as trusted assets, not duplicated in tool data.
         # 只有正文实际进入资产区（manifest.active）的技能才改写历史结果——
         # 预算外正文不谎报 manifest，保留在历史里可读（否则超预算技能会在
