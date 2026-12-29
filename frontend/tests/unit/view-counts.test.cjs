@@ -7,6 +7,11 @@ const test = require('node:test');
 // 运行真实页面类；DOM、网络和计时器隔离，不启动服务或更改业务数据。
 function setup(kind) {
     const modal = { style: { display: 'none' }, classList: { add() {}, remove() {} } };
+    if (kind === 'policy') {
+        modal.showModal = () => { modal.style.display = 'block'; };
+        modal.close = () => { modal.style.display = 'none'; };
+        modal.querySelector = () => modal;
+    }
     const timers = new Map();
     const cards = [];
     const alerts = [];
@@ -89,6 +94,37 @@ test('policy: issuing-authority dropdown sends the authority parameter accepted 
     assert.equal(query.has('issuing_authority'),false);
 });
 
+test('policy: only exact leading title and number are omitted from the reader', () => {
+    const { page } = setup('policy');
+    const policy = { title: '关于公布名录的通知', policy_number: '文〔2025〕1号' };
+    const body = '各单位：\r\n关于公布名录的通知\n文〔2025〕1号\n<示例>';
+    const html = '<p>各单位：</p><p>关于公布名录的通知</p><p>文〔2025〕1号</p><p>&lt;示例&gt;</p>';
+    for (const prefix of ['', policy.title, policy.policy_number, policy.title + '\n' + policy.policy_number]) {
+        assert.equal(page.formatContent({ ...policy, content: prefix + '\n' + body }), html);
+    }
+    assert.equal(page.formatContent({ ...policy, content: policy.title + '（节选）' }), '<p>关于公布名录的通知（节选）</p>');
+});
+
+test('policy: earlier or dismissed suggestions cannot reopen the dropdown', async () => {
+    const env = setup('policy');
+    const first = deferred(), cancelled = deferred();
+    const shown = [];
+    env.page.renderSearchSuggestions = rows => shown.push(...rows);
+    const suggestions = rows => ({ ok: true, json: async () => rows });
+    env.context.respond = () => first.promise;
+    const older = env.page.showSearchSuggestions('政策');
+    env.context.respond = () => suggestions(['政策指南']);
+    await env.page.showSearchSuggestions('政策指');
+    first.resolve(suggestions(['政策汇编']));
+    await older;
+    env.context.respond = () => cancelled.promise;
+    const late = env.page.showSearchSuggestions('政策指');
+    env.page.hideSearchSuggestions();
+    cancelled.resolve(suggestions(['政策指导意见']));
+    await late;
+    assert.deepEqual(shown, ['政策指南']);
+});
+
 test('news: only the visible headline can receive keyboard focus', async () => {
     const env = setup('news');
     const carousel = {}, indicators = { querySelectorAll: () => [] };
@@ -123,6 +159,56 @@ test('news: cover credits show only the current public attribution and safe link
 });
 
 for (const kind of ['news', 'policy']) {
+    test(`${kind}: after a failed request the retry button loads the same page`, async () => {
+        const env = setup(kind);
+        const grid = { childElementCount: 1, innerHTML: 'page one', setAttribute() {}, removeAttribute() {} };
+        const button = { style: {} };
+        env.context.document.getElementById = id => id === 'loadMoreBtn' ? button : grid;
+        env.context.URLSearchParams = URLSearchParams;
+        const load = kind === 'news' ? 'loadNews' : 'loadPolicies';
+        const pages = [];
+        env.context.respond = async url => {
+            pages.push(new URL(url, 'http://localhost').searchParams.get('page'));
+            if (pages.length === 1) throw new Error('offline');
+            if (pages.length === 3) return { ok: false, json: async () => ({ detail: 'failed' }) };
+            return { ok: true, json: async () => ({ results: ['row'], next: '/next' }) };
+        };
+        env.page[kind === 'news' ? 'renderNews' : 'renderPolicies'] = () => { grid.innerHTML = 'page one'; };
+        await env.page[load]();
+        assert.match(button.textContent, /重试/);
+        await env.page.loadMore();
+        await env.page.loadMore();
+        assert.equal(grid.innerHTML, 'page one');
+        assert.match(button.textContent, /重试/);
+        await env.page.loadMore();
+        assert.deepEqual(pages, ['1', '1', '2', '2']);
+    });
+
+    test(`${kind}: a fast filter change keeps cards visible and ignores a late first page`, async () => {
+        const env = setup(kind);
+        const old = deferred();
+        const fresh = deferred();
+        const rows = [];
+        const grid = { childElementCount: 1, innerHTML: 'original', setAttribute() {}, removeAttribute() {} };
+        const button = { style: {} };
+        env.context.document.getElementById = id => id === 'loadMoreBtn' ? button : grid;
+        env.context.URLSearchParams = URLSearchParams;
+        env.context.respond = () => env.calls.length === 1 ? old.promise : fresh.promise;
+        env.page[kind === 'news' ? 'renderNews' : 'renderPolicies'] = data => rows.push(...data);
+        const first = env.page[kind === 'news' ? 'loadNews' : 'loadPolicies']();
+        env.page.currentFilters.search = '陕西';
+        env.page.resetAndLoad();
+        assert.equal(grid.innerHTML, 'original');
+        assert.equal(env.calls.length, 2);
+        fresh.resolve({ json: async () => ({results: ['new'], next: null}) });
+        await new Promise(resolve => setImmediate(resolve));
+        old.resolve({ json: async () => ({results: ['stale'], next: '/page/2'}) });
+        await first;
+        assert.deepEqual(rows, ['new']);
+        assert.equal(env.page.hasMore, false);
+        assert.equal(button.disabled, false);
+    });
+
     test(`${kind}: pending double-click issues one uncached request`, async () => {
         const env = setup(kind);
         const pending = deferred();
@@ -225,6 +311,7 @@ for (const kind of ['news', 'policy']) {
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(env.displayed[0].view_count, 7);
         assert.equal(item.view_count, 7);
+        assert.equal(env.modal.textContent, 7);
         env.context.respond = () => response(1, 9);
         env.context.respondView = async () => null;
         env.page.closeModal();

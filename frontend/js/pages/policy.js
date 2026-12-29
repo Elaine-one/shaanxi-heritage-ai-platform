@@ -13,8 +13,6 @@ class PolicyPage {
         this.pendingDetailIds = new Set();
         this.detailVersion = 0;
         this.activeDetailId = null;
-        this.modalShowTimer = null;
-        this.modalCloseTimer = null;
         this.currentFilters = {
             search: '',
             policy_type: '',
@@ -23,11 +21,9 @@ class PolicyPage {
             ordering: '-publish_date'
         };
         this.searchTimeout = null;
-        this.observerOptions = {
-            threshold: 0.1,
-            rootMargin: '0px 0px -50px 0px'
-        };
-        
+        this.suggestionVersion = 0;
+        this.listVersion = 0;
+        this.listFailed = false;
         this.init();
     }
     
@@ -35,7 +31,8 @@ class PolicyPage {
         this.bindEvents();
         this.loadPolicies();
         this.loadFilterOptions();
-        this.initScrollAnimations();
+        const id = Number(new URLSearchParams(location.search).get('id'));
+        if (Number.isSafeInteger(id) && id > 0) this.showPolicyDetail({ id });
     }
     
     bindEvents() {
@@ -43,61 +40,56 @@ class PolicyPage {
         const searchBtn = document.getElementById('searchBtn');
         
         searchBtn.addEventListener('click', () => this.handleSearch());
-        searchInput.addEventListener('keypress', (e) => {
+        searchInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 this.handleSearch();
             }
         });
         
         searchInput.addEventListener('input', (e) => {
-            clearTimeout(this.searchTimeout);
+            this.hideSearchSuggestions();
             const query = e.target.value.trim();
             
             if (query.length >= 2) {
                 this.searchTimeout = setTimeout(() => {
                     this.showSearchSuggestions(query);
                 }, 300);
-            } else {
-                this.hideSearchSuggestions();
             }
         });
         
-        searchInput.addEventListener('focus', () => {
-            searchInput.parentElement.classList.add('focused');
+        searchInput.addEventListener('search', () => {
+            if (!searchInput.value && this.currentFilters.search) this.handleSearch();
         });
-        
-        searchInput.addEventListener('blur', () => {
-            setTimeout(() => {
-                searchInput.parentElement.classList.remove('focused');
-            }, 200);
-        });
-        
+
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.search-box')) {
                 this.hideSearchSuggestions();
             }
         });
         
-        document.getElementById('typeFilter').addEventListener('change', (e) => {
-            this.currentFilters.policy_type = e.target.value;
-            this.resetAndLoad();
+        const filters = {
+            typeFilter: 'policy_type',
+            authorityFilter: 'authority',
+            tagFilter: 'tag',
+            sortBy: 'ordering'
+        };
+        for (const [id, key] of Object.entries(filters)) {
+            document.getElementById(id).addEventListener('change', e => {
+                this.currentFilters[key] = e.target.value;
+                this.resetAndLoad();
+            });
+        }
+        document.getElementById('resetFilters').addEventListener('click', () => {
+            searchInput.value = '';
+            for (const [id, key] of Object.entries(filters)) {
+                const select = document.getElementById(id);
+                select.selectedIndex = 0;
+                this.currentFilters[key] = select.value;
+            }
+            window.UnifiedSelect.refresh();
+            this.handleSearch();
         });
-        
-        document.getElementById('authorityFilter').addEventListener('change', (e) => {
-            this.currentFilters.authority = e.target.value;
-            this.resetAndLoad();
-        });
-        
-        document.getElementById('tagFilter').addEventListener('change', (e) => {
-            this.currentFilters.tag = e.target.value;
-            this.resetAndLoad();
-        });
-        
-        document.getElementById('sortBy').addEventListener('change', (e) => {
-            this.currentFilters.ordering = e.target.value;
-            this.resetAndLoad();
-        });
-        
+
         document.getElementById('loadMoreBtn').addEventListener('click', () => {
             this.loadMore();
         });
@@ -114,6 +106,7 @@ class PolicyPage {
         
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                this.hideSearchSuggestions();
                 this.closeModal();
             }
         });
@@ -129,22 +122,16 @@ class PolicyPage {
     resetAndLoad() {
         this.currentPage = 1;
         this.hasMore = true;
-        const policyGrid = document.getElementById('policyGrid');
-        policyGrid.style.opacity = '0';
-        policyGrid.style.transform = 'translateY(20px)';
-        
-        setTimeout(() => {
-            policyGrid.innerHTML = '';
-            policyGrid.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
-            policyGrid.style.opacity = '1';
-            policyGrid.style.transform = 'translateY(0)';
-            this.loadPolicies();
-        }, 300);
+        this.listVersion++;
+        this.isLoading = false;
+        this.loadPolicies();
     }
-    
+
     async loadPolicies() {
         if (this.isLoading || !this.hasMore) return;
         
+        const version = this.listVersion;
+        this.listFailed = false;
         this.isLoading = true;
         this.showLoading();
         
@@ -164,19 +151,24 @@ class PolicyPage {
             const response = await fetch(`/api/policies/?${params}`, { cache: 'no-store' });
             const data = await response.json();
             
-            if (data.results) {
-                await this.renderPolicies(data.results);
-                this.hasMore = !!data.next;
-                this.updateLoadMoreButton();
-            } else {
+            if (version !== this.listVersion) return;
+            if (response.ok === false || !Array.isArray(data?.results)) {
                 this.showError('加载政策失败');
+                return;
             }
+            document.getElementById('policyCount').textContent = Number.isInteger(data.count) ? `共 ${data.count} 份` : '';
+            this.renderPolicies(data.results);
+            this.hasMore = !!data.next;
+            this.updateLoadMoreButton();
         } catch (error) {
+            if (version !== this.listVersion) return;
             console.error('加载政策失败:', error);
             this.showError('网络错误，请稍后重试');
         } finally {
-            this.isLoading = false;
-            this.hideLoading();
+            if (version === this.listVersion) {
+                this.isLoading = false;
+                this.hideLoading();
+            }
         }
     }
     
@@ -228,7 +220,7 @@ class PolicyPage {
         });
     }
     
-    async renderPolicies(policiesList) {
+    renderPolicies(policiesList) {
         const policyGrid = document.getElementById('policyGrid');
         
         if (this.currentPage === 1 && policiesList.length === 0) {
@@ -236,144 +228,39 @@ class PolicyPage {
             return;
         }
         
+        // 一次替换整页，加载更多只追加，避免中间加载行改变列表高度。
         const fragment = document.createDocumentFragment();
-        
-        for (let i = 0; i < policiesList.length; i++) {
-            const policy = policiesList[i];
-            const card = this.createPolicyCard(policy, i);
-            fragment.appendChild(card);
-            
-            await new Promise(resolve => setTimeout(resolve, 50));
-        }
-        
-        policyGrid.appendChild(fragment);
-        
-        setTimeout(() => {
-            this.observeCards();
-        }, 100);
+        for (const row of policiesList) fragment.appendChild(this.createPolicyCard(row));
+        if (this.currentPage === 1) policyGrid.replaceChildren(fragment);
+        else policyGrid.appendChild(fragment);
     }
-    
-    createPolicyCard(policy, index) {
+
+    createPolicyCard(policy) {
         this.applyKnownViewCount(policy);
-        const card = document.createElement('div');
+        const card = document.createElement('li');
         card.className = 'policy-card';
-        card.style.opacity = '0';
-        card.style.transform = 'translateY(30px)';
-        card.dataset.index = index;
         card.dataset.id = policy.id;
-        
         card.addEventListener('click', () => this.showPolicyDetail(policy));
-        
-        const publishDate = policy.publish_date_formatted || new Date(policy.publish_date).toLocaleDateString('zh-CN');
-        const effectiveDate = policy.effective_date_formatted || (policy.effective_date ? new Date(policy.effective_date).toLocaleDateString('zh-CN') : '未设定');
-        const tags = policy.tags ? policy.tags.split(',').map(tag => tag.trim()).filter(tag => tag) : [];
-        
-        const policyTypeClass = this.getPolicyTypeClass(policy.policy_type);
-        
+
+        const publishDate = policy.publish_date_formatted || policy.publish_date;
+        const effectiveDate = policy.effective_date_formatted || policy.effective_date;
+        const meta = [
+            policy.issuing_authority,
+            policy.policy_number,
+            effectiveDate && `${effectiveDate} 生效`
+        ].filter(Boolean);
         card.innerHTML = `
-            <div class="policy-card-header">
-                <h3 class="policy-card-title">${escapeHtml(policy.title)}</h3>
-                <div class="policy-card-meta">
-                    <span><i class="fas fa-file-alt"></i> ${escapeHtml(policy.policy_number || '无文号')}</span>
-                    <span><i class="fas fa-tag"></i> <span class="policy-type-badge ${policyTypeClass}">${this.getPolicyTypeLabel(policy.policy_type)}</span></span>
-                    <span><i class="fas fa-building"></i> ${escapeHtml(policy.issuing_authority || '未知机构')}</span>
-                    <span><i class="fas fa-calendar"></i> ${publishDate}</span>
-                </div>
+            <span class="policy-type-badge" data-type="${escapeHtml(policy.policy_type || '')}">${escapeHtml(policy.policy_type_display || '其他')}</span>
+            <h2><button type="button" class="policy-card-title" aria-haspopup="dialog">${escapeHtml(policy.title)}</button></h2>
+            <div class="policy-card-meta">
+                ${meta.map(value => `<span>${escapeHtml(value)}</span>`).join('')}
+                <span class="policy-views" data-view-count><i class="fas fa-eye"></i> ${policy.view_count}</span>
             </div>
-            <div class="policy-card-content">
-                <p class="policy-card-summary">${escapeHtml(policy.summary || '暂无摘要')}</p>
-                <div class="policy-card-details">
-                    <div class="policy-detail-item">
-                        <span class="policy-detail-label">发布日期</span>
-                        <span class="policy-detail-value">${publishDate}</span>
-                    </div>
-                    <div class="policy-detail-item">
-                        <span class="policy-detail-label">生效日期</span>
-                        <span class="policy-detail-value">${effectiveDate}</span>
-                    </div>
-                </div>
-                ${tags.length > 0 ? `
-                    <div class="policy-card-tags">
-                        ${tags.slice(0, 3).map(tag => `<span class="policy-tag">${escapeHtml(tag)}</span>`).join('')}
-                        ${tags.length > 3 ? '<span class="policy-tag">...</span>' : ''}
-                    </div>
-                ` : ''}
-                <div class="policy-card-footer">
-                    <span class="policy-authority"><i class="fas fa-building"></i> ${escapeHtml(policy.issuing_authority || '未知机构')}</span>
-                    <span class="policy-views" data-view-count><i class="fas fa-eye"></i> ${policy.view_count || 0}</span>
-                </div>
-            </div>
+            <span class="publish-date">${publishDate ? `${escapeHtml(publishDate)} 发布` : ''}</span>
         `;
-        
         return card;
     }
-    
-    initScrollAnimations() {
-        if ('IntersectionObserver' in window) {
-            this.observer = new IntersectionObserver((entries) => {
-                entries.forEach(entry => {
-                    if (entry.isIntersecting) {
-                        const card = entry.target;
-                        const index = parseInt(card.dataset.index) || 0;
-                        
-                        setTimeout(() => {
-                            card.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                            card.style.opacity = '1';
-                            card.style.transform = 'translateY(0)';
-                        }, index * 100);
-                        
-                        this.observer.unobserve(card);
-                    }
-                });
-            }, this.observerOptions);
-        }
-    }
-    
-    observeCards() {
-        if (this.observer) {
-            const cards = document.querySelectorAll('.policy-card:not(.observed)');
-            cards.forEach(card => {
-                card.classList.add('observed');
-                this.observer.observe(card);
-            });
-        } else {
-            const cards = document.querySelectorAll('.policy-card');
-            cards.forEach((card, index) => {
-                setTimeout(() => {
-                    card.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                    card.style.opacity = '1';
-                    card.style.transform = 'translateY(0)';
-                }, index * 100);
-            });
-        }
-    }
-    
-    getPolicyTypeClass(policyType) {
-        const typeMap = {
-            'law': 'policy-type-law',
-            'regulation': 'policy-type-regulation',
-            'notice': 'policy-type-notice',
-            'standard': 'policy-type-standard',
-            'guidance': 'policy-type-guidance',
-            'plan': 'policy-type-plan',
-            'other': 'policy-type-other'
-        };
-        return typeMap[policyType] || 'policy-type-other';
-    }
-    
-    getPolicyTypeLabel(policyType) {
-        const labelMap = {
-            'law': '法律法规',
-            'regulation': '部门规章',
-            'notice': '通知公告',
-            'standard': '标准规范',
-            'guidance': '指导意见',
-            'plan': '规划计划',
-            'other': '其他'
-        };
-        return labelMap[policyType] || '其他';
-    }
-    
+
     applyKnownViewCount(policy) {
         const count = Math.max(policy.view_count || 0, this.viewCounts.get(policy.id) || 0);
         policy.view_count = count;
@@ -383,6 +270,9 @@ class PolicyPage {
 
     syncViewCount(policy) {
         this.applyKnownViewCount(policy);
+        if (this.activeDetailId === policy.id) {
+            document.getElementById('modalViews').textContent = policy.view_count;
+        }
         document.querySelectorAll(`.policy-card[data-id="${policy.id}"]`).forEach(card => {
             const views = card.querySelector('[data-view-count]');
             if (views) views.innerHTML = `<i class="fas fa-eye"></i> ${policy.view_count}`;
@@ -413,19 +303,13 @@ class PolicyPage {
                     this.syncViewCount(updated);
                 }
             });
-            policy.view_count = updated.view_count;
             // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。
             if (version !== this.detailVersion) return;
             this.populateModal(updated);
             this.activeDetailId = policy.id;
             const modal = document.getElementById('policyModal');
-            clearTimeout(this.modalCloseTimer);
-            clearTimeout(this.modalShowTimer);
-            modal.style.display = 'block';
-            document.body.style.overflow = 'hidden';
-            this.modalShowTimer = setTimeout(() => {
-                if (version === this.detailVersion) modal.classList.add('visible');
-            }, 10);
+            modal.showModal();
+            modal.querySelector('.modal-body').scrollTop = 0;
         } catch (error) {
             console.error('加载政策详情失败:', error);
             if (version === this.detailVersion) window.alert('政策详情加载失败，请稍后重试。');
@@ -435,58 +319,32 @@ class PolicyPage {
     }
 
     populateModal(policy) {
-        const modalTitle = document.getElementById('modalTitle');
-        modalTitle.textContent = policy.title;
-        modalTitle.style.opacity = '0';
-        modalTitle.style.transform = 'translateY(-20px)';
-        
-        setTimeout(() => {
-            modalTitle.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
-            modalTitle.style.opacity = '1';
-            modalTitle.style.transform = 'translateY(0)';
-        }, 200);
-        
-        document.getElementById('modalPolicyNumber').textContent = policy.policy_number || '无文号';
-        document.getElementById('modalPolicyType').textContent = this.getPolicyTypeLabel(policy.policy_type);
-        document.getElementById('modalAuthority').textContent = policy.issuing_authority || '未知机构';
-        document.getElementById('modalViews').textContent = policy.view_count || 0;
-        document.getElementById('modalPublishDate').textContent = policy.publish_date_formatted || new Date(policy.publish_date).toLocaleDateString('zh-CN');
-        
-        const effectiveDateElement = document.getElementById('modalEffectiveDate');
-        if (policy.effective_date_formatted) {
-            effectiveDateElement.textContent = policy.effective_date_formatted;
-        } else if (policy.effective_date) {
-            effectiveDateElement.textContent = new Date(policy.effective_date).toLocaleDateString('zh-CN');
-        } else {
-            effectiveDateElement.textContent = '未设定';
-        }
-        
-        const summaryElement = document.getElementById('modalSummary');
-        if (policy.summary) {
-            summaryElement.textContent = policy.summary;
-            summaryElement.style.display = 'block';
-        } else {
-            summaryElement.style.display = 'none';
-        }
-        
-        const contentElement = document.getElementById('modalContent');
-        contentElement.innerHTML = this.formatContent(policy.content);
-        contentElement.style.opacity = '0';
-        
-        setTimeout(() => {
-            contentElement.style.transition = 'opacity 0.5s ease';
-            contentElement.style.opacity = '1';
-        }, 400);
-        
-        const tagsContainer = document.getElementById('modalTags');
-        if (policy.tags) {
-            const tags = policy.tags.split(',').map(tag => tag.trim()).filter(tag => tag);
-            tagsContainer.innerHTML = tags.map(tag => `<span class="policy-tag">${escapeHtml(tag)}</span>`).join('');
-            tagsContainer.style.display = 'flex';
-        } else {
-            tagsContainer.style.display = 'none';
-        }
-        
+        document.getElementById('modalTitle').textContent = policy.title;
+        document.getElementById('modalPolicyType').textContent = policy.kind_raw || policy.policy_type_display || '其他';
+        document.getElementById('modalViews').textContent = policy.view_count;
+
+        const effectiveDate = policy.effective_date_formatted || policy.effective_date;
+        const publishDate = policy.publish_date_formatted || policy.publish_date;
+        // 数据源同时记录文件用途和效力，仅展示明确的效力结论及其时间范围。
+        const evidence = policy.legal_status_evidence;
+        const status = evidence?.status?.replace('有效(发布机关页面标注)', '有效');
+        const metadata = [
+            policy.issuing_authority,
+            policy.policy_number,
+            publishDate && `${publishDate} 发布`,
+            effectiveDate && `${effectiveDate} 生效`,
+            policy.adopted_on && `${policy.adopted_on} 通过`,
+            policy.approved_by && `批准机关：${policy.approved_by}`,
+            policy.approved_on && `${policy.approved_on} 批准`,
+            policy.signed_on && `${policy.signed_on} 签署`,
+            ['有效', '现行有效', '失效', '废止', '已废止', '尚未生效'].includes(status)
+                && `${status}${evidence.as_of ? '（截至' + evidence.as_of + '）' : ''}`
+        ].filter(Boolean);
+        document.getElementById('policyMeta').innerHTML = metadata.map(value => `<span>${escapeHtml(value)}</span>`).join('');
+        document.getElementById('modalSummary').textContent = policy.summary || '';
+        document.getElementById('modalContent').innerHTML = this.formatContent(policy);
+        document.getElementById('modalTags').textContent = policy.tags || '';
+
         const sourceLink = document.getElementById('modalSourceLink');
         const safeSourceUrl = safeExternalUrl(policy.source_url);
         if (safeSourceUrl) {
@@ -496,48 +354,47 @@ class PolicyPage {
             sourceLink.style.display = 'none';
         }
         
-        const attachmentLink = document.getElementById('modalAttachmentLink');
-        const safeAttachmentUrl = safeExternalUrl(policy.attachment_url);
-        if (safeAttachmentUrl) {
-            attachmentLink.href = safeAttachmentUrl;
-            attachmentLink.style.display = 'inline-flex';
-        } else {
-            attachmentLink.style.display = 'none';
+        const files = document.getElementById('policyFiles');
+        files.replaceChildren();
+        const attachments = policy.attachments?.length ? policy.attachments :
+            (policy.attachment_url ? [{ url: policy.attachment_url, title: '下载附件' }] : []);
+        for (const attachment of attachments) {
+            const url = attachment.url;
+            if (!url || !(url.startsWith('/media/') || safeExternalUrl(url))) continue;
+            const link = document.createElement('a');
+            link.href = url;
+            link.className = 'attachment-link';
+            link.textContent = attachment.title || '下载附件';
+            link.download = attachment.title || '';
+            link.rel = 'noopener noreferrer';
+            files.appendChild(link);
         }
     }
     
-    formatContent(content) {
-        if (!content) return '暂无详细内容';
-        
-        return escapeHtml(content)
-            .replace(/\n\n/g, '</p><p>')
-            .replace(/\n/g, '<br>')
-            .replace(/^/, '<p>')
-            .replace(/$/, '</p>');
+    formatContent(policy) {
+        const lines = (policy.content || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        // 只跳过开头已在页眉呈现的题名、文号，正文中的同名引用仍需保留。
+        if (policy.title && lines[0] === policy.title) lines.shift();
+        if (policy.policy_number && lines[0] === policy.policy_number) lines.shift();
+        return lines.map(line => `<p>${escapeHtml(line)}</p>`).join('');
     }
-    
+
     closeModal() {
         ++this.detailVersion;
         this.activeDetailId = null;
-        clearTimeout(this.modalShowTimer);
-        clearTimeout(this.modalCloseTimer);
-        const modal = document.getElementById('policyModal');
-        modal.classList.remove('visible');
-        this.modalCloseTimer = setTimeout(() => {
-            modal.style.display = 'none';
-            document.body.style.overflow = 'auto';
-        }, 300);
+        document.getElementById('policyModal').close();
     }
 
     loadMore() {
-        this.currentPage++;
-        this.loadPolicies();
+        if (this.isLoading || !this.hasMore) return;
+        if (!this.listFailed) this.currentPage++;
+        return this.loadPolicies();
     }
     
     updateLoadMoreButton() {
         const loadMoreBtn = document.getElementById('loadMoreBtn');
         if (this.hasMore) {
-            loadMoreBtn.style.display = 'inline-flex';
+            loadMoreBtn.style.display = 'block';
             loadMoreBtn.disabled = false;
         } else {
             loadMoreBtn.style.display = 'none';
@@ -545,68 +402,63 @@ class PolicyPage {
     }
     
     showLoading() {
-        const policyGrid = document.getElementById('policyGrid');
-        if (this.currentPage === 1) {
-            policyGrid.innerHTML = `
-                <div class="loading loading-state" style="grid-column: 1 / -1;">
-                    <i class="fas fa-spinner"></i>
-                    <p>加载中...</p>
-                </div>
-            `;
+        const grid = document.getElementById('policyGrid');
+        grid.setAttribute('aria-busy', 'true');
+        if (!grid.childElementCount) {
+            grid.innerHTML = '<li class="loading" role="status">加载中…</li>';
         }
-        
         const loadMoreBtn = document.getElementById('loadMoreBtn');
         loadMoreBtn.disabled = true;
         loadMoreBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 加载中...';
     }
     
     hideLoading() {
-        const loadingElement = document.querySelector('.loading-state');
-        if (loadingElement) {
-            loadingElement.style.transition = 'opacity 0.3s ease';
-            loadingElement.style.opacity = '0';
-            setTimeout(() => {
-                loadingElement.remove();
-            }, 300);
-        }
-        
+        document.getElementById('policyGrid').removeAttribute('aria-busy');
         const loadMoreBtn = document.getElementById('loadMoreBtn');
         loadMoreBtn.disabled = false;
-        loadMoreBtn.innerHTML = '<i class="fas fa-plus"></i> 加载更多';
+        if (this.listFailed) {
+            loadMoreBtn.style.display = 'block';
+            loadMoreBtn.textContent = '加载失败，点击重试';
+        } else {
+            loadMoreBtn.innerHTML = '<i class="fas fa-plus"></i> 加载更多';
+        }
     }
     
     showEmptyState() {
         const policyGrid = document.getElementById('policyGrid');
         policyGrid.innerHTML = `
-            <div class="empty-state" style="grid-column: 1 / -1;">
+            <li class="empty-state">
                 <i class="fas fa-gavel"></i>
                 <h3>暂无政策</h3>
                 <p>当前筛选条件下没有找到相关政策</p>
-            </div>
+            </li>
         `;
         
         document.getElementById('loadMoreBtn').style.display = 'none';
     }
     
     showError(message) {
+        this.listFailed = true;
         const policyGrid = document.getElementById('policyGrid');
         if (this.currentPage === 1) {
+            document.getElementById('policyCount').textContent = '';
             policyGrid.innerHTML = `
-                <div class="empty-state" style="grid-column: 1 / -1;">
+                <li class="empty-state">
                     <i class="fas fa-exclamation-triangle"></i>
                     <h3>加载失败</h3>
                     <p>${escapeHtml(message)}</p>
-                </div>
+                </li>
             `;
         }
     }
     
     async showSearchSuggestions(query) {
+        const version = ++this.suggestionVersion;
         try {
             const response = await fetch(`/api/policies/search_suggestions/?q=${encodeURIComponent(query)}`);
             if (response.ok) {
                 const suggestions = await response.json();
-                this.renderSearchSuggestions(suggestions);
+                if (version === this.suggestionVersion) this.renderSearchSuggestions(suggestions);
             }
         } catch (error) {
             console.error('获取搜索建议失败:', error);
@@ -621,11 +473,7 @@ class PolicyPage {
             suggestionsContainer.id = 'searchSuggestions';
             suggestionsContainer.className = 'search-suggestions';
             
-            const searchBox = document.querySelector('.search-box');
-            if (searchBox) {
-                searchBox.style.position = 'relative';
-                searchBox.appendChild(suggestionsContainer);
-            }
+            document.querySelector('.search-box').appendChild(suggestionsContainer);
         }
         
         if (suggestions.length === 0) {
@@ -634,10 +482,9 @@ class PolicyPage {
         }
         
         suggestionsContainer.innerHTML = suggestions.map(suggestion => 
-            `<div class="suggestion-item" data-suggestion="${escapeHtml(suggestion)}">
-                <i class="fas fa-search" style="color: var(--shaanxi-gray); margin-right: 0.5rem;"></i>
+            `<button type="button" class="suggestion-item" data-suggestion="${escapeHtml(suggestion)}">
                 ${this.highlightQuery(suggestion, document.getElementById('searchInput').value)}
-            </div>`
+            </button>`
         ).join('');
         
         suggestionsContainer.style.display = 'block';
@@ -647,7 +494,6 @@ class PolicyPage {
             item.addEventListener('click', () => {
                 const suggestion = item.dataset.suggestion;
                 document.getElementById('searchInput').value = suggestion;
-                this.hideSearchSuggestions();
                 this.handleSearch();
             });
         });
@@ -665,6 +511,8 @@ class PolicyPage {
     }
     
     hideSearchSuggestions() {
+        clearTimeout(this.searchTimeout);
+        this.suggestionVersion++;
         const suggestionsContainer = document.getElementById('searchSuggestions');
         if (suggestionsContainer) {
             suggestionsContainer.style.display = 'none';
