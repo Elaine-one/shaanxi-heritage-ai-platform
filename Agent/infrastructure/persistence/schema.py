@@ -494,6 +494,24 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     """, """
         DROP TABLE IF EXISTS candidate_audit
     """]),
+    # 用户级现行偏好，独立于执行检查点。身份字段按精确字符串比较。
+    (39, ["""
+        CREATE TABLE IF NOT EXISTS user_memory_facts (
+            owner_user_id VARCHAR(255) NOT NULL,
+            fact_id VARCHAR(128) NOT NULL,
+            source_thread_id VARCHAR(64) NOT NULL,
+            source_message_id VARCHAR(128) NULL,
+            source_interaction_id VARCHAR(128) NULL,
+            content TEXT NOT NULL,
+            confidence DOUBLE NOT NULL,
+            version BIGINT UNSIGNED NOT NULL,
+            created_at DATETIME(6) NOT NULL,
+            PRIMARY KEY (owner_user_id, fact_id),
+            KEY idx_memory_source (owner_user_id, source_thread_id),
+            CHECK (confidence >= 0 AND confidence <= 1 AND version >= 1),
+            CHECK (source_message_id IS NOT NULL OR source_interaction_id IS NOT NULL)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+    """]),
 ]
 
 # 列已存在兼容 guard：版本 → (表名, 列名)。

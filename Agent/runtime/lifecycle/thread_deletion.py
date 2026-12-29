@@ -347,10 +347,10 @@ class ThreadDeletionCoordinator:
                                    attempt=True)
             return self._result(record)
         if record.scope_kind == SCOPE_KIND_DETAIL:
-            return await self._delete_detail(thread_id, record)
-        return await self._delete_legacy(thread_id, record)
+            return await self._delete_detail(thread_id, record, actor_user_id)
+        return await self._delete_legacy(thread_id, record, actor_user_id)
 
-    async def _delete_legacy(self, thread_id, record):
+    async def _delete_legacy(self, thread_id, record, actor_user_id):
         """Legacy manifest scope fallback (rows written before per-Run scope)."""
         steps = {}
         try:
@@ -489,7 +489,7 @@ class ThreadDeletionCoordinator:
 
         steps, failed = self._clean_owners(thread_id, steps, unknown)
         if not failed:
-            failed = await self._retract_memory(thread_id, steps)
+            failed = await self._retract_memory(thread_id, steps, actor_user_id)
         if failed:
             steps["runs"] = _step(rows=0, skipped_dependency=True)
             record = self._advance(thread_id, "blocked", steps,
@@ -525,7 +525,7 @@ class ThreadDeletionCoordinator:
             return self._result(record)
         return self._result(record)
 
-    async def _delete_detail(self, thread_id, record):
+    async def _delete_detail(self, thread_id, record, actor_user_id):
         """Paged deletion over the durable per-Run scope.
 
         One page bounds the site work, the MySQL progress transaction and the
@@ -665,7 +665,7 @@ class ThreadDeletionCoordinator:
 
         steps, failed = self._clean_owners(thread_id, steps, unknown)
         if not failed:
-            failed = await self._retract_memory(thread_id, steps)
+            failed = await self._retract_memory(thread_id, steps, actor_user_id)
         if failed:
             steps["runs"] = _step(rows=0, skipped_dependency=True)
             record = self._advance(thread_id, "blocked", steps,
@@ -948,48 +948,17 @@ class ThreadDeletionCoordinator:
             steps["reports"] = _step(failed=True, reason="owner_cleanup_failed")
         return steps, failed
 
-    async def _retract_memory(self, thread_id, steps) -> bool:
-        """按 provenance 回收指向本 Thread 的长期记忆事实。
-
-        owner 未装配/未实现回收方法时与 spill/recordings 同语义跳过；
-        回收按 Thread 归属用户定点进行（不遍历其他用户），归属无法从
-        任一 Run 解析但 Thread 确有 Run 时失败关闭（不可安全回收）；
-        无 Run 的 Thread 不可能产生偏好事实，回收数自然为 0。
-        返回 True 表示失败。
-        """
+    async def _retract_memory(self, thread_id, steps, actor_user_id) -> bool:
+        """用 revoke 已核验的归属回收，删除重试时不依赖 Run 行仍然存在。"""
         owner = getattr(self._owners, "user_memory", None)
         if owner is None:
             return False
-        retract = getattr(owner, "retract_thread_facts", None)
-        if not callable(retract):
-            steps["memory_facts"] = _step(skipped=True,
-                                          reason="owner_method_absent")
-            return False
         try:
-            runs = self._owners.run_store.list_by_thread(thread_id) or []
-            # 按 Run 去重收集归属用户:正常数据同一 Thread 单用户;异常数据
-            # 多用户时逐用户回收,不漏删也不越界删。
-            user_ids: list[str] = []
-            for run in runs:
-                uid = (getattr(run, "user_id", None)
-                       or getattr(run, "actor_user_id", None))
-                if uid and str(uid) not in user_ids:
-                    user_ids.append(str(uid))
-            if not user_ids:
-                if runs:
-                    _LOG.warning("长期记忆回收失败: thread=%s 无法解析归属用户",
-                                 thread_id)
-                    steps["memory_facts"] = _step(
-                        failed=True, reason="owner_cleanup_failed")
-                    return True
-                steps["memory_facts"] = _step(retracted=0)
-                return False
-            retracted = 0
-            for uid in user_ids:
-                value = await retract(uid, thread_id)
-                if isinstance(value, bool) or not isinstance(value, int):
-                    raise TypeError("memory owner must return an int retract count")
-                retracted += value
+            if not actor_user_id:
+                raise ValueError("memory owner is required")
+            retracted = await owner.retract_thread_facts(actor_user_id, thread_id)
+            if type(retracted) is not int or retracted < 0:
+                raise TypeError("invalid memory retract count")
         except Exception as exc:  # noqa: BLE001 — 与其他 owner 同语义：失败阻塞
             _LOG.warning("长期记忆回收失败: thread=%s err=%s",
                          thread_id, type(exc).__name__)

@@ -48,6 +48,7 @@ from .plan_store import MySqlPlanStore
 from .run_store import MySqlRunStore
 from .schema import MIGRATIONS, SchemaMigrationError, SchemaMigrator
 from .thread_store import MySqlThreadStore
+from .user_memory import MySqlUserMemory
 from .transcript_store import MySqlTranscriptStore
 
 __all__ = [
@@ -71,6 +72,7 @@ __all__ = [
     "SchemaMigrationError",
     # 六类 owner store + Run 生命周期 owner
     "MySqlThreadStore",
+    "MySqlUserMemory",
     "MySqlTranscriptStore",
     "MySqlCheckpointProvider",
     "MySqlRuntimeEventStore",

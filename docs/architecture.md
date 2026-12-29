@@ -49,7 +49,7 @@ MySQL `heritage_db` 保存非遗档案、账号、收藏、浏览历史、社区
 ### Agent 规划和知识数据
 
 - **MySQL**　`heritage_agent_v1` 保存对话、运行事件、研究记录、行程修订、攻略元数据、可编辑章节和语料发布记录。
-- **SQLite**　分别保存执行检查点和用户记忆。
+- **SQLite**　保存执行检查点及工具回执。跨会话偏好随 Agent MySQL 持久化。
 - **Chroma 与 Neo4j**　分别提供向量检索和项目关系查询。
 - **MinIO**　按版本保存完整 HTML 攻略。
 

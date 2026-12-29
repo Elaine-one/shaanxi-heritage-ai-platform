@@ -24,6 +24,7 @@ def harness(persistence, *, checkpoint_db=None, tool_journal=None, execution_arc
         async def step(self, request):
             raise AssertionError("Completion repair cannot invoke a model")
     deps = HarnessDependencies(limits=for_testing(), event_store=persistence.event_store,
+        user_memory=persistence.user_memory,
         checkpoint_provider=persistence.checkpoint_provider, tool_catalog=StaticToolCatalog(),
         context_assembler=default_context_assembler(transcript_resolver=default_transcript_resolver(
             thread_repo=persistence.thread_store, transcript_repo=persistence.transcript_store)))

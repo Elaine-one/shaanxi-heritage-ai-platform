@@ -17,6 +17,7 @@ from __future__ import annotations
 from Agent.threads.recovery import MemoryRecoveryStore
 
 from .artifact_store import MySqlArtifactStore
+from .user_memory import MySqlUserMemory
 from .checkpoint_store import MySqlCheckpointProvider
 from .retirement_store import MySqlRunRetirementStore
 from .thread_deletion_store import MySqlThreadDeletionStore
@@ -72,6 +73,7 @@ class PersistenceComponents:
     ) -> None:
         self.pool = pool
         self.thread_store = thread_store
+        self.user_memory = MySqlUserMemory(pool)
         self.transcript_store = transcript_store
         self.checkpoint_provider = checkpoint_provider
         self.event_store = event_store

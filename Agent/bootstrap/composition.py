@@ -43,10 +43,6 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, Awaitable
 
-from Agent.personalization.sqlite_store import (
-    ManagedAsyncSqliteStore, default_user_memory_db,
-)
-from Agent.personalization.store_memory import BaseStoreUserMemory
 from Agent.core.contracts import (
     ContextAssembler,
     HarnessDependencies,
@@ -607,11 +603,7 @@ def build_canonical_persistent_composition(
             require_production_knowledge_retrieval(knowledge_retrieval)
             closeables = (close_retrieval,)
         report_service = ReportDeliveryService(persistence)
-        # 长期记忆落盘到官方 AsyncSqliteStore(与 checkpoint 同目录),跨重启保留;
-        # 懒初始化,首次读写时在事件循环内建连(见 sqlite_store 模块说明)。
-        user_memory_store = ManagedAsyncSqliteStore(default_user_memory_db(env))
-        user_memory = BaseStoreUserMemory(user_memory_store)
-        async_closeables = (*async_closeables, user_memory_store.aclose)
+        user_memory = persistence.user_memory
         limits = load_runtime_limits(env)
         # 输出预留与上下文装配/压缩/投影共用同一派生值（单一来源）。
         reserved_output_tokens = context_reserved_output_tokens(model)
@@ -644,8 +636,6 @@ def build_canonical_persistent_composition(
             knowledge_retrieval=knowledge_retrieval,
             profile_policy=profile_policy,
             skill_loader=skill_loader,
-            # 长期记忆落 BaseStore（namespace 按 user 隔离），后端为持久
-            # AsyncSqliteStore；换后端只需换 store 实现，协议与消费者不变。
             user_memory=user_memory,
             task_policy=ReportTaskPolicy(report_service),
         )

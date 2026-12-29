@@ -39,6 +39,7 @@ def threads():
     try:
         with pool.transaction() as cursor:
             for tid in ids:
+                cursor.execute("DELETE FROM user_memory_facts WHERE source_thread_id=%s", (tid,))
                 clear_fixture_archives(cursor, thread_id=tid)
                 for table in ("thread_deletion_runs", "thread_deletions",
                               "conversation_summary_heads", "conversation_summaries",
@@ -54,7 +55,6 @@ async def _service(tmp_path, users):
     env = {key: value for key, value in os.environ.items() if key.startswith("AGENT_DB_")}
     env.update(_E2ESession._RT_LIMITS,
                AGENT_CHECKPOINT_DB=str(tmp_path / "checkpoint.db"),
-               AGENT_USER_MEMORY_DB=str(tmp_path / "memory.db"),
                AGENT_DEV_REPORT_OBJECT_STORE="inmemory")
     identity = SessionIdentityProviderStub()
     for user in users:
@@ -158,7 +158,7 @@ async def test_profile_memory_survives_reopen_and_tracks_latest_source(tmp_path,
 
     async with _service(tmp_path, [owner, other]) as (client, provider):
         old = await new_run(owner, "我一直不吃辣")
-    assert (tmp_path / "memory.db").is_file()
+    assert not (tmp_path / "memory.db").exists()
     async with _service(tmp_path, [owner, other]) as (client, provider):
         text, = await recalled(owner)
         assert "我一直不吃辣" in text and "轻松悠闲" in text

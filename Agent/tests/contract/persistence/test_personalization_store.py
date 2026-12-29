@@ -1,23 +1,15 @@
 # -*- coding: utf-8 -*-
-""" 契约：UserMemory 的 BaseStore 适配与端到端接线。
-
-锁定：
-1. ``BaseStoreUserMemory`` 实现 ``UserMemory`` 协议（既有 isinstance 断言不破）；
-2. namespace 按 user 隔离（不同用户互不可见）；
-3. fact 以 JSON 形状存取（可跨后端/跨进程），损坏条目跳过而不污染整批；
-4. store 读取故障 → 空记忆（增强项降级，绝不让 Run 失败），且不伪造 fact；
-5. ``build_context_request(memory_facts=…)`` 把 fact 真正送进上下文；
-6. ``load_user_memory_facts`` 是唯一读取入口：未装配/无身份 → 空。
-"""
+"""偏好存储契约、错误边界与上下文接线。"""
 from __future__ import annotations
 
 import pytest
-from langgraph.store.memory import InMemoryStore
+from contextlib import contextmanager
+from datetime import datetime
 
 from Agent.core.contracts import ContextSource
 from Agent.personalization.memory_impl import InMemoryUserMemory
 from Agent.personalization.protocols import UserMemory, UserMemoryFact
-from Agent.personalization.store_memory import BaseStoreUserMemory
+from Agent.infrastructure.persistence.user_memory import MySqlUserMemory
 from Agent.runtime.session.context_binding import load_user_memory_facts
 
 pytestmark = pytest.mark.asyncio
@@ -30,50 +22,51 @@ def _fact(user: str, fid: str, content: str) -> UserMemoryFact:
     )
 
 
+class _FakePool:
+    def __init__(self, rows=()):
+        self.rows = rows
+
+    @contextmanager
+    def transaction(self):
+        yield self
+
+    def execute(self, *args):
+        if self.rows is None:
+            raise RuntimeError("private database error")
+
+    def fetchall(self):
+        return self.rows
+
+
 async def test_adapter_satisfies_protocol():
-    memory = BaseStoreUserMemory(InMemoryStore())
-    assert isinstance(memory, UserMemory)
+    assert isinstance(MySqlUserMemory(_FakePool()), UserMemory)
 
 
-async def test_namespace_isolation_between_users():
-    memory = BaseStoreUserMemory(InMemoryStore())
-    await memory.put_fact(_fact("u1", "f1", "喜欢皮影"))
-    await memory.put_fact(_fact("u2", "f2", "喜欢秦腔"))
-    assert [f.fact_id for f in await memory.get_facts("u1")] == ["f1"]
-    assert [f.fact_id for f in await memory.get_facts("u2")] == ["f2"]
+async def test_corrupt_entry_is_skipped_not_fatal(caplog):
+    common = ("u1", "f1", "t-1", "m1", None, "用户偏好")
+    facts = await MySqlUserMemory(_FakePool([
+        (*common, 1, 1, datetime(2026, 2, 1)),
+        (*common, 2, 2, datetime(2026, 2, 2)),
+    ])).get_facts("u1")
+    assert [f.fact_id for f in facts] == ["f1"]
+    assert facts[0].has_provenance is True
+    assert "损坏" in caplog.text
+    assert "用户偏好：" not in caplog.text
 
 
-async def test_roundtrip_preserves_fact_fields():
-    memory = BaseStoreUserMemory(InMemoryStore())
-    saved = await memory.put_fact(_fact("u1", "f1", "预算 3000 左右"))
-    loaded = (await memory.get_facts("u1"))[0]
-    assert loaded == saved
-    assert loaded.has_provenance is True
-
-
-async def test_corrupt_entry_is_skipped_not_fatal():
-    store = InMemoryStore()
-    memory = BaseStoreUserMemory(store)
-    await memory.put_fact(_fact("u1", "good", "有效"))
-    await store.aput(("users", "u1", "memory"), "bad", {"fact_id": ""})  # 非法
-    facts = await memory.get_facts("u1")
-    assert [f.fact_id for f in facts] == ["good"]
-
-
-async def test_store_failure_degrades_to_empty():
-    class BrokenStore:
-        async def asearch(self, *a, **k):
-            raise RuntimeError("store down")
-
-        async def aput(self, *a, **k):
-            raise RuntimeError("store down")
-
-    memory = BaseStoreUserMemory(BrokenStore())
+async def test_store_failure_degrades_reads_but_surfaces_writes_and_retractions(caplog):
+    memory = MySqlUserMemory(_FakePool(None))
     assert await memory.get_facts("u1") == []
+    assert "读取长期记忆失败" in caplog.text
+    assert "private database error" not in caplog.text
+    with pytest.raises(RuntimeError):
+        await memory.put_fact(_fact("u1", "f1", "偏好"))
+    with pytest.raises(RuntimeError):
+        await memory.retract_thread_facts("u1", "t-1")
 
 
 async def test_load_user_memory_facts_is_the_single_entry():
-    memory = BaseStoreUserMemory(InMemoryStore())
+    memory = InMemoryUserMemory()
     await memory.put_fact(_fact("u1", "f1", "喜欢皮影"))
     facts = await load_user_memory_facts(user_memory=memory, actor_user_id="u1")
     assert [f.fact_id for f in facts] == ["f1"]
@@ -84,7 +77,6 @@ async def test_load_user_memory_facts_is_the_single_entry():
 
 async def test_memory_facts_reach_the_context():
     """端到端：fact 经 build_context_request 进入 USER_MEMORY 源。"""
-    from Agent.personalization.store_memory import BaseStoreUserMemory as Adapter
     from Agent.threads import InMemoryTranscriptRepository, ThreadMetadata, InMemoryThreadRepository
     from Agent.core.contracts import for_testing, new_thread_id
 
@@ -93,7 +85,7 @@ async def test_memory_facts_reach_the_context():
     tid = new_thread_id()
     thread_repo.create(ThreadMetadata(thread_id=tid, user_id="u1"))
 
-    memory = Adapter(InMemoryStore())
+    memory = InMemoryUserMemory()
     await memory.put_fact(_fact("u1", "f1", "偏好慢节奏，每天两个景点"))
     facts = await load_user_memory_facts(user_memory=memory, actor_user_id="u1")
 

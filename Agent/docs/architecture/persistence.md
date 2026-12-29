@@ -9,7 +9,7 @@
 | 查看历史与版本 | MySQL 的对话、行程和报告记录 |
 | 从中断处继续 | MySQL 的任务状态和匹配的 SQLite 检查点 |
 | 下载攻略 | MySQL 的对象位置和校验信息、MinIO 中的完整 HTML |
-| 恢复个性化 | 用户记忆库与对应的用户标识 |
+| 恢复个性化 | Agent MySQL 的 user_memory_facts 与对应的用户标识 |
 
 ![Agent 状态持久化架构图](../assets/diagrams/context/storage.svg)
 
@@ -65,7 +65,8 @@
 
 ### 用户记忆与临时文件
 
-- **偏好与事实**　`AGENT_USER_MEMORY_DB` 默认指向检查点同目录的 `user-memory.db`。数据按用户隔离，可按来源会话删除。读取失败时仍可继续规划。
+- **偏好与事实**　Agent MySQL 的 `user_memory_facts` 按用户与事实键存储当前偏好。与会话共用连接池，跨会话、跨进程保留。仅从已确认的偏好输入生成事实，保留来源会话及对应交互或消息标识。新环境不读取或迁移旧的 SQLite 偏好文件。
+- 更新同一字段时，版本、内容及来源一起提交。重复投递相同证据不升版本，创建时间更早的延迟写入不能覆盖新值。写入要在事务内锁定来源会话并核对归属。删除一旦撤销会话访问，来源于该会话的偏好即使仍待清理也不可见。清理按用户与当前来源一次删除，不影响被其他会话覆盖的新偏好。
 - **长工具结果**　超过默认阈值 12,000 字符的正文写入 `Agent/data/runtime/spill`。模型先看首尾片段，再使用 `locator` 和 `read_spill` 读取内容。删除会话或释放任务资源时一并移除。
 - **测试录制**　仅在 `AGENT_REPLAY_MODE=record` 时写入 `Agent/data/runtime/recordings`，默认关闭。
 
@@ -99,8 +100,8 @@ MySQL 的恢复记录保存协调信息和引用，SQLite 的 LangGraph 检查�
 - `recover` 适用于执行中的普通对话。工具执行结果须已持久化，执行现场须通过校验。模型阶段接管还要求阶段回执和协议版本匹配。等待用户时使用 `resume`。
 - `retire` 清理检查点、执行结果与单独写入文件的工具结果，不改归档、转录、用量事件或报告。存在未终结的报告操作时 暂时无法删除会话或释放任务资源。
 - 自动清理执行现场默认关闭（`AGENT_AUTO_RETIREMENT_ENABLED=0`，默认阈值 30 天）。候选仅限 `completed`、无执行租约、无待答交互的 Run，失败/取消不能仅按年龄自动回收，需显式人工执行现场清理并走证明路径。执行现场清理不删除长期记忆、报告、转录或业务版本。
-- `Agent/scripts/audit_runtime_lifecycle.py` 只读统计 checkpoint/记忆主文件、WAL/SHM、有效页/空闲页、表占用、锁文件与活跃租约、代表 Run 增量。`--compact-checkpoint --apply` 仅允许停 Agent 后手工压实。`Agent/scripts/reconcile_report_objects.py` 只读对账 MySQL `artifacts` 引用与 MinIO 对象（含历史版本引用、缺失/哈希不符/in-flight/疑似孤立），不删除对象。
-- 长期记忆读取分页取全量后再排序，避免超过 500 条时截断新偏好。Thread 删除按 provenance 回收，读取失败降级、删除失败由删除台账记录并可重试。
+- `Agent/scripts/audit_runtime_lifecycle.py` 只读统计 MySQL 偏好数量与失去来源的记录、checkpoint 主文件、WAL/SHM、有效页/空闲页、表占用、锁文件与活跃租约、代表 Run 增量。`--compact-checkpoint --apply` 仅允许停 Agent 后手工压实。`Agent/scripts/reconcile_report_objects.py` 只读对账 MySQL `artifacts` 引用与 MinIO 对象（含历史版本引用、缺失/哈希不符/in-flight/疑似孤立），不删除对象。
+- 长期记忆按用户读取并按创建时间及事实键排序，避免超过 500 条时截断新偏好。Thread 删除按 provenance 回收，读取失败降级、删除失败由删除台账记录并可重试。
 
 ![检查点与任务恢复机制图](../assets/diagrams/context/recovery.svg)
 
@@ -126,4 +127,4 @@ Thread 删除先撤销访问，再异步清理各存储。删除进度记录在 
 
 - **Neo4j 图谱**　独立备份或重新同步。同步命令只写图谱，不回写业务库。
 
-- **用户记忆 SQLite**　随 `Agent/data` 绑定目录备份（检查点库所在目录）。丢失只影响个性化偏好，不阻断会话。
+- **长期偏好**　随 Agent MySQL 一起备份和恢复，保留来源会话与用户标识的对应关系。

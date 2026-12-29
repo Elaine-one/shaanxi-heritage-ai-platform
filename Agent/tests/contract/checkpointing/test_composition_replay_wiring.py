@@ -68,7 +68,7 @@ class _Persistence:
                      "retirement_store", "thread_deletion_store", "report_store",
                      "artifact_store", "research_store", "run_store",
                      # 组合根读取的其余 owner（HarnassDependencies 注入面）
-                     "checkpoint_provider", "kb_store", "candidate_store"):
+                     "checkpoint_provider", "kb_store", "candidate_store", "user_memory"):
             setattr(self, name, _Store())
         self.pool = _Pool()
 

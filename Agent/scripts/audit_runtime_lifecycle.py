@@ -225,6 +225,13 @@ def _mysql_metrics(pool):
                 "SELECT COUNT(*) FROM recovery_checkpoints c LEFT JOIN threads t "
                 "ON t.thread_id=c.thread_id WHERE t.thread_id IS NULL"
             ),
+            "user_memory_facts": scalar("SELECT COUNT(*) FROM user_memory_facts"),
+            "orphan_memory_facts": scalar(
+                "SELECT COUNT(*) FROM user_memory_facts m LEFT JOIN threads t "
+                "ON m.source_thread_id=t.thread_id COLLATE utf8mb4_0900_bin "
+                "AND m.owner_user_id=t.user_id COLLATE utf8mb4_0900_bin "
+                "WHERE t.thread_id IS NULL OR t.deleted_at IS NOT NULL"
+            ),
             "orphan_research_rows": scalar(
                 "SELECT COUNT(*) FROM thread_research_records x LEFT JOIN threads t "
                 "ON t.thread_id=x.thread_id WHERE t.thread_id IS NULL"
@@ -265,33 +272,6 @@ def _checkpoint_metrics(path, runs):
     }
 
 
-def _memory_metrics(environment, checkpoint_path):
-    from Agent.personalization.sqlite_store import default_user_memory_db
-    path = default_user_memory_db(environment)
-    if not path or not Path(path).is_file():
-        return {
-            "exists": False,
-            "path": str(path or ""),
-            "files": _db_file_layout(path) if path else {},
-        }
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        tables = [
-            row[0] for row in con.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
-        ]
-    finally:
-        con.close()
-    metrics = _sqlite_metrics(path, tables=tables)
-    if checkpoint_path:
-        metrics["same_directory_as_checkpoint"] = (
-            Path(path).parent.resolve() == Path(checkpoint_path).parent.resolve()
-        )
-    return metrics
-
-
 def _lock_metrics(checkpoint_path, mysql):
     directory = Path(str(checkpoint_path) + ".run-locks")
     lock_files = []
@@ -328,9 +308,7 @@ def audit(env=None, checkpoint_path=None):
         pool.close()
     cp = checkpoint_path or environment.get("AGENT_CHECKPOINT_DB") or DEFAULT_CHECKPOINT_DB
     checkpoint = _checkpoint_metrics(cp, runs)
-    memory = _memory_metrics(environment, cp)
     _attach_common_metrics(checkpoint)
-    _attach_common_metrics(memory)
     representative_runs = _representative_run_metrics(
         cp, mysql.get("recent_terminal_runs") or [])
     locks = _lock_metrics(cp, mysql)
@@ -338,7 +316,7 @@ def audit(env=None, checkpoint_path=None):
         "orphan_runs", "orphan_plans", "orphan_revisions", "orphan_artifacts",
         "artifacts_without_plan", "artifacts_without_source_revision",
         "operations_without_plan", "orphan_events", "orphan_recovery_rows",
-        "orphan_research_rows",
+        "orphan_research_rows", "orphan_memory_facts",
     )
     anomalies = {key: mysql[key] for key in anomaly_keys if mysql[key]}
     normal_policy = {
@@ -355,13 +333,10 @@ def audit(env=None, checkpoint_path=None):
                 anomalies[f"checkpoint.{key}"] = checkpoint["checkpoint_counts"][key]
         if checkpoint["integrity_check"] != "ok":
             anomalies["checkpoint.integrity_check"] = checkpoint["integrity_check"]
-    if memory.get("exists") and memory.get("integrity_check") != "ok":
-        anomalies["memory.integrity_check"] = memory["integrity_check"]
     return {
         "status": "attention" if anomalies else "ok",
         "mysql": mysql,
         "checkpoint": checkpoint,
-        "memory": memory,
         "locks": locks,
         "representative_runs": representative_runs,
         "anomalies": anomalies,
@@ -370,8 +345,6 @@ def audit(env=None, checkpoint_path=None):
             "terminal_runs_with_checkpoint": checkpoint.get("terminal_runs_with_checkpoint", 0),
             "checkpoint_freelist_bytes": checkpoint.get("reclaimable_bytes", 0),
             "checkpoint_freelist_mib": checkpoint.get("reclaimable_mib", 0),
-            "memory_freelist_bytes": memory.get("reclaimable_bytes", 0),
-            "memory_freelist_mib": memory.get("reclaimable_mib", 0),
         },
     }
 

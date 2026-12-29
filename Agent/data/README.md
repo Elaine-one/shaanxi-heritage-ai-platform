@@ -6,7 +6,6 @@
 Agent/data/
 ├── runtime/           # 任务状态
 │   ├── checkpoint.db  # 执行检查点
-│   ├── user-memory.db # 用户偏好
 │   └── spill/         # 长工具结果
 ├── models/            # 本地模型
 │   └── bge-small-zh/  # 文本向量模型
@@ -16,7 +15,7 @@ Agent/data/
 
 ## 本地路径
 
-从仓库根目录启动时，先在 `Agent/.env` 中指定检查点文件。未指定 `AGENT_USER_MEMORY_DB` 时，用户记忆库默认在同一目录。
+从仓库根目录启动时，先在 `Agent/.env` 中指定检查点文件。用户长期偏好由 Agent MySQL 管理，无需额外文件。
 
 ```dotenv
 AGENT_CHECKPOINT_DB=Agent/data/runtime/checkpoint.db
@@ -34,7 +33,8 @@ AGENT_DEV_KNOWLEDGE_MODEL_PATH=Agent/data/models/bge-small-zh
 
 | 内容 | 处理方式 |
 | --- | --- |
-| 任务进度和用户偏好 | 使用 SQLite 一致性备份。直接复制前停止写入并合并日志 |
+| 用户偏好 | 随 Agent MySQL 一起备份 |
+| 任务进度 | 使用 SQLite 一致性备份。直接复制前停止写入并合并日志 |
 | 检索索引 | 保留原始语料、模型版本和发布记录。在独立目录重建并验证后再切换 |
 | 对话和攻略 | 配套备份 MySQL 与 MinIO，分别保存版本信息和 HTML 正文 |
 | 项目关系 | 独立备份 Neo4j，尤其是人工维护的关系 |

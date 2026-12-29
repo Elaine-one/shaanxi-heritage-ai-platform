@@ -16,7 +16,6 @@ from datetime import date, datetime, timezone
 import pytest
 from types import SimpleNamespace
 
-from langgraph.store.memory import InMemoryStore
 
 from Agent.core.contracts import (
     HarnessDependencies, InMemoryRuntimeEventStore, RunStatus, for_testing,
@@ -24,7 +23,7 @@ from Agent.core.contracts import (
 )
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
-from Agent.personalization.store_memory import BaseStoreUserMemory
+from Agent.personalization import InMemoryUserMemory
 from Agent.runtime import (
     InMemoryHeritageHarness, ModelResponse, ResumeInteractionCommand,
     StartRunCommand, ToolExecutor, default_context_assembler,
@@ -75,7 +74,7 @@ class _HarnessStub:
 
 
 async def _write_special_request(
-    memory: BaseStoreUserMemory, *, actor: str, thread_id: str,
+    memory: InMemoryUserMemory, *, actor: str, thread_id: str,
     answer: str, interaction_id: str, answered_at: str | None = None,
 ) -> tuple[dict, FakeDraftStore]:
     store = FakeDraftStore(_draft(thread_id, actor))
@@ -96,7 +95,7 @@ async def _write_special_request(
 def test_ask_resume_then_verified_update_writes_special_memory():
     """真实 Harness：Ask 明示特殊偏好，模型 update_draft 验证后写长期记忆。"""
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         thread_id = new_thread_id()
         draft = _draft(thread_id)
         store = FakeDraftStore(draft)
@@ -180,7 +179,7 @@ def test_ask_resume_then_verified_update_writes_special_memory():
 def test_ask_sink_does_not_auto_write_open_text_or_memory():
     """Ask 文本字段取消自动落库：sink 不写草稿、不写记忆，交由模型验证。"""
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         thread_id = "th-ask-only"
         store = FakeDraftStore(_draft(thread_id))
         sink = build_interaction_answer_sink(store, user_memory=memory)
@@ -198,7 +197,7 @@ def test_ask_sink_does_not_auto_write_open_text_or_memory():
 def test_start_planning_after_ask_writes_special_memory():
     """Ask 先于草稿创建时，模型 start_planning 命题写入同时沉淀记忆。"""
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         store = FakeDraftStore(None)
         tool = build_start_planning_tool(
             lambda: store, user_memory_resolver=lambda: memory)
@@ -225,7 +224,7 @@ def test_start_planning_after_ask_writes_special_memory():
 def test_special_memory_recalled_in_new_thread():
     """同一用户新建 Thread：长期记忆经 USER_MEMORY 上下文正常召回。"""
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         out, _store = await _write_special_request(
             memory, actor="u1", thread_id="th-src",
             answer="不吃辣", interaction_id="ix-recall",
@@ -260,7 +259,7 @@ def test_special_memory_recalled_in_new_thread():
 
 def test_special_memory_isolated_between_users():
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         await _write_special_request(
             memory, actor="u1", thread_id="th-u1",
             answer="不吃辣", interaction_id="ix-u1",
@@ -279,7 +278,7 @@ def test_special_memory_isolated_between_users():
 
 def test_special_memory_overwrites_and_retracts_with_source_thread():
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         await _write_special_request(
             memory, actor="u1", thread_id="th-src",
             answer="不吃辣", interaction_id="ix-old", answered_at="2026-12-19T16:00:00Z",
@@ -292,19 +291,11 @@ def test_special_memory_overwrites_and_retracts_with_source_thread():
         assert len(facts) == 1
         assert facts[0].content == "特殊限制：不吃辣不吃海鲜"
         assert facts[0].source_interaction_id == "ix-new"
-        owners = SimpleNamespace(
-            run_store=SimpleNamespace(
-                list_by_thread=lambda tid: (
-                    [SimpleNamespace(user_id="u1", actor_user_id=None)]
-                    if tid == "th-src" else []
-                )
-            ),
-            user_memory=memory,
-        )
+        owners = SimpleNamespace(user_memory=memory)
         coordinator = SimpleNamespace(_owners=owners)
         steps: dict = {}
         failed = await ThreadDeletionCoordinator._retract_memory(
-            coordinator, "th-src", steps)
+            coordinator, "th-src", steps, "u1")
         assert failed is False
         assert steps["memory_facts"] == {"retracted": 1}
         assert await memory.get_facts("u1") == []
@@ -315,7 +306,7 @@ def test_special_memory_overwrites_and_retracts_with_source_thread():
 def test_non_verified_sources_do_not_write_special_memory():
     """模型推断/暂置/撤销/自由消息不固化为长期偏好。"""
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         store = FakeDraftStore(_draft("th-free"))
         tool = build_update_draft_tool(
             lambda: store, user_memory_resolver=lambda: memory)
@@ -362,7 +353,7 @@ def test_non_verified_sources_do_not_write_special_memory():
 
 def test_pace_interests_and_planning_requirement_writes_unchanged():
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         store = FakeDraftStore(_draft("th-reg"))
         sink = build_interaction_answer_sink(store, user_memory=memory)
         await sink(
@@ -407,7 +398,7 @@ def test_pace_interests_and_planning_requirement_writes_unchanged():
 
 def test_memory_uses_only_the_selected_bounded_answer_and_preserves_existing_fact():
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         store = FakeDraftStore(_draft("th-a"))
         tool = build_update_draft_tool(lambda: store, user_memory_resolver=lambda: memory)
 
@@ -460,7 +451,7 @@ def test_update_rejects_same_owner_other_thread_before_writing():
     from Agent.core.contracts import ErrorCode, HarnessRuntimeError
 
     async def run():
-        memory = BaseStoreUserMemory(InMemoryStore())
+        memory = InMemoryUserMemory()
         draft = _draft("th-b")
         store = FakeDraftStore(draft)
         tool = build_update_draft_tool(lambda: store, user_memory_resolver=lambda: memory)

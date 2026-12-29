@@ -24,8 +24,7 @@ import importlib
 from typing import TYPE_CHECKING
 
 #: 惰性导出表：名字 -> 所属子模块（保持既有 re-export 面逐名不变）。
-#: runtime 直接依赖 langgraph（checkpoint/内核），personalization 亦经
-#: ``AsyncSqliteStore`` 接触 langgraph.store；httpx 另被 infrastructure、
+#: runtime 直接依赖 langgraph（checkpoint/内核），httpx 另被 infrastructure、
 #: api_v1、bootstrap、tools/web_research_tools 直接使用。惰性化使仅导入
 #: core 错误契约的调用方不再连带加载厂商 SDK。
 _LAZY_EXPORTS: dict[str, str] = {

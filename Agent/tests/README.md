@@ -56,7 +56,7 @@ python -m pytest Agent/tests --collect-only -q
 ## MySQL 集成
 
 1. 运行 `python scripts/harness_test_mysql.py start --help` 查看创建方式，为测试准备独立目录。
-2. 创建隔离实例后，检查生成的 `test.env`。检查点和用户记忆均应位于测试实例目录。
+2. 创建隔离实例后，检查生成的 `test.env`。检查点文件应位于测试实例目录，用户记忆使用该实例的 MySQL 测试库。
 3. 在 PowerShell 中将 `AGENT_DB_ENV_FILE` 设为该文件的绝对路径，再执行以下命令。
 
 ```powershell
@@ -65,7 +65,7 @@ python -m pytest Agent/tests/integration`
   -q -o log_cli=false
 ```
 
-测试在写入前核对 MySQL 实例编号、专用标记和库名。不要把开发库配置用于测试。手工配置时还需指定 `AGENT_CHECKPOINT_DB`，用户记忆默认与检查点位于同一目录。
+测试在写入前核对 MySQL 实例编号、专用标记和库名。不要把开发库配置用于测试。手工配置时还需指定 `AGENT_CHECKPOINT_DB`，用户记忆存放在 `user_memory_facts` 表中。
 
 ## 本地知识质量
 

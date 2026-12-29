@@ -146,8 +146,16 @@ def test_delete_completed_thread_cleans_owners_and_retains_outcomes(state, tmp_p
     usage_before = summarize_receipts(
         [(event.run_id, event.payload) for event in state.persistence.event_store.list_events(
             state.run_id) if event.type is EventType.MODEL_USAGE])
+    from Agent.personalization import UserMemoryFact
+
     try:
+        asyncio.run(state.persistence.user_memory.put_fact(UserMemoryFact(
+            fact_id="pace", user_id=state.actor, content="节奏偏好：轻松",
+            source_thread_id=state.thread_id, source_interaction_id="ix-1")))
         result = _delete(state, path)
+        assert result.steps["memory_facts"] == {"retracted": 1}
+        assert _count(state, "SELECT COUNT(*) FROM user_memory_facts WHERE owner_user_id=%s",
+                      (state.actor,)) == 0
         assert result.phase == "completed" and result.cleanup_complete is True
         assert result.access_revoked is True
 
@@ -217,6 +225,7 @@ def test_delete_completed_thread_cleans_owners_and_retains_outcomes(state, tmp_p
         assert state.persistence.thread_store.get(other_thread).status is ThreadStatus.ACTIVE
         assert len(state.persistence.transcript_store.list_messages(other_thread)) == 1
     finally:
+        asyncio.run(state.persistence.user_memory.retract_thread_facts(state.actor, state.thread_id))
         with state.persistence.pool.transaction() as cursor:
             cursor.execute("DELETE FROM transcript_messages WHERE thread_id=%s", (other_thread,))
             cursor.execute("DELETE FROM thread_deletions WHERE thread_id=%s", (other_thread,))

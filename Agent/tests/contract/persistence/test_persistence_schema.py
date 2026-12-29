@@ -367,7 +367,7 @@ class TestMigrationPaths:
         alter_count = sum(
             1 for s in executed if s.upper().startswith("ALTER TABLE")
         )
-        assert create_count == 22  # v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
+        assert create_count == 23  # v39 user memory + v22 summaries + v27 archive + v28 retirement + v29 deletion + v36 scope detail + v37 thread counters
         assert alter_count == 21  # v23 widening + v24/v25 + v30-32 + v33/34/35 deletion ledger（v38 不再使用的列 DROP 因列未创建被 guard 跳过）
 
     def test_historical_v1_upgrade_adds_column(self):
@@ -416,8 +416,9 @@ class TestMigrationPaths:
         ))]
         # v3 runs 建表 + v4/v7/v8 加列 + v5 kb 三表 + v6 planning_drafts
         # v38：新库（不再使用的列从未创建）只执行 DROP TABLE IF EXISTS candidate_audit
-        assert len(executed) == 39
-        assert executed[-1].upper() == "DROP TABLE IF EXISTS CANDIDATE_AUDIT"
+        assert len(executed) == 40
+        assert executed[-2].upper() == "DROP TABLE IF EXISTS CANDIDATE_AUDIT"
+        assert executed[-1].upper().startswith("CREATE TABLE IF NOT EXISTS USER_MEMORY_FACTS")
         assert executed[0].upper().startswith("CREATE TABLE RUNS")
         assert "ADD COLUMN EXECUTION_TOKEN" in executed[1].upper()
         assert any(stmt.upper().startswith("CREATE TABLE THREAD_RESEARCH_RECORDS") for stmt in executed)
@@ -469,10 +470,9 @@ class TestMigrationPaths:
             ],
         )
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [38]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 38]
         executed = [s for s in pool.statements
-                    if not s.startswith(("CREATE TABLE IF NOT EXISTS schema_migrations",
-                                         "SELECT ", "INSERT INTO schema_migrations"))]
+                    if s.startswith(("ALTER TABLE", "DROP TABLE"))]
         assert [" ".join(s.split()).upper() for s in executed] == [
             "ALTER TABLE PLANS DROP COLUMN COMMITTED_REVISION_ID",
             "ALTER TABLE PLANS DROP COLUMN CANDIDATE_REVISION_ID",
@@ -487,10 +487,9 @@ class TestMigrationPaths:
         记录——双向幂等，不伪造账目。"""
         pool = FakePool(applied=[v for v, _ in MIGRATIONS if v < 38])
         migrator = SchemaMigrator(pool)  # type: ignore[arg-type]
-        assert migrator.apply_pending() == [38]
+        assert migrator.apply_pending() == [v for v, _ in MIGRATIONS if v >= 38]
         executed = [s for s in pool.statements
-                    if not s.startswith(("CREATE TABLE IF NOT EXISTS schema_migrations",
-                                         "SELECT ", "INSERT INTO schema_migrations"))]
+                    if s.startswith(("ALTER TABLE", "DROP TABLE"))]
         assert [" ".join(s.split()).upper() for s in executed] == [
             "DROP TABLE IF EXISTS CANDIDATE_AUDIT",
         ]

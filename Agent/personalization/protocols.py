@@ -24,7 +24,6 @@ class UserMemory(Protocol):
     async def retract_thread_facts(self, user_id: str, thread_id: str) -> int:
         """回收该用户下 provenance 指向已删除 Thread 的事实，返回删除条数。
 
-        Thread 删除生命周期的一部分：不实现的存储会在删除时被跳过并
-        记入删除账本，因此新实现必须提供，否则事实静默残留。
+        删除失败应抛出异常，协调器将保留台账以便重试。
         """
         ...  # pragma: no cover
