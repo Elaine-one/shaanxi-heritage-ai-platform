@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
 from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
 from Agent.knowledge.indexes.index_provenance import build_index_provenance, file_sha256
+from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
+from Agent.knowledge.models import KnowledgeChunk
 from Agent.knowledge.evaluation.evaluation_metrics import (
     domain_report_to_dict,
     load_domain_eval_cases,
@@ -18,6 +20,7 @@ from Agent.knowledge.protocols import (
     EvidenceStatus,
     KnowledgeEvidence,
     RetrievalMode,
+    RetrievalRequest,
     RetrievalResult,
 )
 
@@ -43,6 +46,51 @@ def test_alias_and_concept_resolution_are_explicit():
     concept = catalog.analyze("丙类")
     assert concept.subjects[0].kind == "concept"
     assert concept.subjects[0].candidates == ("甲项目", "乙项目")
+
+
+def test_embedded_shared_alias_is_not_bound_by_id_sort_order():
+    catalog = EntityCatalog([
+        EntityEntry(entity_id="p-1", name="甲地鼓舞", aliases=("花鼓",)),
+        EntityEntry(entity_id="p-2", name="乙地鼓舞", aliases=("花鼓",)),
+    ])
+    analysis = catalog.analyze("花鼓名录编号")
+    assert analysis.subjects[0].kind == "concept"
+    assert analysis.subjects[0].candidates == ("甲地鼓舞", "乙地鼓舞")
+    assert analysis.rewritten_query == "花鼓名录编号"
+
+
+def test_alias_rewrite_treats_canonical_name_as_literal_text():
+    name = r"甲地鼓舞\1"
+    catalog = EntityCatalog([EntityEntry(entity_id="p-1", name=name, aliases=("花鼓",))])
+    assert catalog.analyze("花鼓起源").rewritten_query == name + "起源"
+
+
+def test_subject_coverage_reflects_returned_evidence_after_top_k():
+    async def run():
+        async def embed_query(_):
+            return [1.0]
+
+        index = InMemoryVectorIndex()
+        chunks = [
+            KnowledgeChunk(doc_id=key, chunk_id=key + "::c0000", chunk_index=0,
+                           content=title + "公开资料",
+                           metadata={"scope": "public", "heritage_id": key, "title": title})
+            for key, title in (("p-1", "甲地鼓舞"), ("p-2", "乙地鼓舞"))
+        ]
+        await index.add(chunks, [[1.0], [1.0]])
+        retriever = CorpusKnowledgeRetriever(
+            embedding_provider=SimpleNamespace(embed_query=embed_query),
+            index=index, catalog=EntityCatalog([
+                EntityEntry(entity_id=chunk.doc_id, name=chunk.metadata["title"]) for chunk in chunks
+            ]),
+        )
+        return await retriever.retrieve(RetrievalRequest(query="甲地鼓舞和乙地鼓舞", top_k=1))
+
+    result = asyncio.run(run())
+    assert len(result.evidence) == 1
+    assert result.match_status == "partial"
+    assert result.matched_subjects == (result.evidence[0].provenance["title"],)
+    assert set(result.missing_subjects) == {"甲地鼓舞", "乙地鼓舞"} - set(result.matched_subjects)
 
 
 def test_context_split_keeps_only_last_question_current():
@@ -72,6 +120,35 @@ def test_structured_filter_uses_explicit_category_without_magic_region_words():
     assert retriever._structured_entity_ids(analysis, "陕西国家级传统技艺") == ("p-1",)
     # 不再对“民俗”做单点词豁免：仍按查询显式给出的类别/级别/区域筛选。
     assert retriever._structured_entity_ids(analysis, "陕西民俗国家级传统技艺") == ("p-1",)
+
+
+def test_structured_queries_use_project_bindings_and_respect_empty_filters():
+    async def run():
+        async def embed_query(_):
+            return [1.0]
+
+        index = InMemoryVectorIndex()
+        catalog = EntityCatalog([
+            EntityEntry(entity_id=key, name=name, region="西安市", category="传统技艺",
+                        level="国家级", levels=("国家级", "省级"))
+            for key, name in (("p-1", "甲项目"), ("p-2", "乙项目"))
+        ])
+        chunks = [
+            KnowledgeChunk(doc_id=doc_id, chunk_id=doc_id + "::c0000", chunk_index=0,
+                           content=doc_id + "公开资料", metadata={"scope": "public", "heritage_id": key})
+            for doc_id, key in (("p-1-lists", "p-1"), ("p-1-s1", "p-1"), ("p-2-lists", "p-2"))
+        ]
+        await index.add(chunks, [[1.0]] * len(chunks))
+        retriever = CorpusKnowledgeRetriever(
+            embedding_provider=SimpleNamespace(embed_query=embed_query), index=index, catalog=catalog,
+        )
+        result = await retriever.retrieve(RetrievalRequest(query="西安市有哪些省级传统技艺", top_k=2))
+        assert {item.heritage_id for item in result.evidence} == {"p-1", "p-2"}
+        for query in ("延安有哪些国家级传统技艺", "陕西市级传统技艺"):
+            result = await retriever.retrieve(RetrievalRequest(query=query))
+            assert result.no_match and not result.evidence
+
+    asyncio.run(run())
 
 
 def test_runtime_does_not_load_private_catalog_from_environment(tmp_path, monkeypatch):

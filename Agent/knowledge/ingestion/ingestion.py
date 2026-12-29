@@ -33,6 +33,7 @@ fail-closed 边界：
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from dataclasses import dataclass
@@ -530,10 +531,9 @@ class CorpusIngestionService:
     def unpublish_corpus(self, corpus_id: str, *, expected_revision_id: str) -> None:
         """下架：删除发布指针（expected CAS；revision 行与索引不动）。
 
-        下架对**下一次装配**生效（``assemble_published_retrieval`` 返回
-        ``None``，能力缺席）；已启动进程持有的检索器按有界陈旧性继续
-        （collection 未删，不构成越权）。指针不存在或已切换即拒绝——
-        store 层条件删除是唯一权威，预检不得替代删除结果。
+        下架后再次装配返回 ``None``。已绑定目录的在线检索器在查询前后
+        核对发布指针，撤销或重新发布后需重新装配。指针不存在或已切换
+        即拒绝，store 层条件删除是唯一权威，预检不得替代删除结果。
         """
         self._store.unpublish(corpus_id, expected_revision_id)
 
@@ -636,6 +636,7 @@ class CorpusIngestionService:
         *,
         embedding_provider: EmbeddingProvider,
         allowed_scopes: frozenset[str] | None = None,
+        catalog_path: str | None = None,
     ) -> PublishedCorpusKnowledgeRetriever | None:
         """装配指向 active ready revision 的检索器（生产：经 capability 校验）。
 
@@ -655,8 +656,29 @@ class CorpusIngestionService:
             or revision.status != RevisionStatus.READY.value
         ):
             raise CorpusIngestionError("发布指针指向的 revision 非 ready，拒绝装配")
+        catalog = None
+        check_catalog = None
+        if catalog_path:
+            from .catalog_snapshot import corpus_preview, entities, read_catalog
+
+            source = read_catalog(catalog_path)
+            digest = source["digest"]
+            if corpus_preview(source, corpus_id).manifest_hash != revision.source_manifest_hash:
+                raise CorpusIngestionError("目录与已发布知识库版本不符，须重新同步")
+            catalog = entities(source)
+
+            def check_catalog():
+                if read_catalog(catalog_path)["digest"] != digest:
+                    raise CorpusIngestionError("目录已更新，旧版检索暂停")
+                current = self._store.get_publication(corpus_id)
+                if current != publication:
+                    raise CorpusIngestionError("语料已撤回或切换，须重新装配")
+                return digest
+
         index = self._index_factory(revision.revision_id)
         return PublishedCorpusKnowledgeRetriever(
+            catalog=catalog,
+            check_catalog=check_catalog,
             embedding_provider=embedding_provider,
             index=index,
             allowed_scopes=allowed_scopes,
@@ -720,8 +742,12 @@ class PublishedCorpusKnowledgeRetriever:
         allowed_scopes: frozenset[str] | None,
         corpus_id: str,
         revision_id: str,
+        catalog=None,
+        check_catalog: Callable[[], str] | None = None,
     ) -> None:
+        self._check_catalog = check_catalog
         self._delegate = CorpusKnowledgeRetriever(
+            catalog=catalog,
             embedding_provider=embedding_provider,
             index=index,
             allowed_scopes=allowed_scopes,
@@ -741,7 +767,14 @@ class PublishedCorpusKnowledgeRetriever:
         return has_production_marker(self._embedding, PRODUCTION_EMBEDDING_MARKER)
 
     async def retrieve(self, request: RetrievalRequest) -> RetrievalResult:
+        if self._check_catalog:
+            await asyncio.to_thread(self._check_catalog)
         result = await self._delegate.retrieve(request)
+        if self._check_catalog:
+            # 发布指针与清单一致，仍需防止备份恢复时挂载了另一版索引。
+            digest = await asyncio.to_thread(self._check_catalog)
+            if any(ev.provenance.get("catalog_digest") != digest for ev in result.evidence):
+                raise CorpusIngestionError("索引证据与发布目录不符，拒绝返回")
         evidence = []
         for ev in result.evidence:
             provenance = dict(unfreeze_json(ev.provenance))

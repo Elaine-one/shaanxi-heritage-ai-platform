@@ -103,6 +103,7 @@ class EntityEntry:
     category: str | None = None
     level: str | None = None
     members: tuple[str, ...] = ()
+    levels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.entity_id or not self.name:
@@ -413,6 +414,7 @@ def _resolve_fragment(self: EntityCatalog, fragment: str) -> SubjectMatch | None
         if len(entries) > 1:
             return SubjectMatch(
                 surface=fragment, name=fragment, kind="concept",
+                members=tuple(e.entity_id for e in entries),
                 candidates=tuple(e.name for e in entries),
             )
         # 项目+概念同名等退化情形：按项目处理（唯一时）。
@@ -435,7 +437,14 @@ def _resolve_fragment(self: EntityCatalog, fragment: str) -> SubjectMatch | None
                 if entry.kind == "project":
                     embedded.append((surface_norm, entity_id))
     if embedded:
-        surface_norm, entity_id = max(embedded, key=lambda item: (len(item[0]), item[1]))
+        # 同一别名嵌在长问句中仍可能指向多个项目，不能按项目编号选定其中一个。
+        surface_norm, entity_id = max(embedded, key=lambda item: len(item[0]))
+        members = tuple(key for surface, key in embedded if surface == surface_norm)
+        if len(members) > 1:
+            return SubjectMatch(
+                surface=fragment, name=surface_norm, kind="concept", members=members,
+                candidates=tuple(self._entries[key].name for key in members),
+            )
         entry = self._entries[entity_id]
         alias_surface = surface_text_for(surface_norm, entry)
         is_alias = alias_surface != entry.name
@@ -489,5 +498,5 @@ def _rewrite_aliases(self: EntityCatalog, raw: str, subjects: Sequence[SubjectMa
     result = raw
     for surface, official in replacements:
         pattern = re.compile(re.escape(surface), re.IGNORECASE)
-        result = pattern.sub(official, result)
+        result = pattern.sub(lambda _: official, result)
     return result

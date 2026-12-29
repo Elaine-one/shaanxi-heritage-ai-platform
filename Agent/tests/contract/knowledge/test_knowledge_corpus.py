@@ -890,10 +890,7 @@ async def test_project_binding_without_eligible_evidence_reports_no_match():
 
 
 async def test_production_retriever_without_catalog_reports_honest_statuses():
-    """生产装配不注入治理目录：match_status ∈ {matched, no_match}，
-    missing/ambiguous_subjects 恒空——partial/ambiguous 及主体反馈是治理
-    目录启用后才产生的协议保留位，生产基线不得虚构覆盖判定。
-    """
+    """未注入目录时只能根据已发布语料判断命中，不得虚构主体覆盖。"""
     embedding = HashingEmbeddingProvider()
     index = InMemoryVectorIndex()
     await _seed_index(index, embedding, [

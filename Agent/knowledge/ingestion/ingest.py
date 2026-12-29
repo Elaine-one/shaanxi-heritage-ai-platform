@@ -9,7 +9,7 @@
 严格性边界（fail-closed）：
 
 - 行 schema ``extra="forbid"``：未知键拒绝（不接受任意对象/未验证 metadata）；
-- ``metadata`` 白名单键仅 ``heritage_id``（str，受限字符集——拒绝路径分隔
+- ``metadata`` 白名单键为 heritage_id、catalog_digest（str，受限字符集——拒绝路径分隔
   符与标记字符），值非 str 即拒绝；
 - ID 词法受限：``corpus_id``/``doc_id`` 字符集固定，杜绝路径拼接与
   collection 名注入；
@@ -65,7 +65,7 @@ _LANGUAGE_PATTERN = re.compile(r"^[a-z]{2,8}(-[A-Za-z0-9]{1,8})*$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 #: metadata 白名单键（封闭集合；未知键即预检失败）。
-_ALLOWED_METADATA_KEYS = frozenset({"heritage_id"})
+_ALLOWED_METADATA_KEYS = frozenset({"heritage_id", "catalog_digest"})
 
 MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 清单文件字节上限
 MAX_DOCUMENTS = 10_000  # 清单文档数上限
@@ -106,7 +106,7 @@ class ManifestDocument(BaseModel):
     license: str = Field(description="许可/权利说明（可审计）")
     metadata: dict[str, str] = Field(
         default_factory=dict,
-        description="安全标量 metadata（白名单键：heritage_id）",
+        description="安全标量 metadata（白名单键：heritage_id、catalog_digest）",
     )
 
     @field_validator("doc_id")
@@ -158,6 +158,8 @@ class ManifestDocument(BaseModel):
     @field_validator("metadata")
     @classmethod
     def _check_metadata(cls, value: dict[str, str]) -> dict[str, str]:
+        if "catalog_digest" in value and not re.fullmatch(r"[0-9a-f]{64}", value["catalog_digest"]):
+            raise ValueError("metadata.catalog_digest 词法非法")
         unknown = set(value) - _ALLOWED_METADATA_KEYS
         if unknown:
             raise ValueError(
@@ -204,7 +206,7 @@ def chunk_content(content: str) -> list[str]:
     step = size - overlap
     if len(content) <= size:
         return [content]
-    return [content[i:i + size] for i in range(0, len(content), step)]
+    return [content[i:i + size] for i in range(0, len(content) - overlap, step)]
 
 
 def corpus_collection_name(revision_id: str) -> str:

@@ -1,23 +1,9 @@
 # -*- coding: utf-8 -*-
-"""知识语料（RAG）运维命令：从 heritage_db 同步/重建独立知识索引。
+"""从 Django 公开目录快照构建独立语料索引，默认预览，--apply 才写入。
 
-Dry-run is the default. ``--apply`` is required to write MySQL or Chroma.
-本命令**只做显式运维动作**：不参与服务启动，不被 Harness/工具调用，不自动
-同步。
-
-子命令：
-
-- ``status``：只读体检——corpus / revisions / 发布指针 / 索引计数与健康；
-- ``sync``：按当前发布指针与 heritage_db 现状决定动作（逐条列出）：
-  * 清单 hash 命中当前发布 revision 且索引健康 → 无动作（幂等）；
-  * 命中但索引缺失/计数不符 → 受控重建（下架 → 重建索引 → 重新发布）；
-  * 命中未发布 revision → 切发布指针（必要时先重建）；
-  * 新 hash（源内容或映射变更）→ create → validate → index → publish；
-- ``unpublish``：下架（删除发布指针；revision 行与索引都不动）。
-
-清单 hash 取决于 heritage_db 内容与许可声明（``DEFAULT_LICENSE``，首次授权
-导入时的逐字文本）；任何一处变化都会产生新 hash 并走"新 revision"路径，
-而不是重建——这是本系统"revision 不可变"的语义。
+status 核对发布指针、清单及计数。sync 对未变化的健康版本跳过，
+对索引缺失的版本先撤回再修复，对新清单重新生成版本并发布。
+unpublish 只撤回发布指针。维护命令不参与在线服务启动。
 """
 
 from __future__ import annotations
@@ -32,7 +18,9 @@ from Agent.observability.ops_log import record_ops_run
 from Agent.infrastructure.local_environment import load_local_dev_environment
 from Agent.infrastructure.persistence.composition import build_persistence_from_env
 from Agent.infrastructure.persistence.kb_store import MySqlKnowledgeCorpusStore
-from Agent.knowledge.ingestion.heritage_source import read_ro_db_config
+from Agent.knowledge.ingestion.catalog_snapshot import (
+    CATALOG_LICENSE, corpus_preview, read_catalog, require_current_catalog,
+)
 from Agent.knowledge import (
     ChromaVectorIndex,
     CorpusIngestionService,
@@ -41,11 +29,6 @@ from Agent.knowledge import (
     corpus_collection_name,
 )
 from Agent.knowledge.evaluation.evaluation import CorpusQualityEvaluator
-from Agent.knowledge.ingestion.heritage_source import (
-    MySqlHeritageCorpusSource,
-    build_heritage_corpus_preview,
-    open_read_only_heritage_connection,
-)
 
 #: 语料运维三键（与 dev_server 已发布知识库装配同源，缺任一即 fail-closed）。
 CORPUS_ENV_KEYS = (
@@ -56,11 +39,11 @@ CORPUS_ENV_KEYS = (
 
 #: 首次授权导入使用的许可声明。清单字节含它，因此 hash 也含它；改动即产生
 #: 新 hash（走新 revision，不重建旧索引）。
-DEFAULT_LICENSE = "项目所有者授权：heritage_db 公开非遗资料用于本项目 canonical 知识检索。"
+DEFAULT_LICENSE = CATALOG_LICENSE
 
 #: 库中不存在该 corpus 行时的默认元数据（既有行一律沿用原值，不改写）。
 DEFAULT_CORPUS_TITLE = "陕西非遗公开资料"
-DEFAULT_CORPUS_DESCRIPTION = "由 heritage_db 公开非遗项目资料受控导入的首版语料。"
+DEFAULT_CORPUS_DESCRIPTION = "来自 Django 已发布内容的公开目录快照。"
 
 
 def _corpus_config(env: dict[str, str]) -> dict[str, str]:
@@ -159,13 +142,9 @@ class _Context:
         }
 
     def extract_preview(self, license_statement: str):
-        ro = read_ro_db_config(self.env)
-        source = MySqlHeritageCorpusSource(
-            lambda: open_read_only_heritage_connection(**ro)
-        )
-        extraction = source.extract()
-        return build_heritage_corpus_preview(
-            self.corpus_id, extraction, license_statement=license_statement
+        return corpus_preview(
+            read_catalog(self.env.get("AGENT_CATALOG_SNAPSHOT")), self.corpus_id,
+            license_statement=license_statement,
         )
 
 
@@ -227,10 +206,20 @@ def _decide(survey: dict[str, object]) -> str:
 
 
 async def _execute(context: _Context, action: str, preview, revision) -> dict[str, object]:
+    if action == "noop":
+        return {"action": "noop"}
+
+    def publish(record):
+        if not context.health(record)["healthy"]:
+            raise ValueError("索引计数不符，拒绝发布")
+        require_current_catalog(context.env.get("AGENT_CATALOG_SNAPSHOT"), preview.catalog_digest)
+        context.service.publish_revision(context.corpus_id, record.revision_id)
+        return {"action": action, "revision_id": record.revision_id}
+
+    if action == "publish":
+        return publish(revision)
     provider = LocalBgeEmbeddingProvider(context.model_path)
     try:
-        if action == "noop":
-            return {"action": "noop"}
         if action in {"repair", "publish-after-repair"}:
             publication = context.store.get_publication(context.corpus_id)
             if publication is not None and publication.active_revision_id == revision.revision_id:
@@ -239,16 +228,12 @@ async def _execute(context: _Context, action: str, preview, revision) -> dict[st
                 context.service.unpublish_corpus(
                     context.corpus_id, expected_revision_id=revision.revision_id
                 )
-            await context.service.reindex_ready_revision(
+            repaired = await context.service.reindex_ready_revision(
                 revision.revision_id,
                 raw_manifest=preview.manifest_bytes,
                 embedding_provider=provider,
             )
-            context.service.publish_revision(context.corpus_id, revision.revision_id)
-            return {"action": action, "revision_id": revision.revision_id}
-        if action == "publish":
-            context.service.publish_revision(context.corpus_id, revision.revision_id)
-            return {"action": action, "revision_id": revision.revision_id}
+            return publish(repaired)
         if action == "import":
             # create_revision 会 upsert corpus 行：沿用既有标题/描述，避免
             # 每次导入都改写 corpus 元数据（库不存在时才用默认值）。
@@ -268,13 +253,12 @@ async def _execute(context: _Context, action: str, preview, revision) -> dict[st
             context.service.validate_revision(
                 record.revision_id, raw_manifest=preview.manifest_bytes
             )
-            await context.service.index_revision(
+            ready = await context.service.index_revision(
                 record.revision_id,
                 raw_manifest=preview.manifest_bytes,
                 embedding_provider=provider,
             )
-            context.service.publish_revision(context.corpus_id, record.revision_id)
-            return {"action": action, "revision_id": record.revision_id}
+            return publish(ready)
         raise RuntimeError(f"未知动作：{action}")
     finally:
         provider.close()
@@ -313,6 +297,8 @@ def _run_sync(license_statement: str, apply: bool, log_dir: Path | None) -> int:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 1
         preview = context.extract_preview(license_statement)
+        if preview.manifest_hash != survey["source"]["manifest_hash"]:
+            raise ValueError("预览期间目录已变更，拒绝发布")
         revision = context.store.find_revision_by_hash(
             context.corpus_id, preview.manifest_hash, exclude_failed=True
         )
@@ -402,7 +388,7 @@ def _run_evaluate(revision_id: str | None, sample_queries, log_dir: Path | None)
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="从 heritage_db 同步/重建 canonical 知识语料索引"
+        description="从 Django 目录快照同步或重建公开知识语料索引"
     )
     parser.add_argument("command", choices=("status", "sync", "unpublish", "evaluate"))
     parser.add_argument("--revision", default=None,
@@ -411,8 +397,7 @@ def main(argv=None) -> int:
                         help="evaluate 的冒烟检索查询，可重复；留空则只核对元数据与索引计数")
     parser.add_argument("--apply", action="store_true",
                         help="执行写入；缺省为只读预览")
-    parser.add_argument("--license", default=DEFAULT_LICENSE,
-                        help="许可声明（逐字参与 manifest hash；默认取首次授权导入的文本）")
+    parser.set_defaults(license=DEFAULT_LICENSE)
     parser.add_argument("--log-dir", default=None,
                         help="运维日志目录（默认 Agent/logs/ops）")
     args = parser.parse_args(argv)

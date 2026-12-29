@@ -307,6 +307,7 @@ class CorpusKnowledgeRetriever:
         *,
         allowed_doc_ids: set[str] | None = None,
         relax_threshold: bool = False,
+        query: str = "",
     ) -> list[ChunkHit]:
         if allowed_doc_ids is not None:
             dense = [hit for hit in dense if hit.chunk.doc_id in allowed_doc_ids]
@@ -323,6 +324,10 @@ class CorpusKnowledgeRetriever:
                     if relax_threshold
                     or semantic_scores.get(key, 0) >= self._min_semantic_score
                     or lexical_scores.get(key, 0) >= self._min_lexical_score]
+        # 一个项目含正文、人物、名录和机构等多个文档。先沿用证据门槛，
+        # 再按提问对象排序，避免相同项目名前缀使人物简历挤掉内容章节。
+        if query:
+            eligible = [ChunkHit(hit.chunk, self._catalog_score(hit, query)) for hit in eligible]
         eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         selected, deferred, counts, seen = [], [], {}, set()
         for hit in eligible:
@@ -334,6 +339,31 @@ class CorpusKnowledgeRetriever:
             (selected if counts[doc] <= 2 else deferred).append(hit)
         return sorted((selected[:top_k] + deferred[:max(0, top_k - len(selected))]),
                       key=lambda hit: (-hit.score, hit.chunk.chunk_id))
+
+    @staticmethod
+    def _catalog_score(hit: ChunkHit, query: str) -> float:
+        metadata = hit.chunk.metadata
+        if not metadata.get("catalog_digest"):
+            return hit.score
+        title = str(metadata.get("title") or "")
+        if title and query.strip("《》？? ") == title:
+            return hit.score + 0.06
+        project = metadata.get("heritage_id")
+        if not project:
+            return hit.score
+        part = hit.chunk.doc_id.removeprefix(project)
+        person = title.partition(" · ")[2]
+        if part.startswith("-p") and person and person in query:
+            return hit.score + 0.05
+        if any(word in query for word in ("编号", "批次", "名录", "哪一批", "申报", "认定")):
+            return hit.score + (0.03 if part == "-lists" else 0)
+        if any(word in query for word in ("机构", "保护单位", "保护中心")):
+            return hit.score + (0.03 if part == "-orgs" else 0)
+        if any(word in query for word in ("传承人", "艺人", "师承")):
+            return hit.score
+        if part and not part.startswith("-s"):
+            return hit.score * 0.6
+        return hit.score
 
     async def _rank_subject(self, subject: SubjectMatch, top_k: int) -> list[ChunkHit]:
         """按目录主体名取候选，只保留绑定到该主体或标题覆盖该主体的文档。"""
@@ -369,7 +399,7 @@ class CorpusKnowledgeRetriever:
                 return []
             allowed_docs = {hit.chunk.doc_id for hit in lexical}
             dense = [hit for hit in dense if hit.chunk.doc_id in allowed_docs]
-        return self._fuse_candidates(dense, lexical, top_k)
+        return self._fuse_candidates(dense, lexical, top_k, query=query)
 
     async def _retrieve_subjects(self, query: str, analysis: SubjectAnalysis,
                                  top_k: int) -> RetrievalResult:
@@ -434,16 +464,9 @@ class CorpusKnowledgeRetriever:
                     if hit.chunk.chunk_id not in candidate_hit_ids:
                         candidates.append(hit)
                         candidate_hit_ids.add(hit.chunk.chunk_id)
-            evidence_docs: set[str] = set()
+            evidence_docs = self._documents_binding(candidates, tuple(candidate_ids))
             for name in candidate_names:
                 lookup = SubjectMatch(surface=name, name=name, kind="project")
-                entity_ids = self._entry_ids_for_concept(self._catalog, lookup)
-                if not entity_ids and self._catalog is not None:
-                    for entry in getattr(self._catalog, "_entries", {}).values():
-                        if entry.name == name:
-                            entity_ids = (entry.entity_id,)
-                            break
-                evidence_docs |= self._documents_binding(candidates, entity_ids)
                 evidence_docs |= self._documents_covering(
                     candidates, self._subject_tokens(lookup), title_only=True,
                 )
@@ -452,7 +475,7 @@ class CorpusKnowledgeRetriever:
                 if hit.chunk.doc_id in evidence_docs
             ]
             eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-            hits = self._one_chunk_per_doc(eligible, top_k)
+            hits = self._one_chunk_per_project(eligible, top_k)
             if not hits:
                 return RetrievalResult(
                     evidence=(), status=EvidenceStatus.FRESH,
@@ -522,22 +545,18 @@ class CorpusKnowledgeRetriever:
 
         hits = self._fuse_candidates(
             dense, lexical, max(top_k, len(subject_rows) + 2),
-            allowed_doc_ids=evidence_docs,
+            allowed_doc_ids=evidence_docs, query=search_query,
         )
         selected: list[ChunkHit] = []
         seen_contents: set[str] = set()
-        evidenced_keys: list[str] = []
         # 每个主体先保证一条证据，再按融合分数补齐，避免多实体被单项目挤占。
-        for subject, coverage in subject_rows:
+        for _, coverage in subject_rows:
             subject_hits = [hit for hit in hits if hit.chunk.doc_id in coverage["evidence_docs"]]
             for hit in subject_hits:
                 if hit.chunk.content in seen_contents:
                     continue
                 selected.append(hit)
                 seen_contents.add(hit.chunk.content)
-                coverage_key = subject.entity_id or subject.name
-                if coverage_key not in evidenced_keys:
-                    evidenced_keys.append(coverage_key)
                 break
         for hit in hits:
             if len(selected) >= top_k:
@@ -548,9 +567,13 @@ class CorpusKnowledgeRetriever:
             seen_contents.add(hit.chunk.content)
         selected.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         evidence = self._evidence_for_hits(selected[:top_k])
-        project_keys = list(dict.fromkeys(
-            subject.entity_id or subject.name for subject in all_projects
-        ))
+        # top_k 可能小于提问中的项目数，仅按最终返回的证据报告覆盖范围。
+        returned_docs = {item.provenance["doc_id"] for item in evidence}
+        evidenced_keys = {
+            subject.entity_id or subject.name for subject, coverage in subject_rows
+            if returned_docs.intersection(coverage["evidence_docs"])
+        }
+        project_keys = {subject.entity_id or subject.name for subject in all_projects}
         if not evidence:
             # 覆盖判定可能来自低于融合阈值的命中；最终状态必须由实际证据反推，
             # 不能把“候选文档存在”误报成 matched。
@@ -560,7 +583,7 @@ class CorpusKnowledgeRetriever:
                 [*missing, *(subject.surface for subject, _ in subject_rows)]
             ))
             feedback = "检索到相关线索，但未达到可引用的证据阈值。"
-        elif missing or len(evidenced_keys) < len(project_keys):
+        elif missing or not evidenced_keys.issuperset(project_keys):
             status = "partial"
             missing = list(dict.fromkeys(
                 [*missing, *(subject.surface for subject in all_projects
@@ -599,6 +622,9 @@ class CorpusKnowledgeRetriever:
             return True
         if not region:
             return False
+        if "、" in region:
+            return any(CorpusKnowledgeRetriever._region_matches(term, item)
+                       for item in region.split("、"))
         if term == "陕西":
             return True
         if term == "陕北":
@@ -609,27 +635,28 @@ class CorpusKnowledgeRetriever:
             return region in {"西安市", "咸阳市", "渭南市", "宝鸡市", "铜川市"}
         return region.startswith(term)
 
-    def _structured_entity_ids(self, analysis: SubjectAnalysis | None, query: str) -> tuple[str, ...]:
-        """区域 + 官方类别 + 级别齐全的泛化查询，用目录元数据做结构化筛选。
+    def _structured_entity_ids(self, analysis: SubjectAnalysis | None, query: str) -> tuple[str, ...] | None:
+        """按区域、类别和可选的认定级别筛选目录项目。
 
-        仅当查询显式包含目录类别/级别且带区域词时启用。
+        None 表示未启用筛选，空元组表示目录中没有符合条件的项目。
         """
-        if self._catalog is None or analysis is None or not analysis.region_terms:
-            return ()
+        if not self._catalog_is_governed or analysis is None or not analysis.region_terms:
+            return None
         category_synonyms = {
             "传统音乐": "传统音乐", "民间音乐": "传统音乐",
             "传统戏剧": "传统戏剧", "传统戏曲": "传统戏剧", "地方戏曲": "传统戏剧",
             "传统美术": "传统美术", "民间美术": "传统美术",
             "传统技艺": "传统技艺", "手工技艺": "传统技艺",
             "传统舞蹈": "传统舞蹈", "民间舞蹈": "传统舞蹈",
-            "曲艺": "曲艺", "民间文学": "民间文学",
+            "曲艺": "曲艺", "民间文学": "民间文学", "民俗": "民俗",
+            "传统医药": "传统医药", "传统体育、游艺与杂技": "传统体育、游艺与杂技",
         }
         category = next(
             (canonical for word, canonical in category_synonyms.items() if word in query),
             None,
         )
         if category is None:
-            return ()
+            return None
         levels = [word for word in ("国家级", "省级", "市级", "县级") if word in query]
         ids: list[str] = []
         for entry in getattr(self._catalog, "_entries", {}).values():
@@ -637,7 +664,7 @@ class CorpusKnowledgeRetriever:
                 continue
             if entry.category != category:
                 continue
-            if levels and entry.level not in levels:
+            if levels and not set(levels).intersection(entry.levels or (entry.level,)):
                 continue
             if any(self._region_matches(term, entry.region or "") for term in analysis.region_terms):
                 ids.append(entry.entity_id)
@@ -649,14 +676,15 @@ class CorpusKnowledgeRetriever:
         return dense + [hit for hit in lexical if hit.chunk.chunk_id not in dense_ids]
 
     @staticmethod
-    def _one_chunk_per_doc(hits: list[ChunkHit], top_k: int) -> list[ChunkHit]:
+    def _one_chunk_per_project(hits: list[ChunkHit], top_k: int) -> list[ChunkHit]:
         selected: list[ChunkHit] = []
-        seen_docs: set[str] = set()
+        seen: set[str] = set()
         for hit in hits:
-            if hit.chunk.doc_id in seen_docs:
+            key = hit.chunk.metadata.get("heritage_id") or hit.chunk.doc_id
+            if key in seen:
                 continue
             selected.append(hit)
-            seen_docs.add(hit.chunk.doc_id)
+            seen.add(key)
             if len(selected) >= top_k:
                 break
         return selected
@@ -664,13 +692,17 @@ class CorpusKnowledgeRetriever:
     async def _generic_or_old(self, query: str, top_k: int,
                               analysis: SubjectAnalysis | None = None) -> RetrievalResult:
         structured_ids = self._structured_entity_ids(analysis, query)
-        if structured_ids:
+        if structured_ids == ():
+            hits = []
+        elif structured_ids:
             dense, lexical = await self._collect_candidates(query, max(top_k, 16))
+            # 一个项目可以有多篇文档（名录、章节、人物等），按绑定筛选后再按项目截取。
+            docs = self._documents_binding(dense + lexical, structured_ids)
             hits = self._fuse_candidates(
-                dense, lexical, max(top_k, 16),
-                allowed_doc_ids=set(structured_ids), relax_threshold=True,
+                dense, lexical, len(dense) + len(lexical),
+                allowed_doc_ids=docs, relax_threshold=True,
             )
-            hits = self._one_chunk_per_doc(hits, top_k)
+            hits = self._one_chunk_per_project(hits, top_k)
         else:
             vector = await self._embedding.embed_query(query)
             hits = await self._rank(query, vector, top_k)
@@ -704,6 +736,9 @@ class CorpusKnowledgeRetriever:
                 "chunk_index": hit.chunk.chunk_index,
                 "scope": scope,
             }
+            for key in ("source", "catalog_digest"):
+                if hit.chunk.metadata.get(key):
+                    provenance[key] = hit.chunk.metadata[key]
             if title:
                 provenance["title"] = title
             if heritage_id is not None:

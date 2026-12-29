@@ -61,8 +61,7 @@ class RetrievalResult:
     no_match: bool = False
     #: matched/no_match 为生产基线；generic 仅治理目录启用时产生；
     #: partial/ambiguous（含 missing/ambiguous_subjects 反馈）仅治理目录
-    #: 启用时产生——当前生产装配未注入目录，恒为 matched/no_match 且
-    #: missing/ambiguous_subjects 恒空。
+    #: 启用时产生。由已发布快照装配的检索器包含项目名与别名目录。
     match_status: str = "matched"
     matched_subjects: tuple[str, ...] = ()
     missing_subjects: tuple[str, ...] = ()

@@ -482,6 +482,8 @@ def _load_dev_knowledge_retrieval_factory(
             + ", ".join(missing)
         )
 
+    if not (env.get("AGENT_CATALOG_SNAPSHOT") or "").strip():
+        raise DevServerConfigError("启用发布语料时须配置 AGENT_CATALOG_SNAPSHOT")
     corpus_id = values["AGENT_DEV_PUBLISHED_CORPUS_ID"]
     persist_dir = values["AGENT_DEV_KNOWLEDGE_PERSIST_DIR"]
     model_path = values["AGENT_DEV_KNOWLEDGE_MODEL_PATH"]
@@ -501,6 +503,7 @@ def _load_dev_knowledge_retrieval_factory(
             retrieval = service.assemble_published_retrieval(
                 corpus_id,
                 embedding_provider=provider,
+                catalog_path=env.get("AGENT_CATALOG_SNAPSHOT"),
             )
             if retrieval is None:
                 raise DevServerConfigError(
