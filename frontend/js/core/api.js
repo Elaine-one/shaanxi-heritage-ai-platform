@@ -136,8 +136,17 @@ const heritageAPI = {
         return apiRequest(`/favorites/check/?heritage_id=${heritageId}`);
     },
     
-    getUserCollections: () => {
-        return apiRequest('/favorites/');
+    async getUserCollections(ordering = '') {
+        const rows = [];
+        for (let page = 1; ; page++) {
+            const query = new URLSearchParams({ page });
+            if (ordering) query.set('sort', ordering);
+            const data = await apiRequest(`/favorites/?${query}`);
+            if (Array.isArray(data)) return data;
+            if (!Array.isArray(data?.results)) throw new Error('收藏列表格式错误');
+            rows.push(...data.results);
+            if (!data.next || !data.results.length || rows.length >= data.count) return rows;
+        }
     }
 };
 

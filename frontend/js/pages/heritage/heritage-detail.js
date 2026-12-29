@@ -6,10 +6,10 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // 获取URL参数中的项目ID
     const urlParams = new URLSearchParams(window.location.search);
-    const itemId = parseInt(urlParams.get('id'));
+    const itemId = Number(urlParams.get('id'));
     
     // 检查ID是否有效
-    if (isNaN(itemId)) {
+    if (!Number.isSafeInteger(itemId) || itemId < 1) {
         console.error('项目ID无效');
         showErrorMessage('项目ID无效，请返回列表页重新选择');
         return;
@@ -71,74 +71,203 @@ function showErrorMessage(message) {
     }
 }
 
-// 渲染项目详情
-function renderHeritageDetail(item) {
-    
-    // 获取容器元素
-    const detailContainer = document.querySelector('.heritage-detail-container');
-    if (!detailContainer) {
-        console.error('未找到详情容器元素');
-        return;
+function externalLink(url, label) {
+    const href = Sanitizer.sanitizeExternalURL(url);
+    return href
+        ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
+        : escapeHtml(label);
+}
+
+function metadata(values) {
+    return values.filter(Boolean).map(escapeHtml).join(' · ');
+}
+
+function photoFigure(photo, cover = false) {
+    const url = Sanitizer.sanitizeMediaURL(photo?.url);
+    if (!url) return '';
+    const caption = photo.description || photo.title || '';
+    const source = Sanitizer.sanitizeExternalURL(photo.source_url);
+    const attribution = photo.attribution || photo.creator;
+    const licenseInCredit = photo.license && attribution?.includes(photo.license);
+    const credit = [
+        escapeHtml(attribution),
+        photo.credit_line !== attribution && escapeHtml(photo.credit_line),
+        source && externalLink(source, '图片出处'),
+        licenseInCredit
+            ? Sanitizer.sanitizeExternalURL(photo.license_url) && externalLink(photo.license_url, '许可说明')
+            : photo.license && externalLink(photo.license_url, photo.license),
+        escapeHtml(photo.modification)
+    ].filter(Boolean).join(' · ');
+    return `<figure class="${cover ? 'catalog-cover' : 'gallery-item'}">
+        <button type="button" class="photo-zoom" aria-label="查看大图 ${escapeHtml(photo.title || caption)}">
+            <img src="${url}" alt="${escapeHtml(photo.title || caption)}" decoding="async" ${cover ? '' : 'loading="lazy"'}>
+        </button>
+        <figcaption class="gallery-caption">${escapeHtml(caption)}</figcaption>
+        ${credit ? `<small class="photo-credit">${credit}</small>` : ''}
+    </figure>`;
+}
+
+function detailSection(title, items, render) {
+    if (!items?.length) return '';
+    return `<section class="catalog-section">
+        <h2 class="gallery-title">${escapeHtml(title)}</h2>
+        <div class="catalog-facts">${items.map(render).join('')}</div>
+    </section>`;
+}
+
+function entryTypeLabel(type) {
+    if (!type || type === '名录项目' || type === '省级名录项目' || type === '名录项目（合并行）') return '';
+    if (type === '名录项目（合并项目子项）') return '子项';
+    return type.replace(/^省级名录项目（序号前标★，(.+)）$/, '$1');
+}
+
+function regionLabel(value) {
+    return value?.replace('清光绪初年谱系记载地，现行区划未核', '清光绪初年谱系所载地名')
+        .replace('来源所载流传乡名，现行建制未核', '资料所载乡名')
+        .replace('历史地名，现行区划未核', '历史地名')
+        .replace('（现行建制未核）', '');
+}
+
+function placeSummary(place) {
+    const kind = place.kind === '实物与建筑实例' ? '' : place.kind;
+    switch (place.visit_status) {
+        case '仅有往期展演依据':
+            return '曾在此展演';
+        case '开放情况未确认':
+            return metadata([kind, '参观前请先咨询']);
+        case '有参观记录或开放公告':
+            return metadata([kind]);
+        case '社区仪式，不作常规游览推荐':
+            return metadata([kind, '当地社区仪式']);
+        default:
+            return metadata([kind, place.visit_status]);
     }
-    
-    // 使用新的API数据结构
-    const mainImagePath = item.main_image_url || '/static/common/default-heritage.jpg';
-    
-    // 构建HTML结构
-    let detailHTML = `
+}
+
+function placeRow(place) {
+    const summary = placeSummary(place);
+    return `<article>
+        <h3>${escapeHtml(place.name)}</h3>
+        ${summary ? `<p>${summary}</p>` : ''}
+        ${place.address ? `<p>${escapeHtml(place.address)}</p>` : ''}
+    </article>`;
+}
+
+function recognitionRow(entry) {
+    // 公布批次与扩展名录原名中的序数可以不同，分别展示，均以接口记录为准。
+    const type = entryTypeLabel(entry.entry_type);
+    const heading = metadata([
+        entry.level, entry.year && `${entry.year}年`, entry.batch && `第${entry.batch}批公布`, type
+    ]);
+    // 名录中的历史类别名照录，原表列序由项目编号表达。
+    const category = entry.category?.replace(/（原表类序[Ⅰ-Ⅹ]+(?:，今称[^）]+)?）$/, '');
+    const applicants = entry.applicants?.join('、');
+    const units = entry.protection_units_at_source?.join('、');
+    // 只有明确的完整对应关系才并列展示，不按申报地和保护单位的数组顺序配对。
+    const pairs = Object.entries(entry.protection_pairs || {});
+    const paired = pairs.length > 0 && entry.applicants?.length === pairs.length &&
+        entry.protection_units_at_source?.every(unit => pairs.some(pair => pair[1] === unit)) &&
+        pairs.every(([area, unit]) => entry.applicants.includes(area) && entry.protection_units_at_source.includes(unit));
+    return `<article><h3>${heading}</h3>
+        <p>${metadata([entry.name, category, entry.number])}</p>
+        ${entry.list_name && entry.list_name !== type ? `<p><b>名录原名</b> ${escapeHtml(entry.list_name)}</p>` : ''}
+        ${entry.submission_type ? `<p>${escapeHtml(entry.submission_type)}</p>` : ''}
+        ${entry.document_number ? `<p>${metadata([entry.document_number, entry.notice_signed_on])}</p>` : ''}
+        ${paired ? `<p><b>申报地区与保护单位</b></p>${pairs.map(([area, unit]) =>
+            `<p>${escapeHtml(area)} · ${escapeHtml(unit)}</p>`).join('')}` : ''}
+        ${!paired && applicants ? `<p><b>申报地区或单位</b> ${escapeHtml(applicants)}</p>` : ''}
+        ${!paired && units ? `<p><b>名录所载保护单位</b> ${escapeHtml(units)}</p>` : ''}
+    </article>`;
+}
+
+function personRow(person) {
+    const titles = (person.designations || []).map(d => metadata([
+        d.level, d.batch && `第${d.batch}批`, d.number
+    ])).filter(Boolean);
+    return `<article>
+        <h3>${escapeHtml(person.name)}</h3>
+        <p>${escapeHtml(person.relation_type)}</p>
+        ${titles.length ? `<p><b>个人认定</b> ${titles.join('、')}</p>` : ''}
+        ${person.description ? `<p>${escapeHtml(person.description)}</p>` : ''}
+    </article>`;
+}
+
+function sectionSources(ids, directory) {
+    const rows = (ids || []).map(id => directory.get(id)).filter(Boolean);
+    if (!rows.length) return '';
+    return `<details class="section-sources"><summary>本节资料</summary>
+        <ul>${rows.map(source => `<li>${externalLink(source.url, source.title)}</li>`).join('')}</ul>
+    </details>`;
+}
+
+function catalogBody(item) {
+    const sources = new Map((item.sources || []).map(source => [source.id, source]));
+    const groups = new Map((item.organizations || []).map(org => [org.id, org.name]));
+    const aliases = [...new Set([item.canonical_name, ...(item.aliases || [])])]
+        .filter(name => name && name !== item.name);
+    const gallery = (item.gallery || []).filter(photo => photo.url && photo.url !== item.cover?.url);
+    const recognitions = [...(item.recognitions || [])].sort((a, b) =>
+        (a.year ?? Infinity) - (b.year ?? Infinity));
+    const badges = [item.level, item.category, item.region, item.international && '涉及联合国教科文组织名录']
+        .filter(Boolean).map(value => `<span class="heritage-meta-item">${escapeHtml(value)}</span>`).join('');
+    return `
         <h1 class="heritage-title">${escapeHtml(item.name)}</h1>
         <div class="heritage-actions">
-            <button id="favorite-btn" type="button" class="heritage-favorite-btn" aria-pressed="false">收藏</button>
+            <a href="heritage-map.html?id=${encodeURIComponent(item.id)}">在文化地图查看</a>
+            <button id="favorite-btn" disabled type="button" class="heritage-favorite-btn" aria-pressed="false">收藏</button>
         </div>
-        
         <div class="heritage-info-section">
-            <div class="heritage-main-image">
-                <img src="${escapeHtml(mainImagePath)}" alt="${escapeHtml(item.name)}">
-                <div class="image-overlay"></div>
-            </div>
-            
+            ${photoFigure(item.cover, true)}
             <div class="heritage-basic-info">
-                <div class="heritage-meta">
-                    <div class="heritage-meta-item"><strong>级别:</strong> ${escapeHtml(item.level)}</div>
-                    <div class="heritage-meta-item"><strong>类别:</strong> ${escapeHtml(item.category)}</div>
-                    <div class="heritage-meta-item"><strong>地区:</strong> ${escapeHtml(item.region)}</div>
-                </div>
-            
-                <div class="heritage-description">
-                    ${escapeHtml(item.description).replace(/\n/g, '<br>')}
-                </div>
+                <div class="heritage-meta">${badges}</div>
+                ${aliases.length ? `<p class="catalog-alias">相关名称　${escapeHtml(aliases.join('、'))}</p>` : ''}
+                <p class="heritage-description">${escapeHtml(item.description)}</p>
             </div>
         </div>
-        
-        <!-- 添加历史背景部分 -->
-        <div class="heritage-history-section">
-            <h2 class="history-title">历史背景</h2>
-            <div class="heritage-history">
-                ${item.history ? escapeHtml(item.history).replace(/\n/g, '<br>') : '暂无历史背景信息'}
-            </div>
+        <div class="catalog-story">
+            ${(item.sections || []).map(section => `<section>
+                <h2 class="history-title">${escapeHtml(section.title)}</h2>
+                <p>${escapeHtml(section.text)}</p>
+                ${sectionSources(section.sources, sources)}
+            </section>`).join('')}
         </div>
-        
-        <div class="heritage-gallery-section">
+        ${gallery.length ? `<section class="heritage-gallery-section">
             <h2 class="gallery-title">项目图集</h2>
-            <div id="gallery-container" class="gallery-container">
-                <div class="loading-indicator">正在加载图片...</div>
-            </div>
-        </div>
-    `;
-    
-    // 添加返回按钮
-    detailHTML += `
-        <a href="non-heritage-list.html" class="back-button">返回列表</a>
-    `;
-    
-    // 更新容器内容
-    detailContainer.innerHTML = detailHTML;
-    
-    // 主图片已在 HTML 中设置 src，无需额外加载逻辑
-    
-    // 加载图集
-    loadGalleryImages(item);
-    // 收藏状态
+            <div class="gallery-container">${gallery.map(photo => photoFigure(photo)).join('')}</div>
+        </section>` : ''}
+        ${detailSection('名录认定', recognitions, recognitionRow)}
+        ${detailSection('相关人物', item.people, personRow)}
+        ${detailSection('机构与团体', item.organizations, org => `<article>
+            <h3>${escapeHtml(org.name)}</h3><p>${escapeHtml(org.role)}</p>
+            ${org.description ? `<p>${escapeHtml(org.description)}</p>` : ''}
+        </article>`)}
+        ${detailSection('相关地域', item.regions, region => `<p>${metadata([regionLabel(region.name), regionLabel(region.role), groups.get(region.group_id)])}</p>`)}
+        ${detailSection('文化场所与展演地点', item.places, placeRow)}
+        ${item.places?.some(place => ['有参观记录或开放公告', '按场次观演'].includes(place.visit_status))
+            ? '<p class="catalog-note">开放时间和演出场次请以场馆最新公告为准。</p>' : ''}
+        ${detailSection('相关资讯', item.related_news, news => `<a href="news.html?id=${encodeURIComponent(news.id)}">${escapeHtml(news.title)}</a>`)}
+        ${item.sources?.length ? `<details class="catalog-sources">
+            <summary>参考资料（${item.sources.length}）</summary>
+            <ol>${item.sources.map(source => `<li>${externalLink(source.url, source.title)} ${escapeHtml(source.publisher)}</li>`).join('')}</ol>
+        </details>` : ''}
+        <a href="non-heritage-list.html" class="back-button">返回名录</a>`;
+}
+
+function renderHeritageDetail(item) {
+    const container = document.querySelector('.heritage-detail-container');
+    document.title = `${item.name} - 陕西非物质文化遗产展示平台`;
+    container.innerHTML = catalogBody(item);
+    const buttons = [...container.querySelectorAll('.photo-zoom')];
+    const images = buttons.map(button => {
+        const img = button.querySelector('img');
+        return { src: img.src, alt: button.nextElementSibling.textContent || img.alt };
+    });
+    buttons.forEach((button, index) => {
+        button.addEventListener('click', () => {
+            const { src, alt } = images[index];
+            window.AdvancedLightbox.open(src, alt, images, index);
+        });
+    });
     loadFavoriteState(item.id);
 }
 
@@ -153,6 +282,7 @@ function updateFavoriteButton() {
 }
 
 async function loadFavoriteState(itemId) {
+    const button = document.getElementById('favorite-btn');
     try {
         const loggedIn = typeof window.checkLoginStatus === 'function' ? await window.checkLoginStatus() : false;
         if (!loggedIn) {
@@ -164,11 +294,18 @@ async function loadFavoriteState(itemId) {
         currentFavoriteState = !!(response && response.is_favorited);
     } catch (e) {
         console.error('读取收藏状态失败:', e);
+        button.title = '收藏状态读取失败，请刷新后重试';
+        return;
+    } finally {
+        if (!button.title) button.disabled = false;
     }
     updateFavoriteButton();
 }
 
 async function toggleFavorite(itemId) {
+    const button = document.getElementById('favorite-btn');
+    if (!button || button.disabled) return;
+    button.disabled = true;
     try {
         const loggedIn = typeof window.checkLoginStatus === 'function' ? await window.checkLoginStatus() : false;
         if (!loggedIn) {
@@ -187,423 +324,10 @@ async function toggleFavorite(itemId) {
     } catch (e) {
         console.error('收藏操作失败:', e);
         if (window.notify) window.notify('收藏操作失败，请稍后重试', 'error');
+    } finally {
+        button.disabled = false;
     }
     updateFavoriteButton();
-}
-
-// 加载图集图片
-function loadGalleryImages(item) {
-    
-    const galleryContainer = document.getElementById('gallery-container');
-    if (!galleryContainer) {
-        console.error('未找到图集容器');
-        return;
-    }
-    
-    // 清空容器
-    galleryContainer.innerHTML = '';
-    
-    // 确保gallery-container使用网格布局
-    galleryContainer.style.display = 'grid';
-    galleryContainer.style.gridTemplateColumns = 'repeat(2, 1fr)';
-    galleryContainer.style.gap = '20px';
-    galleryContainer.style.width = '100%';
-    galleryContainer.style.maxWidth = '1000px';
-    galleryContainer.style.margin = '20px auto';
-    
-    // 使用新的API数据结构 - gallery_image_urls 数组
-    const imageUrls = item.gallery_image_urls || [];
-    if (imageUrls.length > 0) {
-        imageUrls.forEach((imgUrl, index) => {
-            // 创建gallery-item容器
-            const galleryItem = document.createElement('div');
-            galleryItem.className = 'gallery-item';
-            
-            // 创建图片容器，用于实现悬停效果
-            const imgContainer = document.createElement('div');
-            imgContainer.className = 'gallery-img-container';
-            imgContainer.style.position = 'relative';
-            imgContainer.style.overflow = 'hidden';
-            imgContainer.style.borderRadius = '8px';
-            imgContainer.style.aspectRatio = '4/3';
-            imgContainer.style.backgroundColor = '#f5f5f5';
-            
-            const imgElement = document.createElement('img');
-            imgElement.src = imgUrl;
-            imgElement.alt = item.name;
-            imgElement.classList.add('gallery-img');
-            imgElement.style.width = '100%';
-            imgElement.style.height = '100%';
-            imgElement.style.objectFit = 'cover';
-            imgElement.style.transition = 'transform 0.5s ease';
-            
-            // 添加错误处理
-            imgElement.onerror = function() {
-                this.src = '/static/common/default-image.jpg';
-                this.onerror = null;
-            };
-            
-            // 将图片添加到图片容器中
-            imgContainer.appendChild(imgElement);
-            
-            // 创建悬停遮罩
-            const overlay = document.createElement('div');
-            overlay.className = 'gallery-overlay';
-            overlay.style.position = 'absolute';
-            overlay.style.top = '0';
-            overlay.style.left = '0';
-            overlay.style.width = '100%';
-            overlay.style.height = '100%';
-            overlay.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
-            overlay.style.opacity = '0';
-            overlay.style.transition = 'opacity 0.3s ease';
-            overlay.style.display = 'flex';
-            overlay.style.justifyContent = 'center';
-            overlay.style.alignItems = 'center';
-            overlay.style.color = 'white';
-            overlay.style.fontSize = '24px';
-            
-            // 创建放大图标
-            const zoomIcon = document.createElement('div');
-            zoomIcon.innerHTML = '<i class="fa-solid fa-magnifying-glass-plus"></i>';
-            zoomIcon.style.transform = 'scale(0)';
-            zoomIcon.style.transition = 'transform 0.3s ease';
-            overlay.appendChild(zoomIcon);
-            
-            // 添加悬停效果
-            imgContainer.addEventListener('mouseover', function() {
-                overlay.style.opacity = '1';
-                zoomIcon.style.transform = 'scale(1)';
-                imgElement.style.transform = 'scale(1.1)';
-            });
-            
-            imgContainer.addEventListener('mouseout', function() {
-                overlay.style.opacity = '0';
-                zoomIcon.style.transform = 'scale(0)';
-                imgElement.style.transform = 'scale(1)';
-            });
-            
-            // 将遮罩添加到图片容器
-            imgContainer.appendChild(overlay);
-            
-            // 将图片容器添加到gallery-item
-            galleryItem.appendChild(imgContainer);
-            
-            // 添加图片说明文字
-            const caption = document.createElement('div');
-            caption.className = 'gallery-caption';
-            caption.textContent = `${item.name}图片${index + 1}`;
-            caption.style.padding = '10px 5px';
-            caption.style.textAlign = 'center';
-            caption.style.fontWeight = '500';
-            caption.style.color = '#333';
-            galleryItem.appendChild(caption);
-            
-            // 点击放大
-            galleryItem.addEventListener('click', function() {
-                openLightbox(imgUrl, caption.textContent);
-            });
-
-            // 将gallery-item添加到gallery-container中
-            galleryContainer.appendChild(galleryItem);
-        });
-
-    } else {
-        // 没有图片时显示美化后的提示信息，使用emoji代替图标
-        galleryContainer.innerHTML = '<div class="no-images-message"><div class="icon"><i class="fa-regular fa-image"></i></div><p class="title">暂无项目图片</p><p class="subtitle">该非遗项目暂未上传相关图片资料</p></div>';
-    }
-}
-
-// 图片放大功能
-function openLightbox(imageSrc, imageAlt) {
-    
-    // 获取当前项目的所有图片
-    const allGalleryItems = document.querySelectorAll('.gallery-item');
-    const allImages = [];
-    let currentIndex = 0;
-    
-    // 收集所有图片信息
-    allGalleryItems.forEach((item, index) => {
-        const img = item.querySelector('img');
-        const caption = item.querySelector('.gallery-caption');
-        if (img) {
-            const imgSrc = img.getAttribute('src') || img.src;
-            const imgInfo = {
-                src: imgSrc,
-                alt: caption ? caption.textContent : img.alt
-            };
-            allImages.push(imgInfo);
-            
-            // 找到当前图片的索引 - 使用 includes 来匹配 URL
-            if (imageSrc.includes(imgSrc) || imgSrc.includes(imageSrc) || img.src === imageSrc) {
-                currentIndex = index;
-            }
-        }
-    });
-
-
-    // 使用高级Lightbox组件
-    if (typeof AdvancedLightbox !== 'undefined') {
-        AdvancedLightbox.open(imageSrc, imageAlt, allImages, currentIndex);
-    } else {
-        // 回退到原有实现
-        openLightboxFallback(imageSrc, imageAlt, allImages, currentIndex);
-    }
-}
-
-// 原有Lightbox实现作为回退
-function openLightboxFallback(imageSrc, imageAlt, allImages, currentIndex) {
-    if (!allImages || allImages.length === 0) {
-        allImages = [{ src: imageSrc, alt: imageAlt }];
-        currentIndex = 0;
-    }
-    
-    // 创建遮罩层
-    const overlay = document.createElement('div');
-    overlay.className = 'lightbox-overlay';
-    
-    // 创建图片容器
-    const imgContainer = document.createElement('div');
-    imgContainer.style.position = 'relative';
-    imgContainer.style.width = '85%';
-    imgContainer.style.height = '85%';
-    imgContainer.style.display = 'flex';
-    imgContainer.style.justifyContent = 'center';
-    imgContainer.style.alignItems = 'center';
-    imgContainer.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
-    imgContainer.style.borderRadius = '12px';
-    imgContainer.style.padding = '20px';
-    imgContainer.style.boxShadow = '0 10px 30px rgba(0, 0, 0, 0.3)';
-    imgContainer.style.backdropFilter = 'blur(5px)';
-    
-    // 创建背景模糊效果
-    const blurBg = document.createElement('div');
-    blurBg.style.position = 'absolute';
-    blurBg.style.top = '0';
-    blurBg.style.left = '0';
-    blurBg.style.width = '100%';
-    blurBg.style.height = '100%';
-    blurBg.style.backgroundImage = `url(${imageSrc})`;
-    blurBg.style.backgroundSize = 'cover';
-    blurBg.style.backgroundPosition = 'center';
-    blurBg.style.filter = 'blur(30px) brightness(0.3)';
-    blurBg.style.opacity = '0.4';
-    blurBg.style.borderRadius = '12px';
-    blurBg.style.zIndex = '-1';
-    
-    // 创建图片
-    const img = document.createElement('img');
-    img.src = imageSrc;
-    img.alt = imageAlt;
-    img.style.maxWidth = '100%';
-    img.style.maxHeight = '100%';
-    img.style.objectFit = 'contain';
-    img.style.border = '3px solid rgba(255, 255, 255, 0.2)';
-    img.style.borderRadius = '8px';
-    img.style.boxShadow = '0 5px 25px rgba(0, 0, 0, 0.5)';
-    img.style.zIndex = '2';
-    
-    // 添加加载动画
-    const loadingIndicator = document.createElement('div');
-    loadingIndicator.className = 'loading-spinner';
-    loadingIndicator.style.position = 'absolute';
-    loadingIndicator.style.top = '50%';
-    loadingIndicator.style.left = '50%';
-    loadingIndicator.style.transform = 'translate(-50%, -50%)';
-    loadingIndicator.style.width = '50px';
-    loadingIndicator.style.height = '50px';
-    loadingIndicator.style.border = '5px solid rgba(255, 255, 255, 0.3)';
-    loadingIndicator.style.borderTop = '5px solid white';
-    loadingIndicator.style.borderRadius = '50%';
-    loadingIndicator.style.animation = 'spin 1s linear infinite';
-    loadingIndicator.style.zIndex = '3';
-    
-    // 图片加载完成后隐藏加载动画
-    img.onload = function() {
-        loadingIndicator.style.display = 'none';
-    };
-    
-    // 创建标题
-    const titleElement = document.createElement('div');
-    titleElement.textContent = imageAlt;
-    titleElement.style.position = 'absolute';
-    titleElement.style.bottom = '10px';
-    titleElement.style.left = '0';
-    titleElement.style.width = '100%';
-    titleElement.style.textAlign = 'center';
-    titleElement.style.color = 'white';
-    titleElement.style.padding = '10px';
-    titleElement.style.fontSize = '16px';
-    titleElement.style.fontWeight = 'bold';
-    titleElement.style.textShadow = '0 1px 3px rgba(0, 0, 0, 0.8)';
-    titleElement.style.zIndex = '2';
-    
-    // 创建关闭按钮
-    const closeBtn = document.createElement('div');
-    closeBtn.innerHTML = '&times;';
-    closeBtn.className = 'lightbox-close';
-    
-    // 添加关闭事件
-    closeBtn.addEventListener('click', function() {
-        document.body.removeChild(overlay);
-    });
-    
-    // 点击遮罩层也可以关闭
-    overlay.addEventListener('click', function(e) {
-        if (e.target === overlay) {
-            document.body.removeChild(overlay);
-        }
-    });
-    
-    // 添加键盘事件支持
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape' && document.body.contains(overlay)) {
-            document.body.removeChild(overlay);
-        }
-        
-        // 左右箭头切换图片
-        if (allImages.length > 1) {
-            if (e.key === 'ArrowLeft' && document.body.contains(overlay)) {
-                navigateImage(-1);
-            } else if (e.key === 'ArrowRight' && document.body.contains(overlay)) {
-                navigateImage(1);
-            }
-        }
-    });
-    
-    // 如果有多张图片，添加导航按钮
-    if (allImages.length > 1) {
-        // 创建左侧导航按钮
-        const prevBtn = document.createElement('div');
-        prevBtn.className = 'lightbox-nav lightbox-nav-prev';
-        prevBtn.innerHTML = '&#10094;';
-        prevBtn.style.position = 'absolute';
-        prevBtn.style.left = '20px';
-        prevBtn.style.top = '50%';
-        prevBtn.style.transform = 'translateY(-50%)';
-        prevBtn.style.color = 'white';
-        prevBtn.style.fontSize = '30px';
-        prevBtn.style.cursor = 'pointer';
-        prevBtn.style.zIndex = '3';
-        prevBtn.style.width = '50px';
-        prevBtn.style.height = '50px';
-        prevBtn.style.display = 'flex';
-        prevBtn.style.justifyContent = 'center';
-        prevBtn.style.alignItems = 'center';
-        prevBtn.style.backgroundColor = 'rgba(0, 0, 0, 0.3)';
-        prevBtn.style.borderRadius = '50%';
-        prevBtn.style.transition = 'background-color 0.3s';
-        
-        prevBtn.addEventListener('mouseover', function() {
-            this.style.backgroundColor = 'rgba(0, 0, 0, 0.6)';
-        });
-        
-        prevBtn.addEventListener('mouseout', function() {
-            this.style.backgroundColor = 'rgba(0, 0, 0, 0.3)';
-        });
-        
-        prevBtn.addEventListener('click', function(e) {
-            e.stopPropagation();
-            navigateImage(-1);
-        });
-        
-        // 创建右侧导航按钮
-        const nextBtn = document.createElement('div');
-        nextBtn.className = 'lightbox-nav lightbox-nav-next';
-        nextBtn.innerHTML = '&#10095;';
-        nextBtn.style.position = 'absolute';
-        nextBtn.style.right = '20px';
-        nextBtn.style.top = '50%';
-        nextBtn.style.transform = 'translateY(-50%)';
-        nextBtn.style.color = 'white';
-        nextBtn.style.fontSize = '30px';
-        nextBtn.style.cursor = 'pointer';
-        nextBtn.style.zIndex = '3';
-        nextBtn.style.width = '50px';
-        nextBtn.style.height = '50px';
-        nextBtn.style.display = 'flex';
-        nextBtn.style.justifyContent = 'center';
-        nextBtn.style.alignItems = 'center';
-        nextBtn.style.backgroundColor = 'rgba(0, 0, 0, 0.3)';
-        nextBtn.style.borderRadius = '50%';
-        nextBtn.style.transition = 'background-color 0.3s';
-        
-        nextBtn.addEventListener('mouseover', function() {
-            this.style.backgroundColor = 'rgba(0, 0, 0, 0.6)';
-        });
-        
-        nextBtn.addEventListener('mouseout', function() {
-            this.style.backgroundColor = 'rgba(0, 0, 0, 0.3)';
-        });
-        
-        nextBtn.addEventListener('click', function(e) {
-            e.stopPropagation();
-            navigateImage(1);
-        });
-        
-        imgContainer.appendChild(prevBtn);
-        imgContainer.appendChild(nextBtn);
-    }
-    
-    // 导航到上一张/下一张图片
-    function navigateImage(direction) {
-        if (allImages.length <= 1) return;
-        
-        currentIndex = (currentIndex + direction + allImages.length) % allImages.length;
-        const newImage = allImages[currentIndex];
-        
-        // 显示加载动画
-        loadingIndicator.style.display = 'block';
-        
-        // 更新图片和标题
-        img.src = newImage.src;
-        img.alt = newImage.alt;
-        titleElement.textContent = newImage.alt;
-        
-        // 更新背景
-        blurBg.style.backgroundImage = `url(${newImage.src})`;
-        
-        // 尝试加载高清图片
-        const highResPath = newImage.src.replace(/(\.\w+)$/, '-hd$1');
-        const highResImage = new Image();
-        highResImage.onload = function() {
-            img.src = this.src;
-            blurBg.style.backgroundImage = `url(${this.src})`;
-        };
-        highResImage.src = highResPath;
-    }
-    
-    // 组装并添加到页面
-    imgContainer.appendChild(blurBg);
-    imgContainer.appendChild(loadingIndicator);
-    imgContainer.appendChild(img);
-    imgContainer.appendChild(titleElement);
-    imgContainer.appendChild(closeBtn);
-    overlay.appendChild(imgContainer);
-    document.body.appendChild(overlay);
-    
-    // 添加淡入效果
-    overlay.style.opacity = '0';
-    imgContainer.style.transform = 'scale(0.9)';
-    imgContainer.style.transition = 'transform 0.3s ease-out';
-    overlay.style.transition = 'opacity 0.3s ease-out';
-    
-    setTimeout(() => {
-        overlay.style.opacity = '1';
-        imgContainer.style.transform = 'scale(1)';
-    }, 10);
-    
-    // 尝试加载高清版本图片
-    const highResImage = new Image();
-    highResImage.onload = function() {
-        img.src = this.src;
-        // 更新背景图片
-        blurBg.style.backgroundImage = `url(${this.src})`;
-    };
-    
-    // 构建高清图片路径 (如果有的话)
-    const highResPath = imageSrc.replace(/(\.\w+)$/, '-hd$1');
-    highResImage.src = highResPath;
 }
 
 // 显示加载中提示

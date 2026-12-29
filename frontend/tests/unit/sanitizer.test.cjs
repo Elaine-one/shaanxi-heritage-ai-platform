@@ -14,6 +14,11 @@ function loadSanitizer() {
 
 const Sanitizer = loadSanitizer();
 
+test('catalog names, captions and media references also escape attribute quotes', () => {
+    assert.equal(Sanitizer.escapeText('戏台 "甲" & \'乙\' <演出>'), '戏台 &quot;甲&quot; &amp; &#39;乙&#39; &lt;演出&gt;');
+    assert.equal(Sanitizer.sanitizeMediaURL('/media/"甲".png'), '/media/&quot;甲&quot;.png');
+});
+
 test('sanitizeURL preserves URL casing and query values', () => {
     assert.equal(
         Sanitizer.sanitizeURL('/media/heritage_images/FuCha/Photo.JPG?Token=AbC'),

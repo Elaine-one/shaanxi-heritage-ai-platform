@@ -160,9 +160,10 @@ class Sanitizer {
         if (!text || typeof text !== 'string') {
             return '';
         }
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        // 同一份目录文本会用于正文、alt 和 aria-label，属性值还需转义引号。
+        return text.replace(/[&<>"']/g, character => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[character]);
     }
 
     /**

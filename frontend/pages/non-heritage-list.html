@@ -6,12 +6,13 @@
     <title>非遗名录 - 陕西非物质文化遗产展示平台</title>
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <link rel="stylesheet" href="../css/base/common.css?v=20261230-ui">
-    <link rel="stylesheet" href="../css/pages/non-heritage-list.css">
+    <link rel="stylesheet" href="../css/pages/non-heritage-list.css?v=20261230-ui">
     <!-- Font Awesome 图标库 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="../css/components/modal.css">
     <link rel="stylesheet" href="../css/components/notification.css">
     <!-- API客户端 Core -->
+    <script src="../js/core/sanitizer.js" defer></script>
     <script src="../js/core/api.js" defer></script>
     <!-- 用户资料API -->
     <script src="../js/api/user-profile-api.js" defer></script>
@@ -67,29 +68,25 @@
             </div>
             <div class="header-stats">
                 <div class="stat-item">
-                    <span class="stat-number" id="totalCount">--</span>
-                    <span class="stat-label">非遗项目</span>
+                    <span class="stat-number" id="totalCount" aria-live="polite">--</span>
+                    <span class="stat-label">匹配项目</span>
                 </div>
                 <div class="stat-item">
                     <span class="stat-number" id="categoryCount">--</span>
-                    <span class="stat-label">类别</span>
+                    <span class="stat-label">收录类别</span>
                 </div>
                 <div class="stat-item">
                     <span class="stat-number" id="regionCount">--</span>
-                    <span class="stat-label">地区</span>
+                    <span class="stat-label">关联地区</span>
                 </div>
             </div>
         </section>
         
         <div class="filter-section">
             <div class="filter-group">
-                <label for="level-filter">级别筛选：</label>
+                <label for="level-filter">名录级别：</label>
                 <select data-unified-select id="level-filter">
                     <option value="全部">全部</option>
-                    <option value="国家级">国家级</option>
-                    <option value="省级">省级</option>
-                    <option value="市级">市级</option>
-                    <option value="县级">县级</option>
                 </select>
             </div>
             
@@ -97,14 +94,6 @@
                 <label for="category-filter">类别筛选：</label>
                 <select data-unified-select id="category-filter">
                     <option value="全部">全部</option>
-                    <option value="传统戏剧">传统戏剧</option>
-                    <option value="传统音乐">传统音乐</option>
-                    <option value="传统技艺">传统技艺</option>
-                    <option value="传统美术">传统美术</option>
-                    <option value="传统舞蹈">传统舞蹈</option>
-                    <option value="传统医药">传统医药</option>
-                    <option value="民间文学">民间文学</option>
-                    <option value="民俗活动">民俗活动</option>
                 </select>
             </div>
             
@@ -112,21 +101,11 @@
                 <label for="region-filter">地区筛选：</label>
                 <select data-unified-select id="region-filter">
                     <option value="全部">全部</option>
-                    <option value="西安市">西安市</option>
-                    <option value="咸阳市">咸阳市</option>
-                    <option value="宝鸡市">宝鸡市</option>
-                    <option value="渭南市">渭南市</option>
-                    <option value="延安市">延安市</option>
-                    <option value="汉中市">汉中市</option>
-                    <option value="榆林市">榆林市</option>
-                    <option value="安康市">安康市</option>
-                    <option value="商洛市">商洛市</option>
-                    <option value="铜川市">铜川市</option>
                 </select>
             </div>
             
             <div class="search-box">
-                <input type="text" id="search-input" placeholder="搜索非遗项目...">
+                <input type="text" id="search-input" placeholder="搜索项目名称、别名或编号">
                 <button id="search-btn">搜索</button>
             </div>
         </div>
@@ -136,7 +115,7 @@
             <div class="loading-indicator">正在加载非遗项目...</div>
         </div>
         
-        <div class="pagination">
+        <div class="pagination" hidden>
             <button id="first-page" class="page-btn">首页</button>
             <button id="prev-page" class="page-btn">上一页</button>
             <span class="page-info">
@@ -145,7 +124,7 @@
             <button id="next-page" class="page-btn">下一页</button>
             <button id="last-page" class="page-btn">末页</button>
             <div class="page-jump">
-                <input type="number" id="page-input" min="1" value="1">
+                <input type="number" id="page-input" aria-label="跳转页码" min="1" value="1">
                 <button id="go-page" class="page-btn">跳转</button>
             </div>
         </div>
@@ -185,7 +164,7 @@
 
 <!-- API工具模块 -->
     
-<script src="../js/pages/non-heritage-list.js" defer></script>
+<script src="../js/pages/non-heritage-list.js?v=20261230-ui" defer></script>
     <script src="/js/shared/notice-copy.js?v=20261219" defer></script>
     <script src="/js/components/knowledge-assistant.js?v=20261225" defer></script>
 </body>

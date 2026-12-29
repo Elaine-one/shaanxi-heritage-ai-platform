@@ -63,14 +63,17 @@ nav {
 }
 
 .header-stats .stat-item {
+    width: auto;
+    margin: 0;
     text-align: center;
     padding: 10px 20px;
-    background: rgba(255, 255, 255, 0.15);
+    background: rgba(85, 13, 8, 0.2);
     border-radius: 10px;
     backdrop-filter: blur(10px);
 }
 
 .header-stats .stat-number {
+    color: #fff;
     display: block;
     font-size: 1.8rem;
     font-weight: bold;
@@ -78,28 +81,7 @@ nav {
 
 .header-stats .stat-label {
     font-size: 0.85rem;
-    opacity: 0.9;
-}
-
-/* 用户头像样式定义 */
-.user-icon {
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    background-color: #8c2e2e;
-    color: white;
-    font-weight: bold;
-    font-size: 14px;
-    cursor: pointer;
-    transition: all 0.3s ease;
-}
-
-.user-icon:hover {
-    transform: scale(1.1);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    color: #fff;
 }
 
 /* 主内容区域 */
@@ -233,6 +215,7 @@ nav {
 }
 
 .search-box input {
+    min-width: 0;
     flex: 1;
     padding: 10px 18px;
     border: 2px solid #e0d5c5;
@@ -274,14 +257,30 @@ nav {
     margin-bottom: 30px;
     width: 100%;
     min-height: 200px;
+    position: relative;
 }
 
+/* 慢请求仅在列表上沿提示，保留原卡片和分页的占位。 */
+.heritage-list[aria-busy="true"]::before {
+    content: "正在更新…";
+    position: absolute;
+    inset: -23px 0 auto auto;
+    color: var(--shaanxi-dark-red);
+    font-size: .85rem;
+    animation: listingBusy .15s .25s both;
+}
+@keyframes listingBusy {
+    from { opacity: 0; }
+}
+.heritage-list .error-message { grid-column: 1 / -1; }
+
 .heritage-item {
+    min-width: 0;
     background-color: white;
     border-radius: 12px;
     overflow: hidden;
     box-shadow: var(--card-shadow);
-    transition: var(--transition-smooth);
+    transition: box-shadow .2s ease;
     cursor: pointer;
     position: relative;
 }
@@ -299,7 +298,6 @@ nav {
 }
 
 .heritage-item:hover {
-    transform: translateY(-8px);
     box-shadow: var(--card-hover-shadow);
 }
 
@@ -334,7 +332,7 @@ nav {
 }
 
 .heritage-item:hover .heritage-image {
-    transform: scale(1.08);
+    transform: scale(1.03);
 }
 
 /* 收藏按钮样式 - 使用红色主题配色 */
@@ -393,12 +391,15 @@ nav {
 .heritage-title {
     font-size: 1.15rem;
     color: var(--shaanxi-dark);
-    margin-bottom: 12px;
     font-weight: 600;
     text-align: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.4;
+    min-height: 2.8em;
+    margin: -5px 0 7px;
+    display: grid;
+    align-items: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
 }
 
 .heritage-tags {
@@ -437,12 +438,9 @@ nav {
     margin: 10px 0;
 }
 
-.heritage-region::before {
-    content: "\f3c5";
-    font-family: 'Font Awesome 6 Free';
-    font-weight: 900;
-    margin-right: 5px;
-}
+.heritage-region svg { margin-right: 5px; }
+.favorite-btn svg { fill: none; }
+.favorite-btn.favorited svg { fill: currentColor; }
 
 .view-details {
     display: block;
@@ -469,6 +467,7 @@ nav {
 }
 
 /* 分页控件样式 */
+.pagination[hidden] { display: none; }
 .pagination {
     display: flex;
     justify-content: center;
@@ -482,6 +481,7 @@ nav {
 }
 
 .page-btn {
+    white-space: nowrap;
     padding: 10px 20px;
     background: white;
     color: var(--shaanxi-dark);
@@ -759,60 +759,39 @@ nav {
     }
 }
 
-@media (max-width: 768px) {
-    .filter-group {
+@media (max-width: 800px) {
+    .page-header {
         flex-direction: column;
         align-items: stretch;
-        gap: 5px;
+        gap: 14px;
+        padding: 18px;
+        margin-bottom: 16px;
     }
-    
-    .filter-group label {
-        min-width: auto;
-    }
+    .page-title { font-size: 1.5rem; margin-bottom: 4px; gap: 6px; }
+    .page-subtitle { font-size: .9rem; }
+    .header-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .header-stats .stat-item { padding: 6px 0; }
+    .header-stats .stat-number { font-size: 1.35rem; }
+    .header-stats .stat-label { font-size: .8rem; }
+    .list-main { padding: 14px; }
+    .filter-section { gap: 10px; padding: 12px; }
+    .filter-group { gap: 4px; }
+    .filter-group label { min-width: auto; font-size: .88rem; }
+    .search-box input { font-size: .88rem; padding: 9px; }
+    .search-box button { padding: 8px 12px; }
+    .pagination { width: 100%; flex-wrap: wrap; gap: 6px; padding: 12px 4px; }
+    .page-info { padding: 0 5px; white-space: nowrap; font-size: .875rem; }
+    .page-btn { padding: 8px; font-size: .85rem; }
+    .page-jump { border: 0; padding: 0; margin: 0; }
+    #page-input { padding: 8px; }
 }
 
 @media (max-width: 600px) {
-    .heritage-list {
-        grid-template-columns: 1fr;
-    }
-    
-    .filter-section {
-        padding: 10px;
-    }
-    
-    .filter-group {
-        margin-bottom: 10px;
-    }
-    
-    .search-box {
-        margin-bottom: 0;
-    }
+    .heritage-list { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .page-jump { flex-basis: 100%; justify-content: center; margin-top: 6px; }
 }
 
-@media (max-width: 480px) {
-    .filter-section {
-        gap: 8px;
-        padding: 8px;
-    }
-    
-    .filter-group label {
-        font-size: 0.9rem;
-    }
-    
-    .filter-group select {
-        font-size: 0.9rem;
-        padding: 6px 8px;
-    }
-    
-    .search-box input {
-        font-size: 0.9rem;
-        padding: 6px 10px;
-    }
-    
-    .search-box button {
-        font-size: 0.9rem;
-        padding: 6px 15px;
-    }
+@media (max-width: 375px) {
+    .page-btn { padding-inline: 4px; }
+    .page-info { padding: 0; }
 }
-
-
