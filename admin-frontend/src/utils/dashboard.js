@@ -7,8 +7,8 @@ const resources = {
 }
 
 export const dashboardMetrics = [
-  { key: 'heritage_count', label: '非遗项目', icon: 'Collection' },
-  { key: 'news_count', label: '新闻资讯', icon: 'Document' },
+  { key: 'heritage_count', label: '已发布非遗项目', icon: 'Collection' },
+  { key: 'news_count', label: '已发布资讯', icon: 'Document' },
   { key: 'user_count', label: '注册用户', icon: 'User' },
   { key: 'post_count', label: '论坛帖子', icon: 'ChatDotRound' },
   { key: 'creation_count', label: '用户创作', icon: 'Picture' },

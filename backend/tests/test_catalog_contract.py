@@ -1,17 +1,24 @@
 """公开目录与管理端的联合契约。"""
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from PIL import Image
 from rest_framework.test import APIClient
 
 from heritage_api import models as m
-from heritage_api.services.catalog import validate_listing_year
+from heritage_api.services.catalog import public_asset, validate_listing_year
 
 
 class CatalogContractTests(TestCase):
     def setUp(self):
         self.project = m.Heritage.objects.create(public_id='item_1', name='项目甲', category='音乐',
                                                  level='国家级', description='简介')
+        self.url = f'/api/admin/items/{self.project.pk}/'
         m.CatalogRelease.objects.create(pk=1, digest='a' * 64)
         for i, (level, batch) in enumerate([('国家级', 3), ('省级', 1), ('省级', 2)]):
             m.Recognition.objects.create(pk=f'rec_{i}', project=self.project, level=level, batch=batch, name='认定')
@@ -119,3 +126,36 @@ class CatalogContractTests(TestCase):
         for path in ('old/file.jpg', 'catalog/preview.jpg', 'heritage_images/missing.jpg'):
             resp = self.api.get('/api/media/auth/', HTTP_X_ORIGINAL_URI='/media/' + path)
             self.assertEqual(resp.status_code, 403)
+
+    def test_upload_revision_replacement_and_withdrawal(self):
+        self.api.force_authenticate(get_user_model().objects.create(username='editor', is_staff=True))
+
+        def upload(color, revision, **extra):
+            image = BytesIO()
+            Image.new('RGB', (40, 30), color).save(image, 'PNG')
+            return self.api.post(self.url + 'upload/', dict(
+                revision=revision, role='cover', title='封面',
+                file=SimpleUploadedFile('临时名称.jpg', image.getvalue(), content_type='image/jpeg'),
+                **extra), format='multipart')
+
+        with TemporaryDirectory() as root, self.settings(MEDIA_ROOT=root), patch.dict(
+                'os.environ', AGENT_CATALOG_SNAPSHOT=str(Path(root) / 'snapshot.json')):
+            snapshot = Path(root) / 'snapshot.json'
+            snapshot.write_text('{}')
+            self.assertEqual(upload('red', 1).status_code, 200)
+            self.assertFalse(snapshot.exists())
+            first = m.ProjectImage.objects.get()
+            path = first.asset.path
+            self.assertEqual(path, f'heritage_images/item_1/{first.asset_id}.png')
+            self.assertTrue((Path(root) / path).is_file())
+            self.assertTrue(public_asset(path))
+            self.assertEqual(upload('green', 1).status_code, 409)
+            self.assertEqual(m.Asset.objects.count(), 1)
+            self.assertEqual(upload('blue', 2, replace_id=first.id).status_code, 200)
+            self.assertFalse(public_asset(path))
+            replacement = m.ProjectImage.objects.get().asset.path
+            self.assertTrue(public_asset(replacement))
+            result = self.api.patch(self.url, {'revision': 3, 'is_active': False}, format='json')
+            self.assertEqual(result.status_code, 200)
+            self.assertFalse(public_asset(replacement))
+            self.assertEqual(self.api.get('/api/items/stats/').json()['total'], 0)

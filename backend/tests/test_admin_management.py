@@ -94,7 +94,8 @@ class AdminManagementTests(TestCase):
         self.assertEqual(self.client.get(f'/api/admin/news/{inactive.pk}/').status_code, 200)
         inactive.refresh_from_db()
         self.assertEqual(inactive.view_count, 0)
-        response = self.client.patch(f'/api/admin/news/{inactive.pk}/', {'is_active': True}, format='json')
+        response = self.client.patch(f'/api/admin/news/{inactive.pk}/',
+                                     {'is_active': True, 'revision': inactive.revision}, format='json')
         self.assertEqual(response.status_code, 200)
         self.assertTrue(AdminOperationLog.objects.filter(resource_type='news', resource_id=str(inactive.pk), action='update').exists())
 
@@ -110,16 +111,19 @@ class AdminManagementTests(TestCase):
         self.assertEqual(self.client.get('/api/admin/policies/').status_code, 403)
         self.assertEqual(self.client.get('/api/news/').data['count'], 0)
 
-    def test_heritage_image_and_coordinates_can_be_created_and_updated(self):
-        response = self.client.post('/api/admin/items/', {'name': '非遗档案', 'category': '传统美术', 'region': '西安市', 'level': '国家级', 'description': '档案说明', 'latitude': 34.2, 'longitude': 108.9, 'main_image_url': 'https://example.invalid/image.jpg', 'gallery_image_urls': []}, format='json')
+    def test_heritage_image_can_change_but_unqualified_coordinates_rejected(self):
+        response = self.client.post('/api/admin/items/', {'name': '非遗档案', 'category': '传统美术', 'region': '西安市', 'level': '国家级', 'description': '档案说明', 'gallery_image_urls': []}, format='json')
         self.assertEqual(response.status_code, 201, response.data)
         item = Heritage.objects.get(pk=response.data['id'])
-        self.assertEqual(item.main_image_url, 'https://example.invalid/image.jpg')
-        self.assertEqual(item.latitude, 34.2)
-        response = self.client.patch(f'/api/admin/items/{item.pk}/', {'main_image_url': 'https://example.invalid/new.jpg'}, format='json')
-        self.assertEqual(response.status_code, 200)
-        item.refresh_from_db()
-        self.assertTrue(item.main_image_url.endswith('/new.jpg'))
+        self.assertFalse(item.main_image_url)
+        invalid = self.client.patch(f'/api/admin/items/{item.pk}/',
+                                    {'latitude': 34.2, 'longitude': 108.9, 'revision': item.revision}, format='json')
+        self.assertEqual(invalid.status_code, 400)
+        response = self.client.patch(f'/api/admin/items/{item.pk}/',
+                                     {'main_image_url': 'https://example.invalid/new.jpg', 'revision': item.revision},
+                                     format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(item.main_image_url)
 
     def test_heritage_list_has_all_records_and_honors_pagination_and_filters(self):
         Heritage.objects.bulk_create([
@@ -145,24 +149,28 @@ class AdminManagementTests(TestCase):
         self.assertEqual(response.json()['detail'], '请求的 API 不存在')
 
     def test_local_main_image_and_gallery_survive_text_edits_and_can_be_reordered(self):
-        item = Heritage.objects.create(name='图片档案', category='传统美术', region='西安市', description='旧描述', main_image_url='/media/main.jpg', gallery_image_urls=['/media/one.jpg', '/media/two.jpg'])
+        from heritage_api.models import ProjectImage, Source, Asset
+        item = Heritage.objects.create(name='图片档案', category='传统美术', description='旧描述')
+        source = Source.objects.create(id='src', title='来源', url='')
+        for i in range(3):
+            asset = Asset.objects.create(sha256=str(i)*64, path=f'heritage_images/test/{i}.jpg', size=10)
+            ProjectImage.objects.create(id=str(i), project=item, asset=asset, source=source, position=i)
         endpoint = f'/api/admin/items/{item.pk}/'
-        data = self.client.get(endpoint).data
-        response = self.client.patch(endpoint, {**data, 'description': '修订描述'}, format='json')
+        urls = item.gallery_image_urls
+        response = self.client.patch(endpoint, {'description': '修订描述', 'revision': item.revision}, format='json')
         self.assertEqual(response.status_code, 200, response.data)
-        item.refresh_from_db()
-        self.assertEqual(item.main_image_url, '/media/main.jpg')
-        self.assertEqual(item.gallery_image_urls, ['/media/one.jpg', '/media/two.jpg'])
-        response = self.client.patch(endpoint, {'gallery_image_urls': ['/media/two.jpg', 'https://example.invalid/three.jpg']}, format='json')
+        self.assertEqual(item.main_image_url, '/media/heritage_images/test/0.jpg')
+        self.assertEqual(item.gallery_image_urls, urls)
+        response = self.client.patch(endpoint, {'gallery_image_urls': urls[::-1], 'revision': response.data['revision']},
+                                     format='json')
         self.assertEqual(response.status_code, 200, response.data)
-        item.refresh_from_db()
-        self.assertEqual(item.gallery_image_urls, ['/media/two.jpg', 'https://example.invalid/three.jpg'])
+        self.assertEqual(item.gallery_image_urls, urls[::-1])
 
     def test_invalid_gallery_urls_do_not_overwrite_existing_resources(self):
-        item = Heritage.objects.create(name='图片校验', category='传统美术', region='西安市', description='正文', gallery_image_urls=['/media/one.jpg'])
+        item = Heritage.objects.create(name='图片校验', category='传统美术', region='西安市', description='正文')
         endpoint = f'/api/admin/items/{item.pk}/'
-        for value in [['javascript:alert(1)'], ['//example.invalid/image.jpg'], {'image': '/media/one.jpg'}]:
-            response = self.client.patch(endpoint, {'gallery_image_urls': value}, format='json')
+        for value in [['javascript:alert(1)'], ['//example.invalid/image.jpg'], {'image': '/media/one.jpg'},
+                      ['/media/user_avatars/other.jpg'], ['https://example.invalid/unverified.jpg']]:
+            response = self.client.patch(endpoint, {'gallery_image_urls': value, 'revision': item.revision}, format='json')
             self.assertEqual(response.status_code, 400, response.data)
-            item.refresh_from_db()
-            self.assertEqual(item.gallery_image_urls, ['/media/one.jpg'])
+            self.assertEqual(item.gallery_image_urls, [])

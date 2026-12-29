@@ -114,15 +114,15 @@ class PublicContentPermissionTests(TestCase):
         self.client.force_authenticate(self.staff)
         response = self.client.patch(
             f"/api/admin/items/{self.heritage.pk}/",
-            {"description": "管理员更新说明"}, format="json")
+            {"description": "管理员更新说明", "revision": self.heritage.revision}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         self.heritage.refresh_from_db()
         self.assertEqual(self.heritage.description, "管理员更新说明")
         self.assertEqual(self.client.patch(
-            f"/api/admin/news/{self.news.pk}/", {"title": "管理员更新资讯"}, format="json"
+            f"/api/admin/news/{self.news.pk}/", {"title": "管理员更新资讯", "revision": self.news.revision}, format="json"
         ).status_code, 200)
         self.assertEqual(self.client.patch(
-            f"/api/admin/policies/{self.policy.pk}/", {"title": "管理员更新政策"}, format="json"
+            f"/api/admin/policies/{self.policy.pk}/", {"title": "管理员更新政策", "revision": self.policy.revision}, format="json"
         ).status_code, 200)
 
     def test_admin_content_full_crud_lifecycle(self):
@@ -134,7 +134,7 @@ class PublicContentPermissionTests(TestCase):
              {"description": "管理员修订说明"}),
             ("news", News, "/api/admin/news/",
              {"title": "管理端新建资讯", "content": "资讯正文",
-              "publish_date": timezone.now().isoformat()},
+              "publish_date": timezone.localdate().isoformat()},
              {"title": "管理员修订资讯"}),
             ("policies", Policy, "/api/admin/policies/",
              {"title": "管理端新建政策", "content": "政策正文",
@@ -151,11 +151,14 @@ class PublicContentPermissionTests(TestCase):
                 detail = self.client.get(f"{endpoint}{pk}/")
                 self.assertEqual(detail.status_code, 200, detail.content)
                 updated = self.client.patch(
-                    f"{endpoint}{pk}/", patch_payload, format="json")
+                    f"{endpoint}{pk}/", {**patch_payload, "revision": detail.json()["revision"]}, format="json")
                 self.assertEqual(updated.status_code, 200, updated.content)
                 self.assertEqual(
-                    self.client.delete(f"{endpoint}{pk}/").status_code, 204)
-                self.assertFalse(model.objects.filter(pk=pk).exists())
+                    self.client.delete(f"{endpoint}{pk}/", {"revision": updated.json()["revision"]},
+                                       format="json").status_code, 204)
+                self.assertFalse(model.objects.get(pk=pk).is_active)
+                public = endpoint.replace('/admin/', '/')
+                self.assertEqual(self.client.get(f"{public}{pk}/").status_code, 404)
 
     def test_admin_content_crud_requires_staff(self):
         user = User.objects.create_user(

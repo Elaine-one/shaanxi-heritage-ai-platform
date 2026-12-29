@@ -124,8 +124,8 @@ def admin_stats(request):
     week_ago = today - timezone.timedelta(days=7)
 
     return Response({
-        'heritage_count': Heritage.objects.count(),
-        'news_count': News.objects.count(),
+        'heritage_count': Heritage.objects.filter(is_active=True).count(),
+        'news_count': News.objects.filter(is_active=True).count(),
         'user_count': User.objects.count(),
         'post_count': ForumPost.objects.count(),
         'creation_count': UserCreation.objects.count(),
