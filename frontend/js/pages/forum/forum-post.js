@@ -1455,12 +1455,12 @@ class ForumPostManager {
                             </select>
                         </div>
                         <div class="form-group">
-                            <label for="reportDescription">详细描述：</label>
-                            <textarea id="reportDescription" class="form-control" rows="3" placeholder="请详细描述举报内容"></textarea>
+                            <label for="commentReportDescription">详细描述：</label>
+                            <textarea id="commentReportDescription" class="form-control" rows="3" placeholder="请详细描述举报内容"></textarea>
                         </div>
                         <div class="form-actions">
-                            <button id="cancelReport" class="btn btn-secondary">取消</button>
-                            <button id="submitReport" class="btn btn-danger">提交举报</button>
+                            <button id="cancelCommentReport" class="btn btn-secondary">取消</button>
+                            <button id="submitCommentReport" class="btn btn-danger">提交举报</button>
                         </div>
                     </div>
                 </div>
@@ -1527,14 +1527,14 @@ class ForumPostManager {
             window.UnifiedSelect?.enhance(modal);
             
             // 取消按钮事件
-            modal.querySelector('#cancelReport').addEventListener('click', () => {
+            modal.querySelector('#cancelCommentReport').addEventListener('click', () => {
                 document.body.removeChild(modal);
             });
             
             // 提交按钮事件
-            modal.querySelector('#submitReport').addEventListener('click', async () => {
+            modal.querySelector('#submitCommentReport').addEventListener('click', async () => {
                 const reason = modal.querySelector('#reportReason').value;
-                const description = modal.querySelector('#reportDescription').value;
+                const description = modal.querySelector('#commentReportDescription').value;
                 
                 await forumAPI.reportComment(commentId, { reason, description });
                 
