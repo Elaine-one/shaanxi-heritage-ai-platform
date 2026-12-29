@@ -29,7 +29,7 @@ class InMemoryRuntimeEventStore:
     """线程安全的进程内事件存储（测试替身）。
 
     每个 ``run_id`` 拥有独立递增的 ``event_id`` 序列；与生产事件存储一致，
-    DONE 事件按 Run 去重（返回已存在的 DONE，不重复分配 id），同 Run 不同
+    DONE 和 ERROR 终止事件按 Run 和类型去重（重放保留原 id），同 Run 不同
     Thread 的完成事件视为身份冲突。保留窗口语义不由本替身实现；它保存
     全部事件。
     """
@@ -40,10 +40,10 @@ class InMemoryRuntimeEventStore:
         self._counters: dict[str, int] = {}
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        """记录事件：分配 Run 内单调 ``event_id``（从 1 开始）；DONE 幂等。"""
+        """记录事件，终止事件重放不重复分配 id。"""
         with self._lock:
-            if event.type is EventType.DONE:
-                prior = next((row for row in self._by_run.get(event.run_id, ()) if row.type is EventType.DONE), None)
+            if event.type in (EventType.DONE, EventType.ERROR):
+                prior = next((row for row in self._by_run.get(event.run_id, ()) if row.type is event.type), None)
                 if prior is not None:
                     if prior.thread_id != event.thread_id:
                         raise ValueError("Completion event identity mismatch")

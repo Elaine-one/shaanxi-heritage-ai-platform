@@ -168,7 +168,7 @@ class TestInteractionSuspendResume:
         assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
 
     def test_resume_preserves_prior_qa_history(self):
-        """多轮条件收集时，此前问答必须随 resume 保留在模型上下文。
+        """多轮条件收集时，历史问答必须随 resume 保留在模型上下文。
 
  恢复答案可能覆盖 ``user_input``。保留原始诉求和历次问答，
  按时间顺序把助手问题与用户答案传给模型，避免重复提问。
@@ -237,6 +237,35 @@ class TestResumeFailClosed:
         assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
 
 
+class TestRunAdmissionProjectsTerminalFrame:
+    """``run()`` 准入守卫失败先投影 ERROR 终止帧再抛出。
+
+    站点缺失/无站点恢复发生在 ``_invoke`` 预检投影之前；若无帧，终态
+    Run 的 SSE 订阅方只能等连接静默关闭。fail-closed 的异常契约不变
+    （仍抛 HarnessRuntimeError），只是不再静默。
+    """
+
+    def test_restore_without_site_projects_error_frame_then_raises(self):
+        model = FakeModel([ModelResponse(content="x", done=True)])
+        loop, store = _make_loop(model)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="x",
+                                 restore_tool_round=True))
+        assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
+        frames = [e for e in store.list_events("r1") if e.type is EventType.ERROR]
+        assert frames and frames[-1].payload["code"] == ErrorCode.CHECKPOINT_FAILURE.value
+
+    def test_execution_site_without_journal_projects_error_frame_then_raises(self):
+        model = FakeModel([ModelResponse(content="x", done=True)])
+        loop, store = _make_loop(model)
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(loop.run(run_id="r1", thread_id="t1", user_input="x",
+                                 execution_site=object()))
+        assert exc.value.code is ErrorCode.CHECKPOINT_FAILURE
+        frames = [e for e in store.list_events("r1") if e.type is EventType.ERROR]
+        assert frames and frames[-1].payload["code"] == ErrorCode.CHECKPOINT_FAILURE.value
+
+
 class TestWallClockAcrossPause:
     def test_human_pause_does_not_consume_wall_clock_budget(self):
         """Run 墙钟衡量活动执行时间：等用户思考的时长在 resume 时顺延。
@@ -286,7 +315,7 @@ class TestWallClockAcrossPause:
 
         result = asyncio.run(_scenario())
         assert result.status is RunStatus.FAILED
-        # 模型步数是**执行上限**，不是"Run 已结束"——诊断时曾因旧码误判
+        # 模型步数是**执行上限**，达到上限应判为 RUN_LIMIT_EXCEEDED，而非泛化失败。
         assert result.error.code is ErrorCode.RUN_LIMIT_EXCEEDED
         assert model.steps_taken == 2  # 上限在恢复后的第 3 步生效
 
@@ -461,8 +490,8 @@ class TestGraphProjectionSemantics:
 
 
 class TestRagToolSourcesProjection:
-    """ 补账：检索工具命中的证据投影 sources 事件（模型自主检索的
- 来源此前用户看不到；装配期检索已被 Profile 策略门控收闸）。"""
+    """检索工具命中的证据投影为 sources 事件（让用户看到模型自主检索的来源；
+ 装配期预检索受 Profile 策略门控）。"""
 
     def test_rag_tool_hit_projects_sources_event(self):
         # 与工具真实返回同构：KnowledgeEvidence.model_dump（title 在 provenance）

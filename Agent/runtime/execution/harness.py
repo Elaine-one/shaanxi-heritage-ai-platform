@@ -56,7 +56,7 @@ from Agent.threads import (
 )
 
 from Agent.runtime.session.context_binding import prepare_run_binding
-from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError, run_failure
 from Agent.runtime.execution.events import RuntimeEventProjector, project_done_once
 from Agent.runtime.execution.interaction_batch import format_answers_for_model, question_specs
 from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
@@ -260,7 +260,8 @@ class InMemoryHeritageHarness:
         self._thread_activity[command.thread_id] = run_id
 
         # 后台执行循环：显式持有 Task 并注册 done 回调收集异常（内存运行时）。
-        task = asyncio.create_task(self._execute_loop(run_id, command.user_input, command.execution_context))
+        execution_context = {**command.execution_context, "_evidence_at": run.created_at}
+        task = asyncio.create_task(self._execute_loop(run_id, command.user_input, execution_context))
         run.task = task
         task.add_done_callback(partial(self._task_done_handler, run_id=run_id))
 
@@ -330,9 +331,9 @@ class InMemoryHeritageHarness:
             except Exception:
                 output_failed = True
                 status = RunStatus.FAILED
-                error = HarnessRuntimeError.from_error(code=ErrorCode.TOOL_ERROR, message="回复保存失败，原始执行记录已保留")
-                self._projector.emit(run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
-                    payload={"code": error.code.value, "message": error.error.message, "reason": "output_persistence_failed"})
+                error = HarnessRuntimeError.from_error(
+                    code=ErrorCode.TOOL_ERROR, message="回复保存失败，原始执行记录已保留",
+                    details={"reason": "output_persistence_failed"})
 
         run.machine.transition(status)
         run.content = content
@@ -369,6 +370,10 @@ class InMemoryHeritageHarness:
                 except Exception:  # noqa: BLE001 — 交互已落定，投影失败不反向影响 Run
                     pass
             return  # pending interaction 继续占用线程
+        # 状态已终结。后续事件或通知故障不应继续占用线程。
+        self._guard.release(run.thread_id, run_id)
+        if status is RunStatus.FAILED and error is not None:
+            self._projector.emit_error(run_id, run.thread_id, error)
         if status is RunStatus.COMPLETED:
             project_done_once(self._projector, run_id=run_id, thread_id=run.thread_id, payload=terminal_payload)
         elif not output_failed:
@@ -382,9 +387,6 @@ class InMemoryHeritageHarness:
                     events=self._deps.require("event_store"))
             except Exception:  # noqa: BLE001 — 终态已提交，通知存储失败不能反向影响 Run
                 pass
-
-        # terminal：释放守卫（幂等）。
-        self._guard.release(run.thread_id, run_id)
 
         # 保存 Recovery State（仅 continuation 字段，不含完整 Transcript）。
         recovery_state = RecoveryState(
@@ -411,29 +413,28 @@ class InMemoryHeritageHarness:
             actor_user_id=actor_user_id, user_input=user_input,
         )
 
-    async def _execute_loop(self, run_id: str, user_input: str, execution_context: Any | None = None) -> None:
+    async def _execute_loop(self, run_id: str, user_input: str, execution_context: Any | None = None,
+                            *, resume_answers=None) -> None:
         run = self._runs[run_id]
-        loop = ControlledLoop(
-            model=self._model,
-            executor=self._executor,
-            projector=self._projector,
-            limits=self._deps.require("limits"),
-            is_cancelled=lambda: run.cancelled,
-            actor_user_id=run.user_id,
-            checkpointer=self._checkpointer,
-            execution_context=execution_context,
-            defer_terminal=True,
-        )
         try:
-            recovery = self._recovery_store.load(run.thread_id)
+            loop = ControlledLoop(
+                model=self._model,
+                executor=self._executor,
+                projector=self._projector,
+                limits=self._deps.require("limits"),
+                is_cancelled=lambda: run.cancelled,
+                actor_user_id=run.user_id,
+                checkpointer=self._checkpointer,
+                execution_context=execution_context,
+                defer_terminal=True,
+            )
+            recovery = self._recovery_store.load(run.thread_id) if resume_answers is None else None
             context, allowed_tools, knowledge_evidence = await self._prepare_binding(
                 thread_id=run.thread_id,
                 actor_user_id=run.user_id,
                 user_input=user_input,
             )
-            # 组装全部成功后、模型步之前投影来源引用——事件流中 sources 帧
-            # 必须先于 done（loop.run 内部发出，SSE 见 done 即止）；emit
-            # 失败沿 except 落 FAILED。
+            # 组装全部成功后、模型步之前投影来源引用。
             emit_sources_event(
                 self._projector,
                 run_id=run_id,
@@ -445,6 +446,7 @@ class InMemoryHeritageHarness:
                 thread_id=run.thread_id,
                 user_input=user_input,
                 recovery=recovery,
+                resume_answers=resume_answers,
                 context=context,
                 allowed_tools=allowed_tools,
             )
@@ -467,17 +469,8 @@ class InMemoryHeritageHarness:
                     run_id=run_id,
                 ),
             )
-        except HarnessRuntimeError as exc:
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc)
-        except Exception as exc:  # noqa: BLE001 — 兜底归一化，不得产生未处理 Task 异常
-            self._finalize_run(
-                run_id, RunStatus.FAILED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.TOOL_ERROR,
-                    message=f"Run 执行异常: {type(exc).__name__}: {exc}",
-                    run_id=run_id,
-                ),
-            )
+        except Exception as exc:
+            self._finalize_run(run_id, RunStatus.FAILED, error=run_failure(exc, run_id))
 
     async def get_run(self, run_id: str) -> RunSnapshot:
         run = self._get_run(run_id)
@@ -727,7 +720,7 @@ class InMemoryHeritageHarness:
         run.updated_at = utc_now().isoformat()
         # 准入已成功：此时才允许回调把答案落规划草稿；循环尚未启动，
         # 保证答案/转录/草稿先于模型消费一致。回调失败降级不阻断恢复。
-        execution_context = dict(command.execution_context)
+        execution_context = {**command.execution_context, "_evidence_at": run.updated_at}
         callback = getattr(command, "after_admission", None)
         if callable(callback):
             outcome = None
@@ -747,12 +740,12 @@ class InMemoryHeritageHarness:
             questions = question_specs(pending_interaction)
         except Exception:  # noqa: BLE001 — 无题干旧现场按原答案渲染
             questions = ()
-        task = asyncio.create_task(self._resume_loop(
+        task = asyncio.create_task(self._execute_loop(
             run.run_id, format_answers_for_model(answer_pairs, questions=questions),
             execution_context,
             # 单题/批量统一传原始答案对，供 loop 生成结构化证据；
             # 渲染文本只作下一模型步输入，绝不写入证据记录。
-            answers=tuple({"id": question_id, "answer": text}
+            resume_answers=tuple({"id": question_id, "answer": text}
                           for question_id, text in answer_pairs)))
         run.task = task
         task.add_done_callback(partial(self._task_done_handler, run_id=run.run_id))
@@ -840,76 +833,6 @@ class InMemoryHeritageHarness:
                          "interaction_id": command.interaction_id},
             ) from None
 
-    async def _resume_loop(self, run_id: str, answer: str, execution_context: Any | None = None,
-                           *, answers: Any = None) -> None:
-        # 从挂起 checkpoint 恢复同一轮执行（Command(resume=answer)）——
-        # 挂起前已完成的模型步/工具轮不重放，计数与墙钟跨恢复连续；现场
-        # 缺失由 loop 层 fail-closed（CHECKPOINT_FAILURE）。
-        run = self._runs[run_id]
-        loop = ControlledLoop(
-            model=self._model,
-            executor=self._executor,
-            projector=self._projector,
-            limits=self._deps.require("limits"),
-            is_cancelled=lambda: run.cancelled,
-            actor_user_id=run.user_id,
-            checkpointer=self._checkpointer,
-            execution_context=execution_context,
-            defer_terminal=True,
-        )
-        try:
-            context, allowed_tools, knowledge_evidence = await self._prepare_binding(
-                thread_id=run.thread_id,
-                actor_user_id=run.user_id,
-                user_input=answer,
-            )
-            # 组装全部成功后、模型步之前投影来源引用（同 _execute_loop）。
-            emit_sources_event(
-                self._projector,
-                run_id=run_id,
-                thread_id=run.thread_id,
-                evidence=knowledge_evidence,
-            )
-            result = await loop.run(
-                run_id=run_id,
-                thread_id=run.thread_id,
-                user_input=answer,
-                resume_answers=(tuple(answers) if answers is not None else None),
-                recovery=None,
-                context=context,
-                allowed_tools=allowed_tools,
-                # 批量形态：answer 是渲染文本摘要，真实校验/渲染在门面内完成。
-                resume_answer=None if answers is not None else answer,
-            )
-            self._finalize_run(
-                run_id,
-                result.status,
-                content=result.content,
-                error=result.error,
-                interaction=result.interaction,
-                terminal_payload=result.terminal_payload,
-            )
-        except (asyncio.CancelledError, NodeCancelledError):
-            self._finalize_run(
-                run_id, RunStatus.CANCELLED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.RUN_CANCELLED,
-                    message="Run 已被取消（resume 后 cooperative）",
-                    run_id=run_id,
-                ),
-            )
-        except HarnessRuntimeError as exc:
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc)
-        except Exception as exc:  # noqa: BLE001
-            self._finalize_run(
-                run_id, RunStatus.FAILED,
-                error=HarnessRuntimeError.from_error(
-                    code=ErrorCode.TOOL_ERROR,
-                    message=f"Run resume 异常: {type(exc).__name__}: {exc}",
-                    run_id=run_id,
-                ),
-            )
-
     async def recover_thread(self, thread_id: str, actor_user_id: str) -> RecoverySnapshot:
         thread = self._get_thread(thread_id, actor_user_id)
         try:
@@ -957,10 +880,36 @@ class InMemoryHeritageHarness:
             thread.display_metadata = {}
             thread.current_run_summary = None
             self._thread_repo.update(thread)
+        # 先撤销访问。仍在执行的工具可能落偏好，等其停止后重试回收。
+        run = self._runs.get(self._thread_activity.get(thread_id, ""))
+        if run is not None and not run.machine.is_terminal:
+            if run.is_waiting_for_user:
+                await self.cancel_run(run.run_id, actor_user_id)
+            else:
+                run.cancelled = True
+                run.cancel_event.set()
+                return ThreadDeletionResult(
+                    thread_id=thread_id, deletion_id=deletion_id(thread_id),
+                    phase="blocked", blocked_reason="execution_still_active",
+                    steps={"runs": {"retained_for_active": 1}})
         self._transcript_repo.clear_thread(thread_id)
         self._recovery_store.clear(thread_id)
+        steps = {"transcript": {"cleared": True}, "recovery": {"cleared": True}}
+        memory = self._deps.user_memory
+        if memory is not None:
+            try:
+                count = await memory.retract_thread_facts(actor_user_id, thread_id)
+                if type(count) is not int or count < 0:
+                    raise ValueError("记忆回收数无效")
+                steps["memory_facts"] = {"retracted": count}
+            except Exception as exc:
+                _LOG.warning("长期记忆回收失败：thread=%s err=%s",
+                             thread_id, type(exc).__name__)
+                steps["memory_facts"] = {"failed": True, "reason": "owner_cleanup_failed"}
+                return ThreadDeletionResult(
+                    thread_id=thread_id, deletion_id=deletion_id(thread_id),
+                    phase="blocked", steps=steps, blocked_reason="owner_cleanup_failed")
         return ThreadDeletionResult(
             thread_id=thread_id, deletion_id=deletion_id(thread_id),
-            phase="completed", steps={"transcript": {"cleared": True},
-                                      "recovery": {"cleared": True}},
+            phase="completed", steps=steps,
             access_revoked=True, cleanup_complete=True)

@@ -314,6 +314,7 @@ def answer_records(pairs: Sequence[tuple[str, str]], *,
             "question_id": question_id,
             "field": spec.field if spec is not None else "",
             "prompt": spec.prompt if spec is not None else "",
+            **({"options": list(spec.options)} if spec and spec.options else {}),
             "answer": answer,
         })
     return tuple(records)

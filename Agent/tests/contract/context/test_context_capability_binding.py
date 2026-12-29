@@ -55,8 +55,10 @@ from Agent.runtime import (
     default_context_assembler,
     default_transcript_resolver,
 )
+from Agent.runtime.session.conversation_context import ConversationContextModel
 from Agent.runtime.session.context_binding import CONTEXT_WINDOW_MESSAGES
 from Agent.runtime.tooling.tools import AsyncTool, InMemoryPermissionProvider
+from Agent.threads.context_checkpoint import InMemoryConversationSummaryStore
 from Agent.threads import (
     InMemoryThreadRepository,
     InMemoryTranscriptRepository,
@@ -100,12 +102,21 @@ def _wired_harness(
     plan_repo=None,
     permission_provider=None,
     deps_overrides=None,
+    wrap_conversation=False,
 ):
-    """装配接线完成的最小内存 Harness。"""
+    """装配接线完成的最小内存 Harness。
+
+    ``wrap_conversation=True`` 时模型经会话投影层包装（与生产装配同构，
+    每步从 Transcript owner 重建窗口；初装配只承载引用声明）。
+    """
     model = model or FakeModel([ModelResponse(content="回答", done=True)])
     executor = ToolExecutor(tools or [], default_timeout_seconds=10)
     thread_repo = InMemoryThreadRepository()
     transcript_repo = InMemoryTranscriptRepository()
+    if wrap_conversation:
+        model = ConversationContextModel(
+            model, thread_repo=thread_repo, transcript_repo=transcript_repo,
+            summary_store=InMemoryConversationSummaryStore(thread_repo, transcript_repo))
     recovery_store = MemoryRecoveryStore()
     deps_kwargs = dict(
         limits=for_testing(),
@@ -428,9 +439,9 @@ class TestRunContextWiring:
         assert request.context.thread_id == tid
         text = request.context.ordered_text
         assert "当前问题" in text                       # USER_INPUT
-        # 同 Thread 授权窗口正文以受控形态进入模型输入
-        assert "历史正文" in text
-        assert "user (seq=" in text                     # role/sequence provenance
+        # 初装配只承载引用声明：Transcript 正文不在装配层输出，
+        # 窗口正文由 ConversationContextModel 每步从 Transcript owner 重建。
+        assert "历史正文" not in text
         assert request.allowed_tools == ("echo",)
 
     async def test_no_cross_thread_content_in_context(self):
@@ -620,6 +631,8 @@ class TestAssemblyFailClosed:
         assert snapshot.status is RunStatus.FAILED
         assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
         assert "组装失败" in snapshot.error_message
+        events = await harness.stream_run(snapshot.run_id)
+        assert [e.type.value for e in events if e.type.value in {"error", "done"}] == ["error"]
         # 无部分写入：没有 assistant 正文；失败通知是 system 事实行，
         # 刷新后仍能看到本轮未完成的失败痕迹。
         messages = tr.list_messages(tid)
@@ -633,6 +646,43 @@ class TestAssemblyFailClosed:
         tid = _seed_thread(trepo)
         await self._assert_failed_without_partial_writes(
             harness, trepo, tr, rs, tid)
+
+    @pytest.mark.parametrize("resume", [False, True])
+    async def test_raw_model_failure_has_one_safe_replayable_error(self, resume):
+        import asyncio
+
+        class FailingModel:
+            first = True
+
+            async def step(self, request):
+                if resume and self.first:
+                    self.first = False
+                    return ModelResponse(request_interaction=True, interaction_prompt="是否继续？",
+                                         interaction_options=["继续", "停止"])
+                raise ValueError("private-model-detail")
+
+        harness, trepo, tr, _, _ = _wired_harness(model=FailingModel())
+        tid = _seed_thread(trepo)
+        handle = await harness.start_run(StartRunCommand(
+            thread_id=tid, user_input="规划", actor_user_id="u1"))
+        if resume:
+            for _ in range(200):
+                parked = await harness.get_run(handle.run_id)
+                if parked.status is RunStatus.WAITING_FOR_USER:
+                    break
+                await asyncio.sleep(0.01)
+            assert parked.status is RunStatus.WAITING_FOR_USER
+            await harness.resume_interaction(ResumeInteractionCommand(
+                interaction_id=parked.interaction.interaction_id, run_id=handle.run_id,
+                answer="继续", actor_user_id="u1"))
+        snapshot = await _wait_terminal(harness, handle.run_id)
+        assert snapshot.status is RunStatus.FAILED
+        events = [e async for e in harness.stream_events(handle.run_id)]
+        terminals = [e for e in events if e.type.value in {"error", "done"}]
+        assert len(terminals) == 1 and terminals[0].type.value == "error"
+        assert not [e async for e in harness.stream_events(handle.run_id, terminals[0].event_id)]
+        for marker in ("private-model-detail", "ValueError"):
+            assert marker not in str((snapshot.error_message, events, tr.list_messages(tid)))
 
     async def test_assembler_wrong_result_type_fails_run(self):
         harness, trepo, tr, rs, _ = _wired_harness(
@@ -685,14 +735,10 @@ class TestAssemblyFailClosed:
 # ── Run 级窗口边界 ───────────────────────────────────
 
 
-class _FailingWindowResolver:
-    def resolve(self, *, thread_id, actor_user_id, references):
-        raise TranscriptResolutionError("transcript 窗口解析失败，已拒绝")
-
-
 class TestRunLevelWindowResolution:
     async def test_out_of_window_history_not_in_model_input(self):
-        """仅最近 CONTEXT_WINDOW_MESSAGES 条历史 + 当前消息进入模型输入。"""
+        """装配层不携带任何 Transcript 正文：窗口边界唯一 owner 是每步
+        窗口重建（ConversationContextModel，见 test_conversation_context）。"""
         captured = []
         model = FakeModel([ModelResponse(content="回答", done=True)],
                           on_step=lambda r: captured.append(r))
@@ -703,37 +749,12 @@ class TestRunLevelWindowResolution:
         await _run_to_terminal(harness, tid, "当前问题")
         assert captured, "模型未被调用"
         text = captured[0].context.ordered_text
-        # 窗口 = 最近 8 条（10 条历史 + 当前 user 消息共 11 条）：
-        # 最早 3 条历史（-0/-1/-2）不进入，-3 起进入
-        assert "窗口外检查-0" not in text
-        assert "窗口外检查-1" not in text
-        assert "窗口外检查-2" not in text
-        assert "窗口外检查-3" in text
-        assert "窗口外检查-9" in text
+        # 初装配只承载引用声明：全部历史正文（含最近窗口内）都不进入
+        assert not any(f"窗口外检查-{i}" in text for i in range(10))
         assert "当前问题" in text
 
-    async def test_resolver_failure_fails_run_without_partial_writes(self):
-        """resolver 失败：Run 统一 FAILED、模型不被调用、无部分写入。"""
-        captured = []
-        model = FakeModel([ModelResponse(content="不应到达", done=True)],
-                          on_step=lambda r: captured.append(r))
-        bad_asm = PriorityContextAssembler(
-            system_instruction="", transcript_resolver=_FailingWindowResolver(),
-        )
-        harness, trepo, tr, _, _ = _wired_harness(assembler=bad_asm, model=model)
-        tid = _seed_thread(trepo)
-        snapshot = await _run_to_terminal(harness, tid, "你好")
-        assert snapshot.status is RunStatus.FAILED
-        assert snapshot.error_code is ErrorCode.VALIDATION_ERROR
-        assert "组装失败" in snapshot.error_message
-        assert captured == []
-        messages = tr.list_messages(tid)
-        assert [m.role for m in messages] == [MessageRole.USER, MessageRole.SYSTEM]
-        assert messages[-1].provenance["kind"] == "run_failure"
-        assert not any(m.role is MessageRole.ASSISTANT for m in messages)
-
-    async def test_resume_model_receives_history_context(self):
-        """resume 路径同样经 resolver 获得同 Thread 授权历史正文。"""
+    async def test_resume_model_receives_current_input_not_transcript_body(self):
+        """resume 路径同样只交付本轮输入；历史正文经每步窗口重建进入。"""
 
         class _InteractionThenDoneModel:
             def __init__(self):
@@ -751,7 +772,8 @@ class TestRunLevelWindowResolution:
                                      token_usage=1)
 
         model = _InteractionThenDoneModel()
-        harness, trepo, tr, _, _ = _wired_harness(model=model)
+        harness, trepo, tr, _, _ = _wired_harness(model=model,
+                                                  wrap_conversation=True)
         tid = _seed_thread(trepo)
         _append_history(tr, tid, "历史正文标记")
         handle = await harness.start_run(StartRunCommand(
@@ -772,8 +794,13 @@ class TestRunLevelWindowResolution:
         await _wait_terminal(harness, handle.run_id)
         assert len(model.requests) == 2
         resume_text = model.requests[1].context.ordered_text
-        assert "最初的问题" in resume_text
+        # 授权历史正文经会话层每步窗口重建进入 resume 模型输入（生产通道；
+        # 窗口按 run 边界裁剪，本轮原始输入经 initial_user_input 送达
+        # provider 首条 user 消息，不重复占用窗口）。
         assert "历史正文标记" in resume_text
+        resume_request = model.requests[1]
+        assert "最初的问题" in (resume_request.initial_user_input
+                                or resume_request.user_input)
 
 
 # ── PlanRepository.list_plans_by_thread（双实现之内存版） ────────────────

@@ -52,9 +52,9 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
         self._pool = pool
 
     def append(self, event: RuntimeEvent) -> RuntimeEvent:
-        if event.type is not EventType.DONE:
+        if event.type not in (EventType.DONE, EventType.ERROR):
             return self._append(event)
-        # The unique completion key is the final fence, including late writers.
+        # Terminal writers serialize on the Run row. DONE also has a unique completion key.
         for attempt in range(3):
             try:
                 return self._append(event)
@@ -62,7 +62,7 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                 if error.args[0] != 1062:
                     raise
                 rows = self.list_events(event.run_id)
-                prior = next((row for row in rows if row.type is EventType.DONE), None)
+                prior = next((row for row in rows if row.type is event.type), None)
                 if prior is None:
                     raise
                 return self._same_completion(event, prior)
@@ -117,11 +117,11 @@ class MySqlRuntimeEventStore(RuntimeEventStore):
                         raise HarnessRuntimeError.from_error(
                             code=ErrorCode.THREAD_NOT_FOUND, message="会话已删除")
                 completion = event.type is EventType.DONE
-                if completion:
+                if completion or event.type is EventType.ERROR:
                     cur.execute("SELECT run_id FROM runs WHERE run_id=%s FOR UPDATE", (event.run_id,))
                     cur.fetchone()
-                    cur.execute(f"SELECT {_COLUMNS} FROM runtime_events WHERE run_id=%s AND type='done' ORDER BY event_id LIMIT 1 FOR UPDATE",
-                        (event.run_id,))
+                    cur.execute(f"SELECT {_COLUMNS} FROM runtime_events WHERE run_id=%s AND type=%s ORDER BY event_id LIMIT 1 FOR UPDATE",
+                        (event.run_id, event.type.value))
                     prior = cur.fetchone()
                     if prior is not None:
                         return self._same_completion(event, _row_to_event(prior))

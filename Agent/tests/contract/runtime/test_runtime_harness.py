@@ -44,7 +44,7 @@ async def _noop(**kwargs):
     return {"ok": True}
 
 
-def _build_harness(model=None, tools=None):
+def _build_harness(model=None, tools=None, *, user_memory=None):
     model = model or FakeModel([
         ModelResponse(content="回答", token_usage=5),
         ModelResponse(done=True, token_usage=5),
@@ -63,6 +63,7 @@ def _build_harness(model=None, tools=None):
             )
         ),
         model_factory=None,
+        user_memory=user_memory,
         checkpoint_provider=recovery_store._provider,
     )
     harness = InMemoryHeritageHarness(
@@ -83,6 +84,70 @@ def _seed_thread(thread_repo, *, user_id="u1"):
 
 
 class TestHarnessLifecycle:
+    def test_delete_retracts_only_memory_from_owned_thread(self):
+        from Agent.personalization import InMemoryUserMemory, UserMemoryFact
+
+        async def run():
+            memory = InMemoryUserMemory()
+            harness, threads, _, _ = _build_harness(user_memory=memory)
+            source, other = _seed_thread(threads), _seed_thread(threads)
+            for number, tid in enumerate((source, other)):
+                await memory.put_fact(UserMemoryFact(
+                    user_id="u1", fact_id=f"f{number}", content="摄影",
+                    source_thread_id=tid, source_interaction_id=f"ix{number}"))
+            with pytest.raises(HarnessRuntimeError) as error:
+                await harness.delete_thread(source, "intruder")
+            assert error.value.code is ErrorCode.THREAD_FORBIDDEN
+            deleted = await harness.delete_thread(source, "u1")
+            assert deleted.cleanup_complete
+            assert deleted.steps["memory_facts"] == {"retracted": 1}
+            assert [f.source_thread_id for f in await memory.get_facts("u1")] == [other]
+            assert (await harness.delete_thread(source, "u1")).cleanup_complete
+
+        asyncio.run(run())
+
+    def test_delete_memory_failure_is_retryable_after_revocation(self):
+        from unittest.mock import AsyncMock
+
+        async def run():
+            memory = AsyncMock()
+            memory.retract_thread_facts.side_effect = [RuntimeError("private"), 1]
+            harness, threads, _, _ = _build_harness(user_memory=memory)
+            tid = _seed_thread(threads)
+            failed = await harness.delete_thread(tid, "u1")
+            assert failed.access_revoked and not harness.is_thread_active(tid)
+            assert failed.phase == "blocked" and not failed.cleanup_complete
+            assert failed.blocked_reason == "owner_cleanup_failed"
+            assert "private" not in str(failed)
+            assert (await harness.delete_thread(tid, "u1")).cleanup_complete
+
+        asyncio.run(run())
+
+    def test_active_run_cannot_race_memory_retraction(self):
+        from Agent.personalization import InMemoryUserMemory, UserMemoryFact
+        from Agent.tests.contract._runtime_fakes import GatedModel
+
+        async def run():
+            memory = InMemoryUserMemory()
+            model = GatedModel(ModelResponse(content="完成", done=True))
+            harness, threads, _, _ = _build_harness(model=model, user_memory=memory)
+            tid = _seed_thread(threads)
+            handle = await harness.start_run(StartRunCommand(
+                thread_id=tid, actor_user_id="u1", user_input="帮我规划"))
+            await asyncio.wait_for(model.entered.wait(), 5)
+            blocked = await harness.delete_thread(tid, "u1")
+            assert blocked.blocked_reason == "execution_still_active"
+            assert not blocked.cleanup_complete
+            await memory.put_fact(UserMemoryFact(
+                fact_id="f1", user_id="u1", content="摄影",
+                source_interaction_id="ix1", source_thread_id=tid))
+            model.gate.set()
+            await harness.cancel_run(handle.run_id, "u1")
+            assert (await harness.delete_thread(tid, "u1")).cleanup_complete
+            assert await memory.get_facts("u1") == []
+
+        asyncio.run(run())
+
     def test_start_get_run_lifecycle(self):
         harness, trepo, _, _ = _build_harness()
         tid = _seed_thread(trepo)

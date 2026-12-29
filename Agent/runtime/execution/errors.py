@@ -12,12 +12,23 @@ runtime（依赖倒置）。本模块保留为再导出垫片，使既有两种�
 
 from __future__ import annotations
 
+import logging
+
 from Agent.core.contracts import ErrorCode
 from Agent.core.contracts.errors import HarnessRuntimeError
 
-__all__ = ["HarnessRuntimeError", "RUN_DEADLINE_MESSAGE", "wall_clock_deadline_error"]
+__all__ = ["HarnessRuntimeError", "RUN_DEADLINE_MESSAGE", "wall_clock_deadline_error", "run_failure"]
 
 RUN_DEADLINE_MESSAGE = "本轮执行时间已到，尚未完成"
+
+
+def run_failure(exc: Exception, run_id: str) -> HarnessRuntimeError:
+    """只有契约错误允许携带面向用户的消息，原始异常仅记录类型。"""
+    if isinstance(exc, HarnessRuntimeError):
+        return exc
+    logging.getLogger(__name__).error("Run execution failed run=%s type=%s", run_id, type(exc).__name__)
+    return HarnessRuntimeError.from_error(
+        code=ErrorCode.TOOL_ERROR, message="本轮执行异常中止，请检查已保存的结果后重试。", run_id=run_id)
 
 
 def wall_clock_deadline_error() -> HarnessRuntimeError:

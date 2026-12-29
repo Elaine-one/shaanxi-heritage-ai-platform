@@ -7,9 +7,7 @@
 2. ``messages`` 通道带 ``add_messages`` reducer；``jump_to`` 为私有 Ephemeral
    通道（不落 checkpoint、不接受输入）；
 3. ``initial_agent_state`` 初值齐备（含 messages 结构视图以首条 user 消息起步）；
-4. ``project_messages_from_history`` 与 provider 权威口径
-   ``decode_history_messages`` 同源映射，system_note 不进 LC 结构视图；
-5. create_agent + 自定义 schema 下执行键真实持久化。
+4. create_agent + 自定义 schema 下执行键真实持久化。
 """
 
 from __future__ import annotations
@@ -17,11 +15,10 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 
-import pytest
 from langchain.agents import create_agent
 from langchain.agents.middleware.types import AgentState
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -30,12 +27,6 @@ from Agent.runtime.loop.agent_state import (
     EXECUTION_STATE_KEYS,
     AgentLoopState,
     initial_agent_state,
-    project_messages_from_history,
-)
-from Agent.runtime.loop.model_history import (
-    assistant_entry,
-    interaction_entry,
-    system_note_entry,
 )
 
 
@@ -80,6 +71,7 @@ class TestInitialStateParity:
         new = initial_agent_state(
             user_input=user_input, deadline_seconds=600,
             max_tool_rounds=12, max_model_steps=9,
+            evidence_at="2026-12-19T15:59:00+00:00",
         )
         assert set(new) - EXECUTION_STATE_KEYS == {"messages"}
         assert new["messages"] == [HumanMessage(content=user_input)]
@@ -110,7 +102,6 @@ class TestInitialStateParity:
             "prior_tool_calls": [],
             "promoted_tools": {"catalog_hash": "", "tools": []},
             "question_count": 0,
-            "route": "",
             "suspended_at": None,
             "task_completion_nudged": False,
             "task_finalizing": False,
@@ -123,7 +114,8 @@ class TestInitialStateParity:
             "tool_signature_record_ids": {},
             "total_tokens": 0,
             "user_input": user_input,
-            "user_evidence": [{"kind": "message", "text": user_input}],
+            "user_evidence": [{"kind": "message", "text": user_input,
+                               "answered_at": "2026-12-19T15:59:00+00:00"}],
             "working_receipts": {},
         }
 
@@ -173,61 +165,6 @@ class TestInitialStateParity:
         assert "相同参数调用" in content and "rec-1" in content
         assert "工作稿" not in content
         assert f"repeat:{sig}" in nudged
-
-
-class TestMessagesProjection:
-    def test_assistant_entry_maps_to_ai_message(self):
-        messages = project_messages_from_history(
-            [assistant_entry("已为你排好三天")])
-        assert len(messages) == 1
-        assert isinstance(messages[0], AIMessage)
-        assert messages[0].content == "已为你排好三天"
-
-    def test_system_note_is_excluded_single_system_source(self):
-        """system_note 不进 LC 结构视图：system 由 provider 从 model_history
-        装配（单一来源），LC 侧重复携带会造成双 system。"""
-        messages = project_messages_from_history([
-            assistant_entry("你好"),
-            system_note_entry("收尾提示"),
-        ])
-        assert [type(m) for m in messages] == [AIMessage]
-
-    def test_interaction_entry_maps_to_prompt_and_answer(self):
-        messages = project_messages_from_history([
-            interaction_entry(content="好的，我来确认", prompt="玩几天？", answer="3 天"),
-        ])
-        assert [type(m) for m in messages] == [AIMessage, AIMessage, HumanMessage]
-        assert messages[0].content == "好的，我来确认"
-        assert messages[1].content == "玩几天？"
-        assert messages[2].content == "3 天"
-
-    def test_tool_exchange_pairs_calls_with_results(self):
-        from Agent.runtime.loop.model_history import tool_exchange_entry as entry
-        from Agent.runtime.models.model import ToolCallRequest
-        from Agent.runtime.tooling.tools import ToolResult
-
-        calls = [ToolCallRequest(tool_call_id="c1", name="weather",
-                                 arguments={"city": "西安"})]
-        results = [ToolResult(tool_call_id="c1", name="weather", ok=True,
-                              content={"temp": 20})]
-        messages = project_messages_from_history([
-            entry(content="", calls=calls, results=results),
-        ])
-        assert len(messages) == 2
-        ai, tool = messages
-        assert isinstance(ai, AIMessage)
-        assert ai.tool_calls[0]["id"] == "c1"
-        assert ai.tool_calls[0]["name"] == "weather"
-        assert isinstance(tool, ToolMessage)
-        assert tool.tool_call_id == "c1"
-        assert tool.name == "weather"
-
-    def test_malformed_history_raises_value_error(self):
-        with pytest.raises(ValueError):
-            project_messages_from_history([{"kind": "bogus", "content": "x"}])
-        with pytest.raises(ValueError):
-            # 非字符串正文：decode 校验拒绝（空 assistant 条目是合法的省略）
-            project_messages_from_history([{"kind": "assistant", "content": 123}])
 
 
 class _PassthroughModel(BaseChatModel):

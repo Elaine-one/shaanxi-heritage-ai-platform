@@ -49,8 +49,7 @@ from .support import LoopRuntimeContext, interaction_from_value
 from Agent.runtime.models.model import RuntimeModel
 from Agent.runtime.models.auxiliary_model import AuxiliaryUsage
 from Agent.runtime.models.model_accounting import ModelUsageReceipts
-from Agent.runtime.checkpointing.stage_journal import STAGE_VERSION, STAGE_RECOVERY_REASONS
-from Agent.core.contracts.execution_archive import ARCHIVE_REASONS
+from Agent.runtime.checkpointing.stage_journal import STAGE_VERSION
 from Agent.runtime.tooling.tools import ToolExecutor
 from Agent.runtime.execution.types import InteractionRequest
 
@@ -84,8 +83,8 @@ class LoopResult:
     #: 本 Run 已完成的问答轮数（跨 Thread 计数的结算来源之一）。
     interaction_count: int = 0
     #: 本 Run 已提出的**问题数**（批量卡按题计）。
-    #: 的 ``AGENT_THREAD_MAX_QUESTIONS`` 必须按题数结算——此前用
-    #: interaction_count 顶替，多题批上限语义被低估。
+    #: ``AGENT_THREAD_MAX_QUESTIONS`` 按题数结算，不能用 interaction_count
+    #: 顶替（否则多题批会低估已用题数）。
     question_count: int = 0
 
 
@@ -209,6 +208,24 @@ class ControlledLoop:
             return {}
         values = getattr(snapshot, "values", None)
         return dict(values or {})
+
+    async def crash_counters(self, *, run_id: str, thread_id: str) -> dict[str, int]:
+        """异常终结路径的计数结算来源：读最近已落盘 state 的执行计数。
+
+        harness 在 ``loop.run`` 抛异常（预检失败/内核崩溃/取消）时无法从
+        ``LoopResult`` 取计数——本方法从 checkpoint 现场安全读取已消耗的
+        模型步/工具轮/问答轮/题数，供 Thread 计数结算（不丢账）。现场
+        不可读或为空返回 ``{}``：调用方显式记录"计数不可得"，不得伪装为 0。
+        """
+        state = await self._safe_state(self._config(run_id=run_id, thread_id=thread_id))
+        if not state:
+            return {}
+        return {
+            "model_steps": int(state.get("model_steps", 0) or 0),
+            "tool_rounds": int(state.get("tool_rounds", 0) or 0),
+            "interaction_count": int(state.get("interaction_count", 0) or 0),
+            "question_count": int(state.get("question_count", 0) or 0),
+        }
 
     def _resolve_batch_answers(self, state: Mapping[str, Any],
                                answers: "tuple[Mapping[str, Any], ...]",
@@ -350,18 +367,25 @@ class ControlledLoop:
             restore_tool_round=restore_tool_round, restore_execution=restore_execution,
             planning_active=planning_active,
             planning_has_revision=planning_has_revision)
-        if execution_site is not None:
-            if self._tool_journal is None:
-                raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
-            self._tool_journal.require_site(execution_site, run_id)
-            return await self._invoke(**arguments)
-        if self._tool_journal is not None:
-            async with self._tool_journal.execution_guard(run_id):
+        try:
+            if execution_site is not None:
+                if self._tool_journal is None:
+                    raise HarnessRuntimeError.from_error(
+                        code=ErrorCode.CHECKPOINT_FAILURE, message="缺少执行回执站点")
+                self._tool_journal.require_site(execution_site, run_id)
                 return await self._invoke(**arguments)
-        if restore_tool_round or restore_execution:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
-                message="工具轮恢复要求显式执行回执站点")
-        return await self._invoke(**arguments)
+            if self._tool_journal is not None:
+                async with self._tool_journal.execution_guard(run_id):
+                    return await self._invoke(**arguments)
+            if restore_tool_round or restore_execution:
+                raise HarnessRuntimeError.from_error(code=ErrorCode.CHECKPOINT_FAILURE,
+                    message="工具轮恢复要求显式执行回执站点")
+            return await self._invoke(**arguments)
+        except HarnessRuntimeError as exc:
+            # 独立运行时负责准入和预检失败。托管运行由 Harness 提交终态后投影。
+            if not self._defer_terminal:
+                self._projector.emit_error(run_id, thread_id, exc)
+            raise
 
     async def inspect_recovery_site(self, *, run_id, thread_id, execution_site, require_tools=True, recover_execution=False):
         """Read only, under a held site lease; no lifecycle mutation or model call."""
@@ -462,11 +486,6 @@ class ControlledLoop:
                 /上限）后渲染为单段文本喂下一模型步；校验失败 → 
                 ``VALIDATION_ERROR`` 且**现场保持挂起**（同批可重试）。
         """
-        if resume_answer is not None and resume_answers is not None:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR,
-                message="answer 与 answers 只能提供其一",
-                run_id=run_id)
         runtime = self._runtime(context=context, allowed_tools=allowed_tools)
         config = self._config(run_id=run_id, thread_id=thread_id)
         scope = execution_scope(run_id=run_id, thread_id=thread_id,
@@ -475,6 +494,11 @@ class ControlledLoop:
         kernel_ctx = self._kernel_context(runtime, run_id=run_id, thread_id=thread_id,
                                           resume_answer=resume_answer)
         self._adapter.kernel = kernel_ctx
+        if resume_answer is not None and resume_answers is not None:
+            raise HarnessRuntimeError.from_error(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="answer 与 answers 只能提供其一",
+                run_id=run_id)
         if restore_tool_round or restore_execution:
             try:
                 snapshot = await self._graph.aget_state(dict(config))
@@ -492,6 +516,7 @@ class ControlledLoop:
             graph_input: Any = None
         elif resume_answer is None and resume_answers is None:
             graph_input = initial_agent_state(
+                evidence_at=(self._execution_context or {}).get("_evidence_at"),
                 user_input=user_input,
                 deadline_seconds=self._limits.wall_clock_deadline_seconds,
                 max_tool_rounds=self._limits.max_tool_rounds,
@@ -499,6 +524,9 @@ class ControlledLoop:
                 planning_active=planning_active,
                 planning_has_revision=planning_has_revision,
             )
+            anchor = (self._execution_context or {}).get("_time_anchor")
+            if anchor:
+                graph_input["user_evidence"][0]["anchor"] = dict(anchor)
             graph_input["execution_scope"] = scope
             if getattr(self._tool_journal, "stage_receipts", None) is not None:
                 graph_input["stage_journal_version"] = STAGE_VERSION
@@ -554,16 +582,9 @@ class ControlledLoop:
                 question_count=int(state.get("question_count", 0)),
             )
         except HarnessRuntimeError as exc:
-            # 取消/限制耗尽：归一化 terminal error，并发出 error 事件。
-            from Agent.runtime.checkpointing.tool_journal import RECOVERY_REASONS
-            reason = (exc.error.details or {}).get("reason")
-            self._projector.emit(
-                run_id=run_id, thread_id=thread_id, type=EventType.ERROR,
-                payload={"code": exc.code.value, "message": exc.error.message,
-                         **({"reason": reason} if isinstance(reason, str) and reason in RECOVERY_REASONS | STAGE_RECOVERY_REASONS | ARCHIVE_REASONS else {}),
-                         **{key: exc.error.details[key] for key in ("execution_stage_id", "execution_stage", "execution_attempt_id")
-                            if exc.error.details and key in exc.error.details}},
-            )
+            # 取消可由其他实例先提交，执行者仍须在停止工作时通知订阅方。
+            if not self._defer_terminal or exc.code is ErrorCode.RUN_CANCELLED:
+                self._projector.emit_error(run_id, thread_id, exc)
             state = await self._safe_state(config)
             aux_tokens, aux_steps = runtime.auxiliary.drain() if runtime.auxiliary else (0, 0)
             main_tokens, main_steps = runtime.pending_model_usage.drain() if runtime.pending_model_usage else (0, 0)

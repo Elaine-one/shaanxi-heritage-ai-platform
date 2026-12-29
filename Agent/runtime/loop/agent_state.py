@@ -14,20 +14,16 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 
 from langchain.agents.middleware.types import AgentState
 
 from Agent.core.contracts import utc_now
 
-# 经包内路径引用语义历史解码（model_history）。
-from .model_history import decode_history_messages
-
 __all__ = [
     "AgentLoopState",
     "EXECUTION_STATE_KEYS",
     "initial_agent_state",
-    "project_messages_from_history",
 ]
 
 
@@ -60,7 +56,6 @@ class AgentLoopState(AgentState, total=False):
     total_tokens: int
     conversation_context_checkpoint: dict[str, Any]
     deadline: str
-    route: str
     interaction: dict[str, Any] | None
     suspended_at: str | None
     interaction_count: int
@@ -141,6 +136,7 @@ def initial_agent_state(
     max_tool_rounds: int = 15, max_model_steps: int = 16,
     planning_active: bool = False,
     planning_has_revision: bool = False,
+    evidence_at: str | None = None,
 ) -> dict[str, Any]:
     """首次执行（非 resume）的初始状态。
 
@@ -151,11 +147,13 @@ def initial_agent_state(
     状态预置（已有草稿/工作版本，或恢复未完成的规划段）——只决定预算档与
     状态展示，不表示任何意图分类或交付义务。
     """
+    now = utc_now()
     return {
         "messages": [HumanMessage(content=user_input)],
         "user_input": user_input,
         "initial_user_input": user_input,
-        "user_evidence": [{"kind": "message", "text": user_input}],
+        "user_evidence": [{"kind": "message", "text": user_input,
+                           "answered_at": evidence_at or now.isoformat()}],
         "pending_tool_results": [],
         "prior_tool_calls": [],
         "pending_calls": [],
@@ -181,9 +179,8 @@ def initial_agent_state(
         "total_tokens": 0,
         "conversation_context_checkpoint": {},
         "deadline": (
-            utc_now() + timedelta(seconds=deadline_seconds)
+            now + timedelta(seconds=deadline_seconds)
         ).isoformat(),
-        "route": "",
         "loop_call_window": [],
         "loop_tool_freq": {},
         "loop_warning_pending": "",
@@ -196,50 +193,3 @@ def initial_agent_state(
         "interaction_history": [],
         "model_history": [],
     }
-
-
-def project_messages_from_history(
-    model_history: list[dict[str, Any]],
-) -> list[AnyMessage]:
-    """把语义历史（``model_history``）投影为 LC 结构视图。
-
-    映射与 provider 权威口径 ``decode_history_messages`` 同源（先经它校验
-    与映射，再转 LC 消息类型），保证结构视图不与语义历史漂移：
-
-    - ``assistant`` → ``AIMessage``；
-    - ``interaction`` → ``AIMessage``（正文）+ ``AIMessage``（提问）+
-      ``HumanMessage``（回答）；
-    - ``tool_exchange`` → ``AIMessage``（tool_calls）+ 每调用一条
-      ``ToolMessage``（严格按 tool_call_id 配对）；
-    - ``system_note`` → **跳过**：system 由 provider 从 ``model_history``
-      装配，LC 结构视图不重复携带，避免双 system。
-    """
-    messages: list[AnyMessage] = []
-    for envelope in decode_history_messages(model_history):
-        role = envelope.get("role")
-        if role == "assistant":
-            tool_calls = [
-                {
-                    "name": call["name"],
-                    "args": dict(call.get("arguments") or {}),
-                    "id": call["tool_call_id"],
-                }
-                for call in (envelope.get("tool_calls") or [])
-            ]
-            messages.append(AIMessage(
-                content=envelope.get("content") or "",
-                tool_calls=tool_calls,
-            ))
-        elif role == "user":
-            messages.append(HumanMessage(content=str(envelope.get("content") or "")))
-        elif role == "tool":
-            messages.append(ToolMessage(
-                content=str(envelope.get("content") or ""),
-                tool_call_id=str(envelope.get("tool_call_id") or ""),
-                name=str(envelope.get("tool_name") or ""),
-            ))
-        elif role == "system":
-            continue
-        else:  # decode_history_messages 只产出上述四类 role
-            raise ValueError(f"未知历史消息 role: {role!r}")
-    return messages

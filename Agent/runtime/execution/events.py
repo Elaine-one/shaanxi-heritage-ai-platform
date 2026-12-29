@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from Agent.core.contracts import EventType, RuntimeEvent, RuntimeEventStore, utc_now
+from Agent.core.contracts import EventType, HarnessRuntimeError, RuntimeEvent, RuntimeEventStore, utc_now
 from Agent.core.contracts.events import project_done_once
 
 __all__ = ["RuntimeEventProjector", "project_done_once"]
@@ -27,6 +27,26 @@ class RuntimeEventProjector:
     def with_stage(self, identity, node, attempt):
         return RuntimeEventProjector(self._store, stage={"execution_stage_id": identity,
             "execution_stage": node, "execution_attempt_id": attempt})
+
+    def emit_error(self, run_id: str, thread_id: str, exc: HarnessRuntimeError,
+                   *, pre_loop: bool = False) -> RuntimeEvent:
+        """终止事件只公开契约错误和允许客户端识别的恢复信息。"""
+        from Agent.core.contracts.execution_archive import ARCHIVE_REASONS
+        from Agent.runtime.checkpointing.stage_journal import STAGE_RECOVERY_REASONS
+        from Agent.runtime.checkpointing.tool_journal import RECOVERY_REASONS
+
+        details = exc.error.details or {}
+        payload = {"code": exc.code.value, "message": exc.error.message}
+        reason = details.get("reason")
+        if isinstance(reason, str) and reason in (
+                RECOVERY_REASONS | STAGE_RECOVERY_REASONS | ARCHIVE_REASONS | {"output_persistence_failed"}):
+            payload["reason"] = reason
+        elif pre_loop:
+            payload["reason"] = "pre_loop_failure"
+        for key in ("execution_stage_id", "execution_stage", "execution_attempt_id"):
+            if key in details:
+                payload[key] = details[key]
+        return self.emit(run_id=run_id, thread_id=thread_id, type=EventType.ERROR, payload=payload)
 
     def emit(
         self,

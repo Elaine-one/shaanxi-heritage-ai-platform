@@ -14,9 +14,10 @@ from Agent.tests.contract.persistence.test_persistent_harness import (
     SharedComponents, _seed_thread, _wait_run_converged, _wait_terminal)
 
 
-def test_completion_event_is_atomic_in_the_event_owner():
+@pytest.mark.parametrize("terminal", [EventType.DONE, EventType.ERROR])
+def test_completion_event_is_atomic_in_the_event_owner(terminal):
     store = InMemoryRuntimeEventStore()
-    event = RuntimeEvent(run_id="run", thread_id="thread", type=EventType.DONE, payload={"assessment": "partial"})
+    event = RuntimeEvent(run_id="run", thread_id="thread", type=terminal, payload={"assessment": "partial"})
     with ThreadPoolExecutor(max_workers=8) as pool:
         ids = list(pool.map(lambda _: store.append(event).event_id, range(32)))
     assert ids == [1] * 32 and len(store.list_events("run")) == 1

@@ -76,13 +76,15 @@ def test_process_death_reconnect_repairs_once_after_authorization(state, tmp_pat
     asyncio.run(scenario())
 
 
-def test_concurrent_event_owners_and_late_writer_share_one_completion(state):
-    event = RuntimeEvent(run_id=state.run_id, thread_id=state.thread_id, type=EventType.DONE, payload=PAYLOAD)
+@pytest.mark.parametrize("terminal", [EventType.DONE, EventType.ERROR])
+def test_concurrent_event_owners_and_late_writer_share_one_completion(state, terminal):
+    payload = PAYLOAD if terminal is EventType.DONE else {"code": "TOOL_ERROR", "message": "本轮执行失败"}
+    event = RuntimeEvent(run_id=state.run_id, thread_id=state.thread_id, type=terminal, payload=payload)
     owners = [MySqlRuntimeEventStore(state.persistence.pool) for _ in range(8)]
     with ThreadPoolExecutor(max_workers=8) as pool:
         ids = list(pool.map(lambda owner: owner.append(event).event_id, owners))
     assert len(set(ids)) == 1
-    assert owners[0].append(event.model_copy(update={"payload": {}})).payload == PAYLOAD
+    assert owners[0].append(event.model_copy(update={"payload": {}})).payload == payload
     assert len(state.persistence.event_store.list_events(state.run_id)) == 1
 
 

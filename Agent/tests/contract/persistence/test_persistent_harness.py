@@ -5,7 +5,7 @@
 ``create_if_thread_free`` 原子守卫、孤儿终态策略、按 Thread 定向删除）+
 InMemory repository + fake model/tool 驱动真实 Harness 路径，固化：
 
-- Run 创建/状态推进/取消/失败/完成的合法与非法转换（§5 状态机经持久化
+- Run 创建/状态推进/取消/失败/完成的合法与非法转换（Run 状态机经持久化
   owner 执行，terminal 不可改写）；
 - Thread owner 隔离与 Run-Thread/User 关联不可伪造（user_id 来自认证
   actor 与 thread 校验，不接受外部传入）；
@@ -1419,7 +1419,7 @@ class TestPersistentHarnessInteraction:
         assert exc.value.code is ErrorCode.THREAD_FORBIDDEN
 
     def test_expired_interaction_is_rejected_as_gone(self):
-        """§6：interaction 携带 expiry policy；到期即 INTERACTION_EXPIRED（410）。
+        """interaction 携带 expiry policy；到期即 INTERACTION_EXPIRED（410）。
 
         ``expiry_at`` 为空 = 不自动过期（当前装配点均为空），故必须显式把到期
         时间设到过去才能走这条路径——它证明"字段一旦被策略设置就真的生效"，
@@ -1579,6 +1579,50 @@ class _DriftOnceStore(FakeRunLifecycleStore):
 
 class TestPersistentHarnessCrossInstanceCancel:
     """跨实例取消传播：执行实例必须从持久化 owner 感知取消并停止。"""
+
+    def test_cancelled_run_waits_for_lease_then_replays_one_frame_after_model_crash(self, monkeypatch):
+        class CrashingModel(GatedModel):
+            async def step(self, request):
+                await super().step(request)
+                raise ValueError("private-model-detail")
+
+        async def scenario():
+            shared = SharedComponents()
+            tid = _seed_thread(shared.thread_repo)
+            model = CrashingModel(ModelResponse(done=True))
+            writer, reader = shared.harness(model=model), shared.harness()
+            handle = await writer.start_run(StartRunCommand(
+                thread_id=tid, user_input="开始", actor_user_id="u1"))
+            run_id = handle.run_id
+            await asyncio.wait_for(model.entered.wait(), 3)
+            await reader.cancel_run(run_id, "u1")
+            assert shared.store.get(run_id).execution_token is not None
+            polled = asyncio.Event()
+            list_after = reader._projector.list_after
+            reads = 0
+
+            def observe(*args):
+                nonlocal reads
+                reads += 1
+                if reads >= 2:
+                    polled.set()
+                return list_after(*args)
+
+            monkeypatch.setattr(reader._projector, "list_after", observe)
+            stream = asyncio.create_task(_collect(reader.stream_events(run_id, poll_interval=0.01)))
+            await asyncio.wait_for(polled.wait(), 3)
+            assert not stream.done()
+            assert not [e for e in shared.event_store.list_events(run_id) if e.type is EventType.ERROR]
+            model.gate.set()
+            await asyncio.wait_for(writer._tasks[run_id], 3)
+            events = await asyncio.wait_for(stream, 3)
+            assert shared.store.get(run_id).execution_token is None
+            terminals = [e for e in events if e.type in {EventType.ERROR, EventType.DONE}]
+            assert len(terminals) == 1 and terminals[0].payload["code"] == ErrorCode.RUN_CANCELLED.value
+            assert "private-model-detail" not in str(events)
+            assert await _collect(reader.stream_events(run_id, terminals[0].event_id)) == []
+
+        _run(scenario())
 
     def test_cancel_by_other_instance_observed_at_model_checkpoint(self):
         """B 取消执行中的 Run 后，A 的循环在 model 返回检查点感知取消：
@@ -1928,9 +1972,9 @@ class TestPersistentHarnessExecutionLease:
 class TestRunTerminationEventProjections:
     """终止帧事件投影（所有终态路径都有事件驱动终止帧）。
 
-    现状缺口（本批修复）：生成 Run 完成/失败/取消与 parked Run 取消此前
-    只落 Run 状态、不投影任何事件——SSE 流在轮询观察到 terminal 后静默
-    关闭，前端收不到 done/error 帧。
+    生成 Run 完成/失败/取消与 parked Run 取消不仅落 Run 状态，还必须投影
+    终止事件——否则 SSE 流在轮询观察到 terminal 后静默关闭，前端收不到
+    done/error 帧。
     """
 
     def test_completion_projects_done_event(self):
@@ -2114,7 +2158,7 @@ class TestPreLoopFailureErrorFrame:
         assert snapshot.error_code is ErrorCode.KNOWLEDGE_DEGRADED
         events = harness._deps.event_store.list_events(handle.run_id)
         error_frames = [e for e in events if e.type is EventType.ERROR]
-        assert error_frames, "组装阶段失败必须投影 error 终止帧"
+        assert len(error_frames) == 1, "组装失败只投影一次终止帧"
         assert error_frames[0].payload["code"] == "KNOWLEDGE_DEGRADED"
 
 
@@ -2144,8 +2188,197 @@ class TestPreLoopActivationFailureFrame:
         assert snapshot.status is RunStatus.FAILED
         events = harness._deps.event_store.list_events(handle.run_id)
         frames = [e for e in events if e.type is EventType.ERROR]
-        assert frames, "激活失败必须投影 error 终止帧（前端据此释放 running）"
+        assert len(frames) == 1, "激活失败只投影一次终止帧"
         assert frames[0].payload["reason"] == "pre_loop_failure"
+
+    def test_unexpected_activation_error_is_safe_and_replayed_after_projection_outage(self, monkeypatch):
+        class _CrashingPolicy:
+            def activate_run(self, **kwargs):
+                raise ValueError("private-activation-detail")
+
+        shared = SharedComponents()
+        harness = shared.harness()
+        harness._deps = replace(harness._deps, task_policy=_CrashingPolicy())
+        tid = _seed_thread(shared.thread_repo)
+        append = shared.event_store.append
+
+        def reject_error(event):
+            if event.type is EventType.ERROR:
+                raise OSError("temporary outage")
+            return append(event)
+
+        monkeypatch.setattr(shared.event_store, "append", reject_error)
+        handle, snapshot = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="生成攻略", actor_user_id="u1",
+            execution_context={"report_action": {"purpose": "draft"}})))
+        assert snapshot.status is RunStatus.FAILED
+        assert not [e for e in shared.event_store.list_events(handle.run_id) if e.type is EventType.ERROR]
+        monkeypatch.setattr(shared.event_store, "append", append)
+        reader = shared.harness()
+
+        async def replay():
+            return [e async for e in reader.stream_events(handle.run_id) if e.type is EventType.ERROR]
+
+        events = _run(replay())
+        assert len(events) == 1 and _run(replay()) == events
+        assert events[0].payload["code"] == ErrorCode.TOOL_ERROR.value
+        for marker in ("private-activation-detail", "ValueError"):
+            assert marker not in str((snapshot.error_message, events, shared.transcript.list_messages(tid)))
+
+
+class _UnreadableAfterParkSaver(InMemorySaver):
+    """停放后 checkpoint 读取故障的替身（图 aget_state 底层走 aget_tuple）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_reads = False
+
+    async def aget_tuple(self, config):
+        if self.fail_reads:
+            raise RuntimeError("checkpoint storage unavailable (test stub)")
+        return await super().aget_tuple(config)
+
+
+class TestResumePrecheckProjectsTerminalFrame:
+    """resume 预检失败（checkpoint 缺失/不可读）仍须有唯一的 ERROR 终止帧。"""
+
+    def test_resume_with_unreadable_checkpoint_projects_error_frame(self):
+        saver = _UnreadableAfterParkSaver()
+        harness, store, trepo, _, _ = _build_harness(
+            _interaction_script(), checkpointer=saver)
+        tid = _seed_thread(trepo)
+        handle, parked = _run(_start_and_wait_status(
+            harness, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                     actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        # 停放成功后现场不可读：resume 预检必须 fail-closed（既有契约），
+        # 且事件流必须带 ERROR 终止帧（本契约）。
+        saver.fail_reads = True
+        handle, final = _run(_resume_and_wait(harness, ResumeInteractionCommand(
+            interaction_id=parked.interaction.interaction_id,
+            answer="确认", actor_user_id="u1", run_id=handle.run_id)))
+        assert final.status is RunStatus.FAILED
+        assert final.error_code is ErrorCode.CHECKPOINT_FAILURE
+        events = harness._deps.event_store.list_events(handle.run_id)
+        frames = [e for e in events if e.type is EventType.ERROR]
+        assert frames, "resume 预检失败必须投影 ERROR 终止帧（SSE 订阅方据此结束等待）"
+        assert frames[-1].payload["code"] == ErrorCode.CHECKPOINT_FAILURE.value
+        assert len(frames) == 1, "预检失败不得重复发帧"
+
+
+class TestCrashPathThreadCounters:
+    """异常终结路径同样结算 Thread 计数（读不到显式记录，不伪装 0）。
+
+    计数不能只沿「正常返回 LoopResult」路径结算：异常/取消/恢复失败终结
+    的 Run 也必须累计，否则反复异常终结可绕过跨 Thread 累计上限。
+    """
+
+    def test_raw_crash_after_completed_step_settles_counters(self):
+        class _CrashAfterFirstStep:
+            def __init__(self):
+                self.calls = 0
+
+            async def step(self, request):
+                self.calls += 1
+                if self.calls == 1:
+                    return ModelResponse(content="进行中", token_usage=6)
+                raise ValueError("执行崩溃（测试替身）")
+
+        harness, store, trepo, _, _ = _build_harness(model=_CrashAfterFirstStep())
+        tid = _seed_thread(trepo)
+
+        async def _drive():
+            handle = await harness.start_run(StartRunCommand(
+                thread_id=tid, user_input="你好", actor_user_id="u1"))
+            await _wait_terminal(harness, handle.run_id)
+            await _wait_run_converged(harness, store, handle.run_id)
+            return handle
+
+        handle = _run(_drive())
+        snapshot = store.get(handle.run_id)
+        assert snapshot is not None and snapshot.status is RunStatus.FAILED
+        counters = store.thread_counters(tid)
+        assert counters is not None, "异常终结的 Run 不得丢失计数结算"
+        # 第一步已完成并落 checkpoint：计数从现场读回，而不是伪装 0。
+        assert counters.model_steps == 1
+
+        from Agent.api_v1.sse import sse_events
+
+        async def replay(cursor):
+            return [f async for f in sse_events(harness, handle.run_id, cursor)]
+
+        errors = [e for e in _run(harness.stream_run(handle.run_id)) if e.type is EventType.ERROR]
+        assert len(errors) == 1
+        event_id = errors[0].event_id
+        frames = _run(replay(event_id - 1))
+        assert len(frames) == 1 and frames[0].startswith(f"id: {event_id}\nevent: error\n")
+        assert _run(replay(event_id)) == []
+        assert _run(replay(event_id - 1)) == frames
+        for marker in ("执行崩溃", "ValueError"):
+            assert marker not in str((snapshot.error_message, frames))
+        assert store.thread_counters(tid) == counters
+
+    def test_pre_loop_failure_does_not_fake_zero_counters(self):
+        """执行循环未启动（无现场可读）：显式不结算（None），不伪装 0。"""
+
+        class _ExplodingRetrieval:
+            async def retrieve(self, request):
+                raise HarnessRuntimeError.from_error(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="检索配置坏了（固定安全文案）")
+
+        harness, store, trepo, _, _ = _build_harness(
+            knowledge_retrieval=_ExplodingRetrieval())
+        tid = _seed_thread(trepo)
+        handle, snapshot = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="介绍一下皮影戏", actor_user_id="u1")))
+        assert snapshot.status is RunStatus.FAILED
+        assert store.thread_counters(tid) is None
+
+    def test_parked_cancel_settles_thread_counters_from_checkpoint(self):
+        """停放 WAITING 的 Run 被取消：已消耗步数经取消转换结算，不丢失。
+
+        停放按契约不结算（挂起→恢复不得重复累加）；取消是终态、该 Run
+        不会再恢复——直接推进终态的取消路径必须从 checkpoint 现场补结算。
+        """
+        shared = SharedComponents()
+        h1 = shared.harness(_interaction_script())
+        tid = _seed_thread(shared.thread_repo)
+        handle, _ = _run(_start_and_wait_status(
+            h1, StartRunCommand(thread_id=tid, user_input="帮我规划",
+                                actor_user_id="u1"),
+            RunStatus.WAITING_FOR_USER))
+        assert shared.store.thread_counters(tid) is None  # 停放不结算（既有契约）
+        h2 = shared.harness()  # 无本地 task：走非本地直接转换取消路径
+        snapshot = _run(h2.cancel_run(handle.run_id, "u1"))
+        assert snapshot.status is RunStatus.CANCELLED
+        counters = shared.store.thread_counters(tid)
+        assert counters is not None, "停放后取消不得丢失已消耗计数"
+        # 提问的模型步已落 checkpoint（model_steps=1）。
+        assert counters.model_steps == 1
+
+    def test_corrupted_state_counters_rejected_without_blocking(self, caplog):
+        """损坏现场携带负值：显式拒绝结算并留痕（不伪装 0、不抛异常），
+        终结路径据此继续 finalize（不阻断）。"""
+        import logging
+
+        harness, store, trepo, _, _ = _build_harness()
+        tid = _seed_thread(trepo)
+        handle, _ = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="你好", actor_user_id="u1")))
+        run = store.get(handle.run_id)
+
+        class _NegativeStateLoop:
+            async def crash_counters(self, *, run_id, thread_id):
+                return {"model_steps": -3, "tool_rounds": 1,
+                        "interaction_count": 0, "question_count": 0}
+
+        with caplog.at_level(logging.WARNING,
+                             logger="Agent.runtime.execution.persistent_harness"):
+            counters = _run(harness._crash_thread_counters(
+                handle.run_id, tid, _NegativeStateLoop()))
+        assert counters is None
+        assert any("现场计数非法" in record.message for record in caplog.records)
 
 
 def test_finalization_cleanup_keeps_active_task_owned_until_shutdown_finishes():
@@ -2175,7 +2408,7 @@ def test_finalization_cleanup_keeps_active_task_owned_until_shutdown_finishes():
 
 
 def test_research_digest_provider_wires_from_constructor_store():
-    """E3：规划侧 digest 曾因读 deps.research_store（不存在）恒为 None。"""
+    """规划侧研究 digest 提供方从构造参数注入的研究存储装配，不为 None。"""
     harness, *_ = _build_harness(research_store=SimpleNamespace())
     assert harness._research_digest_provider is not None
 
@@ -2490,7 +2723,8 @@ def test_planning_snapshot_provider_returns_bounded_owner_view():
     provider = _planning_snapshot_provider(planning, plans)
 
     snapshot = provider("t-plan", "u1")
-    assert set(snapshot) == {"revision_id", "requirements_version",
+    assert snapshot["time_anchor"] == {"version": 3, "plan_date": None, "travel_days": None}
+    assert set(snapshot) == {"revision_id", "requirements_version", "time_anchor",
                              "payload_digest", "itinerary_state", "gap"}
     assert snapshot["revision_id"] == "rev-7"
     assert snapshot["requirements_version"] == 3
@@ -2508,7 +2742,7 @@ def test_planning_snapshot_provider_returns_bounded_owner_view():
     assert draft_only["gap"]
 
 
-def test_planning_has_revision_seed_reads_owner_snapshot():
+def test_planning_snapshot_reads_owner_once_and_handles_failure():
     calls = []
 
     def provider(thread_id, actor_user_id):
@@ -2517,11 +2751,71 @@ def test_planning_has_revision_seed_reads_owner_snapshot():
 
     harness, *_ = _build_harness(planning_snapshot_provider=provider)
     run = SimpleNamespace(thread_id="t1", user_id="u1")
-    assert harness._planning_has_revision_seed(run) is True
+    assert harness._planning_snapshot(run)["revision_id"] == "rev-1"
     assert calls == [("t1", "u1")]
 
     def broken(thread_id, actor_user_id):
         raise RuntimeError("unavailable")
 
     bad, *_ = _build_harness(planning_snapshot_provider=broken)
-    assert bad._planning_has_revision_seed(run) is False
+    assert bad._planning_snapshot(run) == {}
+
+async def _collect(aiter):
+    return [item async for item in aiter]
+
+
+class TestStreamEventsActiveCheckBudget:
+    """轮询路径的 Thread active 核对不重复查库。"""
+
+    def test_stream_terminal_run_checks_active_once_per_boundary(self):
+        """终态 Run 流消费中的线程池查库次数：初始补发入口 1 次 + 每条事件
+        1 次 + 终态判定迭代 1 次；迭代内共用同一次线程池下放结果，补发回执
+        入口核对不在事件循环上额外查库。"""
+        harness, store, trepo, _, _ = _build_harness()
+        tid = _seed_thread(trepo)
+        handle, _ = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="你好", actor_user_id="u1")))
+        events = _run(harness.stream_run(handle.run_id))
+        assert events  # 终态 Run 已有可回放事件
+
+        calls = {"get": 0}
+        original = type(trepo).get
+
+        def counting_get(repo_self, thread_id):
+            calls["get"] += 1
+            return original(repo_self, thread_id)
+
+        type(trepo).get = counting_get
+        try:
+            frames = _run(_collect(harness.stream_events(handle.run_id)))
+        finally:
+            type(trepo).get = original
+        assert [f.event_id for f in frames] == [e.event_id for e in events]
+        assert calls["get"] == len(events) + 2
+
+    def test_repair_reuses_known_active_without_requery(self):
+        """``known_active`` 传入即复用：入口核对不再查库；缺省 None 保持
+        原行为（自行核对）——非流式调用方语义不变。"""
+        harness, store, trepo, _, _ = _build_harness()
+        tid = _seed_thread(trepo)
+        handle, _ = _run(_start_and_wait(harness, StartRunCommand(
+            thread_id=tid, user_input="你好", actor_user_id="u1")))
+        run = store.get(handle.run_id)
+        calls = {"get": 0}
+        original = type(trepo).get
+
+        def counting_get(repo_self, thread_id):
+            calls["get"] += 1
+            return original(repo_self, thread_id)
+
+        type(trepo).get = counting_get
+        try:
+            assert harness._repair_completion_if_active(
+                run, known_active=True) is True
+            assert harness._repair_completion_if_active(
+                run, known_active=False) is False
+            assert calls["get"] == 0
+            assert harness._repair_completion_if_active(run) is True
+            assert calls["get"] == 1
+        finally:
+            type(trepo).get = original

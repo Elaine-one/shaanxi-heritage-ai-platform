@@ -289,8 +289,7 @@
              waiting ：请求在途但还没有 run_id，禁用 + 转圈（此时点它只会
                        打到 /runs/null/cancel，没有可取消的东西）；
              stop ：Run 已在跑，■ 停止，可点（点击走取消，不提交表单）。
-           原先是一个发送钮 + 一个独立的「取消生成」文字钮，窄屏下后者会
-           被挤成两行。 */
+           合并为单一模式按钮，避免窄屏下独立取消入口被挤压换行。 */
         function setSendMode(mode) {
             // 取消中是不可被等待/停止覆盖的独立状态；只有权威终态或显式
             // 复位 state.cancelling 后才能退出。
@@ -1537,7 +1536,7 @@
                 : '对话暂时无法继续，请稍后重试。';
         }
 
-        /* Run 真正在跑（拿到 run_id）时才把发送键切成「停止」；此前一律
+        /* Run 真正在跑（拿到 run_id）时才把发送键切成「停止」；其余情况
            保持 waiting——没有 run_id 的取消请求只会打到 /runs/null/cancel。 */
         function setStopAction(active) {
             if (active) {
@@ -1837,7 +1836,7 @@
 
         // 恢复后的实时思考行携带挂起前全量思考（累计状态跨行重建续接），
         // 旧等待占位中的思考留档已被完全包含，移除避免同屏两行重复。
-        // 移除后若占位既无正文也无思考（原先仅有思考留档的占位），成为
+        // 移除后若占位既无正文也无思考（仅有思考留档的占位），成为
         // 空壳气泡，按 preserveStreamingBubble 的同一判据一并清理。
         function removeSupersededThinkingRows() {
             document.querySelectorAll('#transcript .message[data-waiting-bubble="1"]')
@@ -1852,8 +1851,8 @@
         // 流式节流增量 Markdown 渲染：~100ms 合并一帧，重跑统一渲染
         // 管线（围栏悬置闭合、中文修复、受控块组件与 sanitize 都在
         // AssistantMarkdown 内；非终稿 final:false）。节流器唯一实现在
-        // lib/assistant-markdown.js：曾因页面各自维护副本，工作台漏清
-        // 定时器标志，导致正文冻结到终稿才整段出现。
+        // lib/assistant-markdown.js：统一节流与定时器清理，避免页面各自
+        // 维护副本导致渲染停滞。
         function renderStreamMarkdown(contentEl, rawText, finalPass = false) {
             if (!contentEl) return;
             if (window.AssistantMarkdown) {
@@ -1946,9 +1945,10 @@
                 if (closed) return;
                 clearTimer(stableTimer);
                 stableTimer = null;
-                // 每次重连都新建 EventSource 并携带最新游标：浏览器原生自动重连
-                // 会同时发送 Last-Event-ID 与 URL 里旧的 after_event_id，两者不
-                // 一致时服务端按契约 422 拒绝，导致续传路径实际失效。
+                // 每次重连都新建 EventSource 并携带最新游标。浏览器原生自动重连
+                // 会同时发送 Last-Event-ID header 与 URL 里的 after_event_id：
+                // 服务端现为 header 优先、两者并存不报错（仅无 header 时才用
+                // query），原生重连与显式 query 续传均有效。
                 const cursorQuery = lastEventId > 0 ? `?after_event_id=${lastEventId}` : '';
                 const activeSource = new EventSource(
                     `${API_BASE}/runs/${encodeURIComponent(runId)}/events${cursorQuery}`);
@@ -2128,8 +2128,7 @@
                         setNotice('');
                     }
                     // 答案已被服务端接受；输入框立即恢复可编辑（ canEdit
-                    // 恒真）。此前这里置 true 后无人复位，Run 结束后输入框
-                    // 会一直锁死，直到刷新页面。
+                    // 恒真），恢复后由本轮运行状态继续管理可编辑性。
                     elements.input.disabled = false;
                     setStopAction(true);
                     const questionText = payload.question || payload.prompt || payload.text;
@@ -2423,8 +2422,8 @@
                     },
                     onOpen: () => {
                         if (bubble) setActiveHint('正在回复…');
-                        // 订阅真正打开才是「已恢复连通」的证据；此前对未核实
-                        // 的再次核对只是核对，不算回到运行中。
+                        // 订阅真正打开才是「已恢复连通」的证据；未建立订阅的
+                        // 核对不改变连接状态。
                         if (threadId && state.activeThreadId === threadId
                                 && state.activeRunId === runId) {
                             markConnectedFor(threadId);
@@ -2636,10 +2635,9 @@
                     elements.input.value = retryText;
                     elements.input.dispatchEvent(new Event('input'));
                 }
-                // 正文真相始终以 Transcript 为准：失败轮的非空正文也会由
+                // 正文以 Transcript 为准：失败轮的非空正文也会由
                 // persist_visible_output 落库，重绘时 replaceChildren 会清掉
-                // 流式气泡。此前先保留气泡再重绘，同一段回答渲染两遍
-                // 。Transcript 不可读时才保留已见内容。
+                // 流式气泡，避免同一回答重复渲染；Transcript 不可读时才保留已见内容。
                 try {
                     await loadTranscript(threadId);
                     markConnectedFor(threadId);
@@ -2657,7 +2655,7 @@
             // 终态完成事件可能先于 Transcript 落库；有流式正文时不要先删气泡，
             // 交给 renderTranscript 按 role+content 复用；若回读暂未包含本轮
             // assistant，它会把该节点保留为已完成的助手消息，避免用户已经
-            // 看到的回答被一次过期回读清空。没有正文的占位按原逻辑移除，
+            // 看到的回答被一次过期回读清空。没有正文的占位直接移除，
             // 并由有界规范读回等待本次提交。
             const streaming = document.getElementById('streaming-message');
             const hadStreamed = !!String(streaming?.dataset.transcriptContent || '').trim();
@@ -2850,7 +2848,7 @@
             // 收尾串行化：假/真模型回复完成后，上一条 send 仍在做 transcript
             // 回读等收尾（submitting=true 窗口可达数百毫秒）。此时用户的
             // 显式动作（报告卡生成/更新）直接被守卫拒绝＝静默吞掉——正是
-            // "必须不停点继续"的产品缺陷。排队等上一条完全结束后再发；
+            // 用户误以为"必须不停点继续"。排队等上一条完全结束后再发；
             // 运行中（state.running）仍然立即拒绝，不产生并发 Run。
             const prior = (window.C71Session.stateFor(c71.state, guardKey).sendChain) || null;
             const invocation = (async () => {
@@ -3118,8 +3116,8 @@
            链接）始终打开列表——列表是跨 Thread 的已保存规划全集，不随
            当前会话有无草稿而落到快照。报告正文用同源 iframe
            （sandbox="allow-scripts"，只放行报告自身脚本）以整幅高度呈现
-           ——原先嵌在 292px 侧栏里的 420px 预览既小又常因
-           loading="lazy" 不进入视口而根本不加载。快照渲染与轮询委托给
+           ——避免侧栏内嵌小尺寸预览受
+           loading="lazy" 影响而不加载。快照渲染与轮询委托给
            规划模块（数据同源）；面板隐藏/切走即停。视图与报告的来源
            Thread 一起记录：返回按来源走，跨 Thread 旧报告随 Thread
            切换失效（见 resetReportPanelForThreadSwitch）。 */

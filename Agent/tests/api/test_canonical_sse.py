@@ -193,13 +193,41 @@ class TestSSECursor:
                        headers=SessionIdentityProviderStub.headers("u1"))
         assert r.status_code == 422
 
-    def test_header_query_conflict_rejected(self, client):
+    def test_header_wins_over_conflicting_query(self, client):
+        """Last-Event-ID 与 after_event_id 并存不再 422：header 优先。
+
+        标准 EventSource 自动重连会同时携带两者（URL 里是旧 query），按
+        冲突拒绝会让标准重连路径失效。以 header 游标为准续传（回放不含
+        query 游标之后、header 游标之前的事件）。
+        """
+        run_id = _create_run(client)
+        time.sleep(0.3)
+        full = client.get(f"/api/v1/runs/{run_id}/events",
+                          headers=SessionIdentityProviderStub.headers("u1")).text
+        ids = [int(m) for m in re.findall(r"^id: (\d+)$", full, re.M)]
+        header_cursor, query_cursor = ids[-1], ids[0]
+        assert header_cursor > query_cursor
+        r = client.get(
+            f"/api/v1/runs/{run_id}/events?after_event_id={query_cursor}",
+            headers={**SessionIdentityProviderStub.headers("u1"),
+                     "Last-Event-ID": str(header_cursor)})
+        assert r.status_code == 200
+        replayed = [int(m) for m in re.findall(r"^id: (\d+)$", r.text, re.M)]
+        # header 游标已是末尾事件：回放为空即证明 header 生效；若 query 生效，
+        # (query_cursor, header_cursor] 区间的事件会被错误回放。
+        assert replayed == []
+        assert all(i > header_cursor for i in replayed)
+
+    def test_invalid_header_rejected_even_with_valid_query(self, client):
+        """header 优先 = header 是实际生效来源：header 非法仍 422（不静默
+        回退到 query，也不静默回放为 0）。"""
         run_id = _create_run(client)
         time.sleep(0.3)
         r = client.get(f"/api/v1/runs/{run_id}/events?after_event_id=1",
                        headers={**SessionIdentityProviderStub.headers("u1"),
-                                "Last-Event-ID": "2"})
+                                "Last-Event-ID": "bad"})
         assert r.status_code == 422
+        assert r.json()["code"] == ErrorCode.VALIDATION_ERROR.value
 
     def test_header_query_consistent_ok(self, client):
         run_id = _create_run(client)

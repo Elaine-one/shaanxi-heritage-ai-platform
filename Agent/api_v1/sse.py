@@ -4,7 +4,7 @@
 - ``id:`` 使用 event_id（Run 内单调）；
 - ``event:`` 使用稳定 event type；
 - ``data:`` 只传安全、可 JSON 序列化 payload（附 run/thread identity，供适配层）；
-- Last-Event-ID / after_event_id 续传；同 Run 严格升序、无重复、无内容匹配；
+- Last-Event-ID / after_event_id 续传（header 优先，两者并存取 header）；同 Run 严格升序、无重复、无内容匹配；
 - 正常完成 / 错误 / interaction / tool 事件映射；
 - 不把 SSE 作为完整 Transcript 或 Recovery State 的 owner。
 
@@ -36,9 +36,12 @@ async def LastEventId(request: Request) -> int:
 
     规则：
     - 必须是**非负整数**；
-    - header 优先于 query（SSE 标准）；两者都提供且不一致 → 422 冲突；
+    - header 优先（SSE 标准重连语义）：两者并存时**只取 header**，不再按
+      422 拒绝——浏览器 EventSource 自动重连会同时发送 Last-Event-ID 与
+      URL 里的旧 after_event_id，按冲突拒绝会让标准重连路径失效；query
+      仅在无 header 时生效（显式 API 续传入口）；
     - 非整数 / 负数 / 空白 / 超出安全整数范围 → 422 VALIDATION_ERROR，
-      **不静默回放为 0**；
+      **不静默回放为 0**（对实际生效的那个来源校验）；
     - 合法 0 与合法正数保持 replay 语义（仅返回 event_id > cursor）。
     """
     from Agent.core.contracts import ErrorCode
@@ -66,18 +69,9 @@ async def LastEventId(request: Request) -> int:
         return value
 
     header_raw = request.headers.get("Last-Event-ID")
-    query_raw = request.query_params.get("after_event_id")
-    if header_raw is not None and query_raw is not None:
-        header_value = _parse(header_raw, "header")
-        query_value = _parse(query_raw, "query")
-        if header_value != query_value:
-            raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR,
-                message="Last-Event-ID header 与 after_event_id query 冲突",
-            )
-        return header_value  # 一致则取之
     if header_raw is not None:
         return _parse(header_raw, "header")
+    query_raw = request.query_params.get("after_event_id")
     if query_raw is not None:
         return _parse(query_raw, "query")
     return 0

@@ -53,7 +53,7 @@ from Agent.runtime.session.context_binding import prepare_run_binding
 from Agent.runtime.checkpointing.checkpoint import open_sqlite_checkpointer
 from Agent.runtime.execution.interaction_batch import answer_hash, format_answers_for_model, question_specs
 from Agent.runtime.presentation.transcript_output import persist_failure_notice, persist_visible_output
-from Agent.runtime.execution.errors import HarnessRuntimeError
+from Agent.runtime.execution.errors import HarnessRuntimeError, run_failure
 from Agent.runtime.execution.events import RuntimeEventProjector
 from Agent.core.contracts.completion import encode_completion, reconcile_completion
 from ..loop import ControlledLoop
@@ -413,6 +413,7 @@ class PersistentHeritageHarness:
         expected_execution_token: str | None = None,
         terminal_payload: dict | None = None,
         failure_notice: bool = True,
+        pre_loop: bool = False,
         counters: "ThreadCounters | None" = None,
         budget_exhausted: bool = False,
     ) -> None:
@@ -434,6 +435,16 @@ class PersistentHeritageHarness:
             self._cleanup_local(run_id)
             return
         if run.status in _TERMINAL_STATUSES:
+            if counters is not None:
+                # 并发终结先行（如跨实例取消已把 Run 推到终态）：本路径携带
+                # 的计数无法再经 transition 落库（store 协议计数与转换同事务、
+                # terminal 不可改写）。显式记录未能归账的差额，不静默丢弃——
+                # 取消方已按取消检查点前的部分计数结算，此处为收敛期间的残余。
+                _LOG.warning(
+                    "并发终结后计数无法结算（终态早退，差额未归账）: run=%s "
+                    "model_steps=%s tool_rounds=%s interaction_rounds=%s question_count=%s",
+                    run_id, counters.model_steps, counters.tool_rounds,
+                    counters.interaction_rounds, counters.question_count)
             persist_visible_output(transcript=self._transcript_repo, events=self._deps.require("event_store"),
                 run=run, status=run.status, content=content)
             if run.status is RunStatus.FAILED and failure_notice:
@@ -459,9 +470,6 @@ class PersistentHeritageHarness:
                     message="回复保存失败，原始执行记录已保留",
                     details={"reason": "output_persistence_failed"}, run_id=run_id,
                 )
-                self._projector.emit(run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
-                    payload={"code": error.code.value, "message": error.error.message,
-                             "reason": "output_persistence_failed"})
 
         extra: dict = {}
         if expected_execution_token is not None:
@@ -528,6 +536,12 @@ class PersistentHeritageHarness:
         # 状态推进成功即刷新 Thread 活动时间（WAITING/terminal 全覆盖）。
         self._touch_thread(run.thread_id)
 
+        if status is RunStatus.FAILED and error is not None:
+            # 终态已提交，只有成功推进状态的执行者能发布失败；事件存储按 Run 去重。
+            try:
+                self._projector.emit_error(run_id, run.thread_id, error, pre_loop=pre_loop)
+            except Exception as exc:
+                _LOG.warning("Failure projection deferred run=%s type=%s", run_id, type(exc).__name__)
         if not output_saved and not output_failed:
             persist_visible_output(
                 transcript=self._transcript_repo, events=self._deps.require("event_store"),
@@ -660,18 +674,17 @@ class PersistentHeritageHarness:
                 return True
         return False
 
-    def _planning_has_revision_seed(self, run) -> bool:
-        """Owner-side working-revision presence for initial_run state."""
-        provider = self._planning_snapshot_provider
-        if provider is None:
-            return False
+    def _planning_snapshot(self, run) -> Mapping[str, Any]:
+        """只读取一次工作稿状态和本轮用户输入的规划参照。"""
+        if self._planning_snapshot_provider is None:
+            return {}
         try:
-            snapshot = provider(run.thread_id, run.user_id)
-        except Exception as exc:  # noqa: BLE001 — 展示状态读取失败按未保存处理
+            snapshot = self._planning_snapshot_provider(run.thread_id, run.user_id)
+        except Exception as exc:
             _LOG.warning("planning snapshot unavailable thread=%s type=%s",
                          run.thread_id, type(exc).__name__)
-            return False
-        return bool(isinstance(snapshot, Mapping) and snapshot.get("revision_id"))
+            return {}
+        return snapshot if isinstance(snapshot, Mapping) else {}
 
     def _make_loop(
         self, run: PersistedRun, *, checkpointer: BaseCheckpointSaver,
@@ -719,6 +732,67 @@ class PersistentHeritageHarness:
             actor_user_id=actor_user_id, user_input=user_input,
         )
 
+    async def _crash_thread_counters(
+        self, run_id: str, thread_id: str, loop: "ControlledLoop | None",
+    ) -> "ThreadCounters | None":
+        """异常/取消终结路径的 Thread 计数结算来源（读不到显式记录，不伪装 0）。
+
+        正常路径的计数来自 ``LoopResult``；异常/取消/预检失败路径没有
+        result——本方法从 loop 的 checkpoint 现场安全读取已消耗计数。执行
+        循环未启动（预装配失败）或现场不可读时返回 ``None`` 并记审计日志：
+        该 Run 的消耗无法归账（跨 Thread 上限据此按不可得处理，不伪造 0
+        掩盖漏结算）。WAITING 终结不经此处（挂起→恢复不得重复累加，
+        ``_finalize_run`` 对 WAITING 一律强制 ``counters=None``）。
+        """
+        if loop is None:
+            _LOG.warning(
+                "异常终结无法结算 Thread 计数（执行循环未启动，本 Run 消耗不可归账）: run=%s",
+                run_id)
+            return None
+        try:
+            raw = await loop.crash_counters(run_id=run_id, thread_id=thread_id)
+        except BaseException as exc:  # noqa: BLE001 — 取消/关闭期间读现场不得阻断终结
+            _LOG.warning(
+                "异常终结无法结算 Thread 计数（执行现场读取失败 %s）: run=%s",
+                type(exc).__name__, run_id)
+            return None
+        if not raw:
+            _LOG.warning(
+                "异常终结无法结算 Thread 计数（执行现场不可读，本 Run 消耗不可归账）: run=%s",
+                run_id)
+            return None
+        try:
+            return ThreadCounters(
+                model_steps=int(raw.get("model_steps", 0)),
+                tool_rounds=int(raw.get("tool_rounds", 0)),
+                interaction_rounds=int(raw.get("interaction_count", 0)),
+                question_count=int(raw.get("question_count", 0)))
+        except (TypeError, ValueError) as exc:
+            # 损坏现场携带负值/非法值：显式拒绝整批结算（不伪装 0、不钳制
+            # 掩盖），warning 留痕；计数非法绝不阻断终结。
+            _LOG.warning(
+                "异常终结计数结算被拒绝（现场计数非法，不伪装 0）: run=%s err=%s",
+                run_id, exc)
+            return None
+
+    async def _cancel_counters(self, run: PersistedRun) -> "ThreadCounters | None":
+        """取消路径的计数结算来源：从 checkpoint 现场读已消耗计数。
+
+        WAITING 停放按契约不结算（挂起→恢复不得重复累加），而取消是终态、
+        该 Run 不会再恢复——此刻不结算即永久丢失停放前已消耗的步数。
+        跨实例执行中取消读到的是取消检查点前的部分计数；原执行循环收敛后
+        经 ``_finalize_run`` 终态早退显式记录未能归账的差额（不会双结算）。
+        checkpoint/loop 不可用时返回 None（显式记录），不阻断取消。
+        """
+        try:
+            loop = self._make_loop(run, checkpointer=await self._runtime_checkpointer())
+        except Exception as exc:  # noqa: BLE001 — 取消不得因计数读取失败而阻断
+            _LOG.warning(
+                "取消路径无法结算 Thread 计数（计数读取器构建失败 %s）: run=%s",
+                type(exc).__name__, run.run_id)
+            return None
+        return await self._crash_thread_counters(run.run_id, run.thread_id, loop)
+
     async def _execute_loop(
         self, run_id: str, user_input: str, *, execution_token: str | None,
         execution_context: Any | None = None,
@@ -730,8 +804,8 @@ class PersistentHeritageHarness:
     ) -> None:
         run = self._load_run(run_id)
         execution_context = {**dict(execution_context or {}), "_run_execution_token": execution_token}
-        # 循环启动前的异常无法由循环发送终止事件。入口负责补发，让订阅方结束等待。
-        loop_started = False
+        # 异常路径的计数结算来源（None=循环未启动，消耗不可归账）。
+        loop: ControlledLoop | None = None
         try:
             # UI 报告动作由服务端在首个模型步之前直接建操作——
             # 不靠前端注入"保存"文字，也不靠模型迟到激活。运行时只调用
@@ -756,25 +830,8 @@ class PersistentHeritageHarness:
                     rebind(run_id=run_id, thread_id=run.thread_id,
                            actor_user_id=run.user_id, execution_token=execution_token)
             recovery = self._recovery_store.load(run.thread_id) if resume_answer is None and not (restore_tool_round or restore_execution) else None
-            try:
-                context, allowed_tools, knowledge_evidence = (
-                    await self._prepare_binding(
-                        thread_id=run.thread_id,
-                        actor_user_id=run.user_id,
-                        user_input=user_input,
-                    )
-                )
-            except HarnessRuntimeError as exc:
-                # 循环启动前的失败（组装/检索/工具解析）同样
-                # 投影 error 终止帧——此前该阶段失败零帧，SSE 消费者只能
-                # 永远等待。循环内失败由 loop 自身投影（不重复补帧）。
-                self._projector.emit(
-                    run_id=run_id, thread_id=run.thread_id,
-                    type=EventType.ERROR,
-                    payload={"code": exc.code.value,
-                             "message": exc.error.message},
-                )
-                raise
+            context, allowed_tools, knowledge_evidence = await self._prepare_binding(
+                thread_id=run.thread_id, actor_user_id=run.user_id, user_input=user_input)
             # 组装全部成功后投影来源引用（evidence 为空不投影；
             # emit 失败沿既有异常路径 FAILED，不吞）。
             emit_sources_event(
@@ -783,12 +840,13 @@ class PersistentHeritageHarness:
                 thread_id=run.thread_id,
                 evidence=knowledge_evidence,
             )
-            planning_has_revision = self._planning_has_revision_seed(run)
+            snapshot = self._planning_snapshot(run)
+            planning_has_revision = bool(snapshot.get("revision_id"))
+            execution_context["_time_anchor"] = snapshot.get("time_anchor")
             loop = self._make_loop(
                 run, checkpointer=await self._runtime_checkpointer(),
                 execution_context=execution_context,
             )
-            loop_started = True
             result = await loop.run(
                 run_id=run_id,
                 thread_id=run.thread_id,
@@ -823,6 +881,8 @@ class PersistentHeritageHarness:
             )
         except (asyncio.CancelledError, NodeCancelledError):
             # NodeCancelledError：langgraph 1.2 对节点内 CancelledError 的包装。
+            # 异常终结同样结算 Thread 计数（从 checkpoint 现场读，读不到显式
+            # 记录）——否则反复异常终结的 Run 可绕过跨 Thread 累计上限。
             self._finalize_run(
                 run_id, RunStatus.CANCELLED, expected_execution_token=execution_token,
                 error=HarnessRuntimeError.from_error(
@@ -830,37 +890,13 @@ class PersistentHeritageHarness:
                     message="Run 已被取消（cooperative）",
                     run_id=run_id,
                 ),
+                counters=await self._crash_thread_counters(run_id, run.thread_id, loop),
             )
-        except HarnessRuntimeError as exc:
-            if not loop_started:
-                self._projector.emit(
-                    run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
-                    payload={"code": exc.code.value,
-                             "message": exc.error.message,
-                             "reason": "pre_loop_failure"})
-            self._finalize_run(run_id, RunStatus.FAILED, error=exc, expected_execution_token=execution_token)
-        except Exception as exc:  # noqa: BLE001 — 兜底归一化，不产生未处理 Task 异常
-            import logging as _logging
-            import traceback as _traceback
-            # 只记类型与栈帧：异常消息可能含用户正文片段。
-            _logging.getLogger("Agent.runtime.execution.harness").error(
-                "run execution crashed run_id=%s: %s\n%s", run_id,
-                type(exc).__name__,
-                "".join(_traceback.format_tb(exc.__traceback__))[-2000:])
-            error = HarnessRuntimeError.from_error(
-                code=ErrorCode.TOOL_ERROR,
-                message=f"Run 执行异常: {type(exc).__name__}: {exc}",
-                run_id=run_id,
-            )
-            if not loop_started:
-                self._projector.emit(
-                    run_id=run_id, thread_id=run.thread_id, type=EventType.ERROR,
-                    payload={"code": error.code.value,
-                             "message": error.error.message,
-                             "reason": "pre_loop_failure"})
+        except Exception as exc:
             self._finalize_run(
                 run_id, RunStatus.FAILED, expected_execution_token=execution_token,
-                error=error,
+                error=run_failure(exc, run_id), pre_loop=loop is None,
+                counters=await self._crash_thread_counters(run_id, run.thread_id, loop),
             )
         finally:
             # 执行租约释放（持有者唯一释放点）：task 生命周期的全部出口
@@ -1118,7 +1154,7 @@ class PersistentHeritageHarness:
             self._execute_loop(
                 run_id, command.user_input,
                 execution_token=execution_token,
-                execution_context=command.execution_context,
+                execution_context={**dict(command.execution_context or {}), "_evidence_at": now},
             ),
         )
         return RunHandle(
@@ -1133,16 +1169,6 @@ class PersistentHeritageHarness:
         校验由 HTTP 层按既有 Thread 边界执行，本方法不做归属判定。
         """
         return self._run_store.latest_active_by_thread(thread_id)
-
-    def _emit_terminal_error(
-        self, run_id: str, thread_id: str, exc: HarnessRuntimeError,
-    ) -> None:
-        """取消/失败的统一终止帧（与 loop except 路径同 payload 形态）。"""
-        self._projector.emit(
-            run_id=run_id, thread_id=thread_id,
-            type=EventType.ERROR,
-            payload={"code": exc.code.value, "message": exc.error.message},
-        )
 
     async def get_run(self, run_id: str) -> RunSnapshot:
         """读取 Run 快照（经持久化 owner；进程重建后仍可读）。"""
@@ -1161,12 +1187,35 @@ class PersistentHeritageHarness:
     def is_thread_active(self, thread_id: str) -> bool:
         return self._thread_active(thread_id)
 
-    def _repair_completion_if_active(self, run) -> bool:
-        """Return False when revocation won; never repair a deleted Thread."""
-        if not self._thread_active(run.thread_id):
+    def _repair_completion_if_active(self, run, *, known_active=None) -> bool:
+        """Return False when revocation won; never repair a deleted Thread.
+
+        ``known_active``：调用方刚经线程池核实过的 Thread active 事实——
+        传入即复用，不再在事件循环上同步查库（轮询路径每 50ms 到达此处；
+        缺省 None 保持原行为，供非流式调用方使用）。except 路径的二次
+        核对保留：它只在补发投影失败（罕见）时运行，且语义正是"失败后
+        重新核对撤销是否获胜"，不得复用旧值。
+        """
+        if known_active is None:
+            known_active = self._thread_active(run.thread_id)
+        if not known_active:
             return False
         try:
-            reconcile_completion(self._projector, run)
+            if run.status is RunStatus.FAILED:
+                # 跨进程订阅可能恰好落在终态提交和投影之间。已有帧原样复用，
+                # 缺失时只从状态取错误码，避免历史异常文本再次进入事件流。
+                try:
+                    code = ErrorCode(run.error_code)
+                except ValueError:
+                    code = ErrorCode.TOOL_ERROR
+                self._projector.emit_error(run.run_id, run.thread_id, HarnessRuntimeError.from_error(
+                    code=code, message="本轮执行失败，请检查已保存的结果后重试。"))
+            elif run.status is RunStatus.CANCELLED and run.execution_token is None:
+                # 跨实例取消后，原执行者可能在下一次取消检查前异常退出。
+                self._projector.emit_error(run.run_id, run.thread_id, HarnessRuntimeError.from_error(
+                    code=ErrorCode.RUN_CANCELLED, message="Run 已被取消"))
+            else:
+                reconcile_completion(self._projector, run)
         except HarnessRuntimeError:
             if not self._thread_active(run.thread_id):
                 return False
@@ -1192,30 +1241,39 @@ class PersistentHeritageHarness:
           显式 recover，不自动续跑）；live tail 轮询频率由 ``stream_events``
           的 ``poll_interval`` 参数决定（默认 0.05s）。
         """
-        run = self._load_run(run_id)
-        if not self._repair_completion_if_active(run):
+        # 轮询路径的 Run/Thread 读取都是同步 MySQL 调用：一律经
+        # ``asyncio.to_thread`` 下放线程池，避免每 50ms 轮询把事件循环
+        # 阻塞在 DB 上（连接池线程安全；游标/撤销边界语义不变）。
+        # Thread active 核对（含补发回执的入口核对）共用同一次下放结果，
+        # 不再在事件循环上二次同步查库。
+        run = await asyncio.to_thread(self._load_run, run_id)
+        thread_active = await asyncio.to_thread(self._thread_active, run.thread_id)
+        if not self._repair_completion_if_active(run, known_active=thread_active):
             return
         cursor = after_event_id
         for event in self._projector.list_after(run_id, cursor):
-            if not self._thread_active(run.thread_id):
+            if not await asyncio.to_thread(self._thread_active, run.thread_id):
                 return
             yield event
             cursor = event.event_id
         while True:
             try:
-                run = self._load_run(run_id)
+                run = await asyncio.to_thread(self._load_run, run_id)
             except HarnessRuntimeError:
                 return  # Run 不可达：终止流
-            if not self._thread_active(run.thread_id):
+            thread_active = await asyncio.to_thread(self._thread_active, run.thread_id)
+            if not thread_active:
                 return
-            if not self._repair_completion_if_active(run):
+            if not self._repair_completion_if_active(run, known_active=thread_active):
                 return
             for event in self._projector.list_after(run_id, cursor):
-                if not self._thread_active(run.thread_id):
+                if not await asyncio.to_thread(self._thread_active, run.thread_id):
                     return
                 yield event
                 cursor = event.event_id
-            if run.status in _TERMINAL_STATUSES:
+            # 外部取消先提交业务状态。持租约的执行者可能还有工具结果需要投影。
+            if run.status in _TERMINAL_STATUSES and not (
+                    run.status is RunStatus.CANCELLED and run.execution_token is not None):
                 return
             await asyncio.sleep(poll_interval)
 
@@ -1352,6 +1410,7 @@ class PersistentHeritageHarness:
         # 准入已成功（Run 已转 RUNNING 且持有新执行租约）：此时才允许把答案
         # 落规划草稿；恢复循环尚未启动，保证答案/转录/草稿先于模型消费一致。
         execution_context = dict(command.execution_context)
+        execution_context["_evidence_at"] = utc_now().isoformat()
         callback = getattr(command, "after_admission", None)
         if callable(callback):
             try:
@@ -1556,6 +1615,12 @@ class PersistentHeritageHarness:
                     message="Run 已被取消",
                     run_id=run_id,
                 )
+                # 直接推进终态的取消不经过 _execute_loop 结算：计数从
+                # checkpoint 现场读（读不到显式记录，不阻断取消）。
+                # 无计数能力的 store 不启用跨 Thread 上限（同 _finalize_run）。
+                cancel_counters = (
+                    await self._cancel_counters(run)
+                    if self._store_supports_counters else None)
                 if current.status is RunStatus.WAITING_FOR_USER:
                     # task 在 await 期间恰好完成“停放 WAITING”的 _finalize_run：
                     # 它已进 _finalized 且把 pending_interaction 落库，不能再
@@ -1573,17 +1638,19 @@ class PersistentHeritageHarness:
                                 pending_interaction=None,
                                 error_code=ErrorCode.RUN_CANCELLED.value,
                                 error_message="Run 已被取消",
+                                counters=cancel_counters,
                             )
                             transitioned = True
                             break
                         except HarnessRuntimeError:
                             continue
                     if transitioned:
-                        self._emit_terminal_error(run_id, current.thread_id, cancel_error)
+                        self._projector.emit_error(run_id, current.thread_id, cancel_error)
                 else:
-                    self._emit_terminal_error(run_id, current.thread_id, cancel_error)
+                    self._projector.emit_error(run_id, current.thread_id, cancel_error)
                     self._finalize_run(
                         run_id, RunStatus.CANCELLED, error=cancel_error,
+                        counters=cancel_counters,
                     )
         else:
             # 非本地执行（跨实例执行中/停放 waiting/重启后孤儿）：直接经
@@ -1592,6 +1659,13 @@ class PersistentHeritageHarness:
             # expected 可能与本分支装载后的现状漂移（如原实例并发把 Run
             # 停放为 waiting），按现状重读后有界重试；terminal 幂等收敛。
             last_error: HarnessRuntimeError | None = None
+            # 直接推进终态的取消不经过 _execute_loop 结算：计数从 checkpoint
+            # 现场读（停放 waiting 的已消耗步数不结算即永久丢失；读不到
+            # 显式记录，不阻断取消）。无计数能力的 store 不启用跨 Thread
+            # 上限（同 _finalize_run）。
+            cancel_counters = (
+                await self._cancel_counters(run)
+                if self._store_supports_counters else None)
             for _ in range(3):
                 current = self._load_run(run_id)
                 if current.status in _TERMINAL_STATUSES:
@@ -1603,16 +1677,15 @@ class PersistentHeritageHarness:
                         pending_interaction=None,
                         error_code=ErrorCode.RUN_CANCELLED.value,
                         error_message="Run 已被取消",
+                        counters=cancel_counters,
                     )
-                    # 终止帧：停放 waiting 取消此前只落状态不投影
-                    # 事件——SSE 消费者收不到任何终止帧。停放无原执行循环，
-                    # 补投影是唯一终止帧来源。跨实例执行中（running）取消
-                    # 不在此补投影：原执行循环在最近取消检查点回读 owner
-                    # 感知后必经 loop except 投影终止帧，先补会造成双帧且
-                    # 乱序（早于工具结果帧）；重启孤儿由部署方孤儿终态
-                    # 策略显式收敛。
+                    # 终止帧：停放 waiting 的取消也必须投影终止事件，否则
+                    # SSE 消费者收不到终止帧；停放无执行中的循环，此处投影
+                    # 是唯一终止帧来源。跨实例执行中（running）取消不在此
+                    # 投影：执行循环在取消检查点感知后投影。若执行者先异常退出，
+                    # 释放租约后由订阅入口补齐，避免终止帧早于工具结果。
                     if current.status is RunStatus.WAITING_FOR_USER:
-                        self._emit_terminal_error(
+                        self._projector.emit_error(
                             run_id, current.thread_id,
                             HarnessRuntimeError.from_error(
                                 code=ErrorCode.RUN_CANCELLED,
