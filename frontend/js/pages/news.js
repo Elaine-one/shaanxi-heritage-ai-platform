@@ -1,6 +1,20 @@
 const escapeHtml = (value) => Sanitizer.escapeText(value);
 const safeExternalUrl = (value) => Sanitizer.sanitizeExternalURL(value);
 
+// 列表可借用关联项目封面。正文只展示资讯本身的照片及署名。
+function newsArtwork(news, slot) {
+    const cover = Sanitizer.sanitizeMediaURL(news.image_url);
+    const project = !cover && news.illustration;
+    const image = cover || (project && Sanitizer.sanitizeMediaURL(project.url));
+    if (!image && slot === 'card') return '';
+    const fallback = slot === 'card' ? '' : `/static/images/news/${slot}-placeholder.jpg`;
+    const caption = image && project
+        ? `<span class="news-illustration">配图 · ${escapeHtml(project.project)}</span>` : '';
+    const markup = `<img src="${image || fallback}" alt="" ${slot === 'hero' ? 'class="hero-image"' : 'loading="lazy"'}
+        data-fallback="${fallback}">${caption}`;
+    return slot === 'card' ? `<div class="news-card-image">${markup}</div>` : markup;
+}
+
 class NewsPage {
     constructor() {
         this.currentPage = 1;
@@ -13,7 +27,8 @@ class NewsPage {
         this.activeDetailId = null;
         this.modalShowTimer = null;
         this.modalCloseTimer = null;
-        this.currentCategory = '';
+        this.listVersion = 0;
+        this.listFailed = false;
         this.heroIndex = 0;
         this.heroData = [];
         this.featuredData = [];
@@ -33,8 +48,8 @@ class NewsPage {
         this.loadHeroNews();
         this.loadFeaturedNews();
         this.loadNews();
-        this.loadFilterOptions();
-        this.initScrollAnimations();
+        const id = Number(new URLSearchParams(location.search).get('id'));
+        if (Number.isSafeInteger(id) && id > 0) this.showNewsDetail({ id });
     }
     
     bindEvents() {
@@ -58,12 +73,17 @@ class NewsPage {
             this.loadMore();
         });
         
-        document.querySelectorAll('.category-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                this.handleCategoryClick(e);
-            });
-        });
-        
+        const search = document.getElementById('newsSearch');
+        search.onsubmit = event => {
+            event.preventDefault();
+            this.currentFilters.search = search.elements.search.value.trim();
+            this.resetAndLoad();
+        };
+        search.onreset = () => {
+            this.currentFilters.search = '';
+            this.resetAndLoad();
+        };
+
         document.querySelector('.hero-prev').addEventListener('click', () => {
             this.prevHero();
         });
@@ -71,24 +91,13 @@ class NewsPage {
         document.querySelector('.hero-next').addEventListener('click', () => {
             this.nextHero();
         });
-        
-        document.querySelectorAll('.hero-indicator').forEach(indicator => {
-            indicator.addEventListener('click', (e) => {
-                const index = parseInt(e.target.dataset.index);
-                this.goToHero(index);
-            });
+        document.getElementById('heroCarousel').addEventListener('click', event => {
+            const link = event.target.closest('.hero-btn');
+            if (!link) return;
+            event.preventDefault();
+            const news = this.heroData.find(item => item.id === Number(link.dataset.newsId));
+            if (news) this.showNewsDetail(news);
         });
-    }
-    
-    handleCategoryClick(e) {
-        const btn = e.currentTarget;
-        const category = btn.dataset.category;
-        
-        document.querySelectorAll('.category-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        
-        this.currentCategory = category;
-        this.resetAndLoad();
     }
     
     async loadHeroNews() {
@@ -96,7 +105,8 @@ class NewsPage {
             const response = await fetch('/api/news/?page=1&page_size=5&ordering=-view_count', { cache: 'no-store' });
             const data = await response.json();
             
-            const heroResults = Array.isArray(data.results) ? data.results : [];
+            if (!response.ok || !Array.isArray(data?.results)) throw new Error('头条资讯不可用');
+            const heroResults = data.results;
             if (heroResults.length > 0) {
                 this.heroData = heroResults.map(news => this.applyKnownViewCount(news));
                 this.renderHero();
@@ -109,6 +119,7 @@ class NewsPage {
             }
         } catch (error) {
             console.error('加载头条资讯失败:', error);
+            document.getElementById('heroCarousel').innerHTML = '<div class="hero-empty" role="status">头条资讯暂时无法加载</div>';
         }
     }
     
@@ -119,11 +130,11 @@ class NewsPage {
         const indicators = document.getElementById('heroIndicators');
         
         carousel.innerHTML = this.heroData.map((news, index) => `
-            <div class="hero-slide ${index === 0 ? 'active' : ''}" data-index="${index}">
-                <img src="${escapeHtml(news.image_url || '/static/images/news/hero-placeholder.jpg')}" alt="${escapeHtml(news.title)}" class="hero-image" onerror="this.src='/static/images/news/hero-placeholder.jpg'">
+            <div class="hero-slide ${index === 0 ? 'active' : ''}" data-index="${index}" ${index ? 'inert' : ''}>
+                ${newsArtwork(news, 'hero')}
                 <div class="hero-overlay"></div>
                 <div class="hero-content">
-                    <span class="hero-badge">${index === 0 ? '<i class="fa-solid fa-fire"></i> 今日头条' : '<i class="fa-solid fa-newspaper"></i> 热门资讯'}</span>
+                    <span class="hero-badge">${escapeHtml(news.source || '非遗资讯')}</span>
                     <h2 class="hero-title">${escapeHtml(news.title)}</h2>
                     <p class="hero-summary">${escapeHtml(news.summary || '点击查看详情...')}</p>
                     <a href="#" class="hero-btn" data-news-id="${news.id}">
@@ -134,25 +145,16 @@ class NewsPage {
             </div>
         `).join('');
         
+        if (this.heroData.length < 2) return;
+        document.querySelectorAll('.hero-nav').forEach(button => { button.hidden = false; });
         indicators.innerHTML = this.heroData.map((_, index) => `
-            <span class="hero-indicator ${index === 0 ? 'active' : ''}" data-index="${index}"></span>
+            <button type="button" aria-label="第 ${index + 1} 条资讯" class="hero-indicator ${index === 0 ? 'active' : ''}" data-index="${index}"></button>
         `).join('');
         
         indicators.querySelectorAll('.hero-indicator').forEach(indicator => {
             indicator.addEventListener('click', (e) => {
                 const index = parseInt(e.target.dataset.index);
                 this.goToHero(index);
-            });
-        });
-        
-        carousel.querySelectorAll('.hero-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                const newsId = parseInt(e.currentTarget.dataset.newsId);
-                const news = this.heroData.find(n => n.id === newsId);
-                if (news) {
-                    this.showNewsDetail(news);
-                }
             });
         });
         
@@ -165,7 +167,7 @@ class NewsPage {
         }
         
         this.heroTimer = setInterval(() => {
-            this.nextHero();
+            if (!document.querySelector('.hero-section:focus-within')) this.nextHero();
         }, 5000);
     }
     
@@ -190,6 +192,7 @@ class NewsPage {
         
         slides.forEach((slide, index) => {
             slide.classList.toggle('active', index === this.heroIndex);
+            slide.inert = index !== this.heroIndex;
         });
         
         indicators.forEach((indicator, index) => {
@@ -207,14 +210,11 @@ class NewsPage {
             if (data.results && data.results.length > 0) {
                 this.renderFeatured(data.results);
             } else {
-                const fallbackResponse = await fetch('/api/news/?page=1&page_size=3&ordering=-view_count', { cache: 'no-store' });
-                const fallbackData = await fallbackResponse.json();
-                if (fallbackData.results && fallbackData.results.length > 0) {
-                    this.renderFeatured(fallbackData.results);
-                }
+                document.querySelector('.featured-section').hidden = true;
             }
         } catch (error) {
             console.error('加载精选资讯失败:', error);
+            document.querySelector('.featured-section').hidden = true;
         }
     }
     
@@ -230,7 +230,7 @@ class NewsPage {
             return `
                 <div class="featured-card" data-id="${news.id}">
                     <div class="featured-card-image">
-                        <img src="${escapeHtml(news.image_url || '/static/images/news/featured-placeholder.jpg')}" alt="${escapeHtml(news.title)}" onerror="this.src='/static/images/news/featured-placeholder.jpg'">
+                        ${newsArtwork(news, 'featured')}
                         <span class="featured-card-category ${category}">${this.getCategoryLabel(category)}</span>
                     </div>
                     <div class="featured-card-content">
@@ -257,12 +257,7 @@ class NewsPage {
     }
     
     getNewsCategory(news) {
-        const tags = news.tags ? news.tags.toLowerCase() : '';
-        if (tags.includes('技艺') || tags.includes('工艺')) return 'craft';
-        if (tags.includes('民俗') || tags.includes('活动')) return 'folk';
-        if (tags.includes('传承') || tags.includes('故事')) return 'story';
-        if (tags.includes('政策') || tags.includes('法规')) return 'policy';
-        return 'craft';
+        return ['craft', 'folk', 'story', 'policy'].includes(news.category) ? news.category : 'news';
     }
     
     getCategoryLabel(category) {
@@ -278,20 +273,16 @@ class NewsPage {
     resetAndLoad() {
         this.currentPage = 1;
         this.hasMore = true;
-        const grid = document.getElementById('newsGrid');
-        grid.style.opacity = '0';
-        
-        setTimeout(() => {
-            grid.innerHTML = '';
-            grid.style.transition = 'opacity 0.5s ease';
-            grid.style.opacity = '1';
-            this.loadNews();
-        }, 300);
+        this.listVersion++;
+        this.isLoading = false;
+        this.loadNews();
     }
     
     async loadNews() {
         if (this.isLoading || !this.hasMore) return;
         
+        const version = this.listVersion;
+        this.listFailed = false;
         this.isLoading = true;
         this.showLoading();
         
@@ -302,9 +293,6 @@ class NewsPage {
                 ...this.currentFilters
             });
             
-            if (this.currentCategory) {
-                params.set('category', this.currentCategory);
-            }
             
             for (const [key, value] of [...params.entries()]) {
                 if (!value) {
@@ -315,24 +303,26 @@ class NewsPage {
             const response = await fetch(`/api/news/?${params}`, { cache: 'no-store' });
             const data = await response.json();
             
-            if (data.results) {
-                await this.renderNews(data.results);
-                this.hasMore = !!data.next;
-                this.updateLoadMoreButton();
-            } else {
+            if (version !== this.listVersion) return;
+            if (response.ok === false || !Array.isArray(data?.results)) {
                 this.showError('加载资讯失败');
+                return;
             }
+            this.renderNews(data.results);
+            this.hasMore = !!data.next;
+            this.updateLoadMoreButton();
         } catch (error) {
+            if (version !== this.listVersion) return;
             console.error('加载资讯失败:', error);
             this.showError('网络错误，请稍后重试');
         } finally {
-            this.isLoading = false;
-            this.hideLoading();
+            if (version === this.listVersion) {
+                this.isLoading = false;
+                this.hideLoading();
+            }
         }
     }
     
-    async loadFilterOptions() {
-    }
     
     renderNews(newsList) {
         const newsGrid = document.getElementById('newsGrid');
@@ -342,28 +332,17 @@ class NewsPage {
             return;
         }
         
+        // 一次替换整页，加载更多只追加，避免中间加载行改变列表高度。
         const fragment = document.createDocumentFragment();
-        
-        for (let i = 0; i < newsList.length; i++) {
-            const news = newsList[i];
-            const card = this.createNewsCard(news, i);
-            fragment.appendChild(card);
-        }
-        
-        newsGrid.appendChild(fragment);
-        
-        setTimeout(() => {
-            this.observeCards();
-        }, 100);
+        for (const row of newsList) fragment.appendChild(this.createNewsCard(row));
+        if (this.currentPage === 1) newsGrid.replaceChildren(fragment);
+        else newsGrid.appendChild(fragment);
     }
-    
-    createNewsCard(news, index) {
+
+    createNewsCard(news) {
         this.applyKnownViewCount(news);
         const card = document.createElement('div');
         card.className = 'news-card';
-        card.style.opacity = '0';
-        card.style.transform = 'translateY(30px)';
-        card.dataset.index = index;
         card.dataset.id = news.id;
         
         const category = this.getNewsCategory(news);
@@ -375,14 +354,9 @@ class NewsPage {
         const tags = news.tags ? news.tags.split(',').map(tag => tag.trim()).filter(tag => tag) : [];
         
         card.innerHTML = `
-            <div class="news-card-image ${!news.image_url ? 'no-image' : ''}">
-                ${news.image_url ? 
-                    `<img src="${escapeHtml(news.image_url)}" alt="${escapeHtml(news.title)}" onerror="this.parentElement.className='news-card-image no-image'; this.style.display='none';">` :
-                    '<i class="fas fa-newspaper"></i>'
-                }
-                <span class="news-card-category ${category}">${this.getCategoryLabel(category)}</span>
-            </div>
+            ${newsArtwork(news, 'card')}
             <div class="news-card-content">
+                <div class="news-card-source">${escapeHtml(news.source || this.getCategoryLabel(category))}</div>
                 <h3 class="news-card-title">${escapeHtml(news.title)}</h3>
                 <p class="news-card-summary">${escapeHtml(news.summary || '暂无摘要')}</p>
                 ${tags.length > 0 ? `
@@ -400,49 +374,6 @@ class NewsPage {
         return card;
     }
     
-    initScrollAnimations() {
-        if ('IntersectionObserver' in window) {
-            this.observer = new IntersectionObserver((entries) => {
-                entries.forEach(entry => {
-                    if (entry.isIntersecting) {
-                        const card = entry.target;
-                        const index = parseInt(card.dataset.index) || 0;
-                        
-                        setTimeout(() => {
-                            card.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                            card.style.opacity = '1';
-                            card.style.transform = 'translateY(0)';
-                        }, index * 80);
-                        
-                        this.observer.unobserve(card);
-                    }
-                });
-            }, {
-                threshold: 0.1,
-                rootMargin: '0px 0px -50px 0px'
-            });
-        }
-    }
-    
-    observeCards() {
-        if (this.observer) {
-            const cards = document.querySelectorAll('.news-card:not(.observed)');
-            cards.forEach(card => {
-                card.classList.add('observed');
-                this.observer.observe(card);
-            });
-        } else {
-            const cards = document.querySelectorAll('.news-card');
-            cards.forEach((card, index) => {
-                setTimeout(() => {
-                    card.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                    card.style.opacity = '1';
-                    card.style.transform = 'translateY(0)';
-                }, index * 80);
-            });
-        }
-    }
-    
     applyKnownViewCount(news) {
         const count = Math.max(news.view_count || 0, this.viewCounts.get(news.id) || 0);
         news.view_count = count;
@@ -452,6 +383,9 @@ class NewsPage {
 
     syncViewCount(news) {
         this.applyKnownViewCount(news);
+        if (this.activeDetailId === news.id) {
+            document.getElementById('modalViews').textContent = news.view_count;
+        }
         [...this.heroData, ...this.featuredData].forEach(entry => {
             if (entry.id === news.id) entry.view_count = news.view_count;
         });
@@ -485,7 +419,6 @@ class NewsPage {
                     this.syncViewCount(updated);
                 }
             });
-            news.view_count = updated.view_count;
             // 已关闭或切换的请求仍同步计数，但不能重新打开或覆盖弹窗。
             if (version !== this.detailVersion) return;
             this.populateModal(updated);
@@ -518,18 +451,36 @@ class NewsPage {
             modalTitle.style.transform = 'translateY(0)';
         }, 200);
         
-        document.getElementById('modalAuthor').textContent = news.author || '未知';
+        const author = document.getElementById('modalAuthor');
+        author.textContent = news.author || (news.original_publisher && news.original_publisher !== news.source ? '原发单位　' + news.original_publisher : '');
+        author.parentElement.hidden = !author.textContent;
+        const related = document.getElementById('relatedProjects');
+        related.hidden = !news.related_projects?.length;
+        related.innerHTML = related.hidden ? '' : '<h3>相关非遗项目</h3>' +
+            news.related_projects.map(project =>
+                `<a href="heritage-detail.html?id=${encodeURIComponent(project.id)}">${escapeHtml(project.name)}</a>`
+            ).join('');
         document.getElementById('modalDate').textContent = news.publish_date_formatted || new Date(news.publish_date).toLocaleDateString('zh-CN');
         document.getElementById('modalSource').textContent = news.source || '未知来源';
         document.getElementById('modalViews').textContent = news.view_count || 0;
         
         const imageContainer = document.getElementById('modalImageContainer');
         const image = document.getElementById('modalImage');
+        const caption = document.getElementById('modalImageCredit');
+        const credit = news.cover_credit || {};
+        const source = safeExternalUrl(credit.source_url);
+        caption.innerHTML = [
+            escapeHtml(credit.credit_line || credit.creator),
+            source && `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer">图片出处</a>`,
+            escapeHtml(credit.modification)
+        ].filter(Boolean).join(' · ');
+        caption.hidden = !caption.innerHTML;
         if (news.image_url) {
             image.src = news.image_url;
             image.alt = news.title;
             imageContainer.style.display = 'block';
         } else {
+            image.removeAttribute('src');
             imageContainer.style.display = 'none';
         }
         
@@ -593,8 +544,9 @@ class NewsPage {
     }
 
     loadMore() {
-        this.currentPage++;
-        this.loadNews();
+        if (this.isLoading || !this.hasMore) return;
+        if (!this.listFailed) this.currentPage++;
+        return this.loadNews();
     }
     
     updateLoadMoreButton() {
@@ -608,34 +560,26 @@ class NewsPage {
     }
     
     showLoading() {
-        const newsGrid = document.getElementById('newsGrid');
-        if (this.currentPage === 1) {
-            newsGrid.innerHTML = `
-                <div class="loading loading-state" style="grid-column: 1 / -1;">
-                    <i class="fas fa-spinner"></i>
-                    <p>加载中...</p>
-                </div>
-            `;
+        const grid = document.getElementById('newsGrid');
+        grid.setAttribute('aria-busy', 'true');
+        if (!grid.childElementCount) {
+            grid.innerHTML = '<div class="loading" role="status" style="grid-column: 1 / -1;">加载中…</div>';
         }
-        
         const loadMoreBtn = document.getElementById('loadMoreBtn');
         loadMoreBtn.disabled = true;
         loadMoreBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 加载中...';
     }
     
     hideLoading() {
-        const loadingElement = document.querySelector('.loading-state');
-        if (loadingElement) {
-            loadingElement.style.transition = 'opacity 0.3s ease';
-            loadingElement.style.opacity = '0';
-            setTimeout(() => {
-                loadingElement.remove();
-            }, 300);
-        }
-        
+        document.getElementById('newsGrid').removeAttribute('aria-busy');
         const loadMoreBtn = document.getElementById('loadMoreBtn');
         loadMoreBtn.disabled = false;
-        loadMoreBtn.innerHTML = '<i class="fas fa-plus"></i> 加载更多';
+        if (this.listFailed) {
+            loadMoreBtn.style.display = 'inline-flex';
+            loadMoreBtn.textContent = '加载失败，点击重试';
+        } else {
+            loadMoreBtn.innerHTML = '<i class="fas fa-plus"></i> 加载更多';
+        }
     }
     
     showEmptyState() {
@@ -644,7 +588,7 @@ class NewsPage {
             <div class="empty-state" style="grid-column: 1 / -1;">
                 <i class="fas fa-newspaper"></i>
                 <h3>暂无资讯</h3>
-                <p>当前分类下没有找到相关资讯</p>
+                <p>未找到符合搜索条件的资讯</p>
             </div>
         `;
         
@@ -652,6 +596,7 @@ class NewsPage {
     }
     
     showError(message) {
+        this.listFailed = true;
         const newsGrid = document.getElementById('newsGrid');
         if (this.currentPage === 1) {
             newsGrid.innerHTML = `
@@ -667,6 +612,20 @@ class NewsPage {
 
 let newsPage;
 document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('error', event => {
+        const image = event.target;
+        if (!image.matches?.('img[data-fallback]')) return;
+        const caption = image.nextElementSibling;
+        if (caption?.matches('.news-illustration')) caption.remove();
+        const fallback = image.dataset.fallback;
+        if (fallback && image.getAttribute('src') !== fallback) {
+            image.src = fallback;
+        } else if (image.parentElement.classList.contains('news-card-image')) {
+            image.parentElement.hidden = true;
+        } else {
+            image.hidden = true;
+        }
+    }, true);
     newsPage = new NewsPage();
 });
 

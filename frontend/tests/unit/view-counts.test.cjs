@@ -89,6 +89,39 @@ test('policy: issuing-authority dropdown sends the authority parameter accepted 
     assert.equal(query.has('issuing_authority'),false);
 });
 
+test('news: only the visible headline can receive keyboard focus', async () => {
+    const env = setup('news');
+    const carousel = {}, indicators = { querySelectorAll: () => [] };
+    env.context.document.getElementById = id => id === 'heroCarousel' ? carousel : indicators;
+    const slides = Array.from({ length: 2 }, () => ({ classList: { toggle() {} } }));
+    env.context.document.querySelectorAll = selector => selector === '.hero-slide' ? slides : [];
+    env.page.startHeroAutoPlay = () => {};
+    env.context.respond = () => ({ ok: true, json: async () => ({ results: [{ id: 1 }, { id: 2 }] }) });
+    await env.page.loadHeroNews();
+    assert.match(carousel.innerHTML, /data-index="1" inert/);
+    assert.doesNotMatch(carousel.innerHTML, /data-index="0" inert/);
+    env.page.nextHero();
+    assert.deepEqual(slides.map(slide => slide.inert), [true, false]);
+    env.page.prevHero();
+    assert.deepEqual(slides.map(slide => slide.inert), [false, true]);
+});
+
+test('news: cover credits show only the current public attribution and safe links', () => {
+    const env = setup('news');
+    const fields = {};
+    env.context.document.getElementById = id => fields[id] ||= { style: {}, parentElement: {}, removeAttribute() {} };
+    delete env.page.populateModal;
+    env.page.populateModal({
+        image_url: '/media/cover.jpg',
+        cover_credit: { creator: '<某报>', source_url: 'https://example.org/photo', modification: '已裁剪', changes: '审核记录' },
+    });
+    assert.match(fields.modalImageCredit.innerHTML, /&lt;某报&gt;.*href="https:\/\/example.org\/photo".*已裁剪/);
+    assert.doesNotMatch(fields.modalImageCredit.innerHTML, /审核记录/);
+    env.page.populateModal({ image_url: '/media/b.jpg', cover_credit: { source_url: 'javascript:void(0)' } });
+    assert.equal(fields.modalImageCredit.hidden, true);
+    assert.equal(fields.modalImageCredit.innerHTML, '');
+});
+
 for (const kind of ['news', 'policy']) {
     test(`${kind}: pending double-click issues one uncached request`, async () => {
         const env = setup(kind);

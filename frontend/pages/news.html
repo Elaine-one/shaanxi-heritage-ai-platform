@@ -8,7 +8,7 @@
     <title>非遗资讯 - 陕西非物质文化遗产展示平台</title>
     <link rel="shortcut icon" href="../static/common/favicon.ico">
     <link rel="stylesheet" href="../css/base/common.css?v=20261230-ui">
-    <link rel="stylesheet" href="../css/pages/news.css">
+    <link rel="stylesheet" href="../css/pages/news.css?v=20261230-carousel">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body>
@@ -49,19 +49,17 @@
             </div>
         </section>
 
-        <section class="hero-section" aria-label="精选头条">
+        <section class="hero-section" aria-label="非遗资讯">
             <div class="hero-carousel" id="heroCarousel">
                 <div class="hero-empty" role="status">正在加载资讯…</div>
             </div>
-            <button class="hero-nav hero-prev" aria-label="上一条">
-                <i class="fas fa-chevron-left"></i>
+            <button class="hero-nav hero-prev" aria-label="上一条" hidden>
+                <span aria-hidden="true">‹</span>
             </button>
-            <button class="hero-nav hero-next" aria-label="下一条">
-                <i class="fas fa-chevron-right"></i>
+            <button class="hero-nav hero-next" aria-label="下一条" hidden>
+                <span aria-hidden="true">›</span>
             </button>
-            <div class="hero-indicators" id="heroIndicators">
-                <span class="hero-indicator active" data-index="0"></span>
-            </div>
+            <div class="hero-indicators" id="heroIndicators"></div>
         </section>
 
         <section class="featured-section" aria-label="精选资讯">
@@ -73,30 +71,13 @@
             </div>
         </section>
 
-        <section class="category-nav" aria-label="分类导航">
+        <form id="newsSearch" class="category-nav" role="search">
             <div class="category-nav-container">
-                <button class="category-btn active" data-category="">
-                    <i class="fas fa-th-large"></i>
-                    全部资讯
-                </button>
-                <button class="category-btn" data-category="craft">
-                    <i class="fas fa-hands"></i>
-                    传统技艺
-                </button>
-                <button class="category-btn" data-category="folk">
-                    <i class="fas fa-masks-theater"></i>
-                    民俗活动
-                </button>
-                <button class="category-btn" data-category="story">
-                    <i class="fas fa-book-reader"></i>
-                    传承故事
-                </button>
-                <button class="category-btn" data-category="policy">
-                    <i class="fas fa-landmark"></i>
-                    政策动态
-                </button>
+                <input type="search" name="search" placeholder="搜索资讯标题或内容" aria-label="搜索资讯">
+                <button type="submit" class="category-btn active">搜索</button>
+                <button type="reset" class="category-btn">全部资讯</button>
             </div>
-        </section>
+        </form>
 
         <section class="news-section" aria-label="资讯列表">
             <div class="news-masonry" id="newsGrid">
@@ -128,9 +109,11 @@
                 </div>
                 <div class="news-image" id="modalImageContainer">
                     <img id="modalImage" alt="">
+                    <small id="modalImageCredit" hidden></small>
                 </div>
                 <div class="news-summary" id="modalSummary"></div>
                 <div class="news-content" id="modalContent"></div>
+                <section id="relatedProjects" hidden></section>
                 <div class="news-tags" id="modalTags"></div>
                 <div class="news-actions">
                     <a id="modalSourceLink" href="#" target="_blank" rel="noopener noreferrer" class="source-link">
@@ -177,7 +160,7 @@
     <script src="../lib/vendor/LunarSolarConverter.js" defer></script>
     <script src="../js/utils/date-utils.js" defer></script>
     <script src="../js/core/sanitizer.js" defer></script>
-    <script src="../js/pages/news.js" defer></script>
+    <script src="../js/pages/news.js?v=20261230-carousel" defer></script>
     <script src="/js/shared/notice-copy.js?v=20261219" defer></script>
     <script src="/js/components/knowledge-assistant.js?v=20261225" defer></script>
 </body>
