@@ -7,7 +7,8 @@ import json
 import logging
 
 from Agent.domain.research.freshness import record_freshness
-from Agent.domain.research.usability import route_capability_state
+from Agent.domain.research.usability import (
+    normalize_route_transport_mode, route_capability_state)
 
 __all__ = ["build_research_digest", "record_citation"]
 
@@ -106,9 +107,10 @@ def _query_text(row) -> str:
         origin, destination = query.get("origin"), query.get("destination")
         if (isinstance(origin, str) and origin.strip()
                 and isinstance(destination, str) and destination.strip()):
-            mode = query.get("transport_mode")
+            mode = normalize_route_transport_mode(
+                query.get("transport_mode"), default=None)
             label = {"self_driving": "自驾", "public_transport": "公交"}.get(
-                mode if isinstance(mode, str) else "", "")
+                mode or "", "")
             text = f"{origin.strip()}→{destination.strip()}"
             return f"{text}（{label}）" if label else text
     for fields in _QUERY_FIELDS:

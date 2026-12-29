@@ -304,6 +304,56 @@ class TestReindex:
         # discard_failed_index 是唯一清理路径且此时可用
         service.discard_failed_index(revision.revision_id)
 
+    async def test_reindex_honors_import_allowed_scopes(self):
+        """非默认 scope 白名单的重建必须能传同一白名单。
+
+        revision 元数据不持久化 scope 白名单：与导入/校验/索引同白名单
+        传参 → 重建成功（该清单在默认 public 白名单下无法通过预检）；
+        缺省按默认白名单预检 → 预检拒绝，revision 落 failed（与"任一步
+        失败落 failed"语义一致，不静默放宽）。
+        """
+        scopes = frozenset({"internal"})
+        service, store = _make_service(index_remover=lambda rid: None)
+
+        async def _internal_ready(doc_id: str):
+            raw = _manifest(_doc(doc_id=doc_id, scope="internal"))
+            revision = service.create_revision(
+                corpus_id=CORPUS, raw_manifest=raw, corpus_title=TITLE,
+                allowed_scopes=scopes,
+            )
+            service.validate_revision(
+                revision.revision_id, raw_manifest=raw,
+                allowed_scopes=scopes,
+            )
+            ready = await service.index_revision(
+                revision.revision_id, raw_manifest=raw,
+                embedding_provider=HashingEmbeddingProvider(),
+                allowed_scopes=scopes,
+            )
+            return raw, ready
+
+        # 同白名单传参：重建成功
+        raw, revision = await _internal_ready("internal-001")
+        rebuilt = await service.reindex_ready_revision(
+            revision.revision_id,
+            raw_manifest=raw,
+            embedding_provider=HashingEmbeddingProvider(),
+            allowed_scopes=scopes,
+        )
+        assert rebuilt.status == "ready"
+        assert rebuilt.chunk_count == revision.chunk_count
+
+        # 缺省（public）白名单：预检失败落 failed，不静默放宽
+        raw2, revision2 = await _internal_ready("internal-002")
+        with pytest.raises(CorpusIngestionError):
+            await service.reindex_ready_revision(
+                revision2.revision_id,
+                raw_manifest=raw2,
+                embedding_provider=HashingEmbeddingProvider(),
+            )
+        assert store.get_revision(revision2.revision_id).status == "failed"
+        service.discard_failed_index(revision2.revision_id)
+
     async def test_reindex_finalization_failure_requires_manual_recovery(self):
         class FailReindexFinalization(InMemoryCorpusRevisionStore):
             """只拦重建期终态转移：首次导入的 indexing→ready 放行一次，

@@ -12,6 +12,7 @@ from Agent.core.contracts import (
     ToolDescriptor,
     utc_now,
 )
+from Agent.core.contracts.clock import beijing_today
 from Agent.domain.itinerary.provider_serialization import serialize_provider_result
 from Agent.domain.itinerary.travel_planning import (
     LocationPrecision,
@@ -28,6 +29,15 @@ def _text(value, field):
     if not isinstance(value, str) or not value.strip() or len(value) > 300:
         raise ValueError(f"{field}必须为不超过300字的非空文本")
     return value.strip()
+
+
+#: 交通方式词表统一：研究查询工具与活动 mode 使用同一 canonical 值，
+#: 入 provider 前归一到 provider 查询词汇；provider 原生词保留为同义
+#: 输入（同一词表内的别名归一，不形成两套并行口径）。
+_TRANSPORT_MODE_TO_PROVIDER = {
+    "driving": "self_driving",
+    "public_transit": "public_transport",
+}
 
 
 _CITY_HINT_RE = re.compile(
@@ -159,7 +169,7 @@ def build_travel_read_tools(bundle):
             location, clarification = await resolve(place)
             if clarification:
                 return clarification
-            start = date.fromisoformat(date_start) if date_start else date.today()
+            start = date.fromisoformat(date_start) if date_start else beijing_today()
             end = date.fromisoformat(date_end) if date_end else start
             if end < start or end - start > timedelta(days=14):
                 raise ValueError("天气日期窗口无效")
@@ -185,11 +195,15 @@ def build_travel_read_tools(bundle):
         if provider is None or geocoding is None:
             continue
         def make_handler(provider, attr):
-            async def lookup(origin, destination, transport_mode="self_driving"):
-                if transport_mode not in ("self_driving", "public_transport"):
+            async def lookup(origin, destination, transport_mode="driving"):
+                # 词表统一：活动 mode 的 canonical 值（driving/public_transit）
+                # 与 provider 查询词汇（self_driving/public_transport）同为
+                # 合法输入，入 provider 前归一到 provider 词汇。
+                mode = _TRANSPORT_MODE_TO_PROVIDER.get(transport_mode, transport_mode)
+                if mode not in ("self_driving", "public_transport"):
                     raise ValueError("交通方式无效")
                 coordinate_needs_city = (
-                    (attr == "transit" or transport_mode == "public_transport")
+                    (attr == "transit" or mode == "public_transport")
                     and (_coordinate_location(origin) is not None
                          or _coordinate_location(destination) is not None))
                 if coordinate_needs_city:
@@ -216,7 +230,7 @@ def build_travel_read_tools(bundle):
                                 "next_step": ("地点只解析到行政区域，不能据此推算具体接驳。"
                                               "用带区县的完整地点名重查，自驾也可用已核实的 POI 详情坐标。"
                                               "无法定位时保留原地点，标明耗时待核实。")}
-                    result = await provider.get_route(first, (last,), transport_mode=transport_mode)
+                    result = await provider.get_route(first, (last,), transport_mode=mode)
                 else:
                     result = await provider.get_transit_options(first, last)
                 payload = serialize_provider_result(result)
@@ -232,8 +246,9 @@ def build_travel_read_tools(bundle):
         handler = make_handler(provider, attr)
         if attr == "route":
             properties["transport_mode"] = {
-                "type": "string", "enum": ["self_driving", "public_transport"],
-                "description": "交通方式：self_driving=自驾（默认），public_transport=公共交通（起终点需城市或地点名，不能只给坐标）"}
+                "type": "string",
+                "enum": ["driving", "public_transit", "self_driving", "public_transport"],
+                "description": "交通方式：driving（即 self_driving）=自驾（默认），public_transit（即 public_transport）=公共交通（起终点需城市或地点名，不能只给坐标）"}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
     # 模型面 POI 检索由薄注册的 amap_maps_around_search /

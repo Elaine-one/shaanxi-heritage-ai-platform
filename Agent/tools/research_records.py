@@ -19,13 +19,13 @@ _LOG = logging.getLogger(__name__)
 def research_descriptor():
     return ToolDescriptor(
         name=RESEARCH_TOOL,
-        description="读取本会话真实研究记录（按时间倒序，不按出发地/日期隐藏过滤）。先 view=\"index\" 看目录，再按 record_ids 取正文；可按 tool_name/query_text/targets/target_date 过滤；next_offset 非空时按该值续页，不要用重叠 offset。每条最多2000字、总计12000字，原始记录保留。单条完整原文用 view=\"fields\"+fields（字段名见 projection.available_fields）或 view=\"text\"+text_offset 续读。同一 Run 内记录未新增时重复相同读取只返回紧凑说明；先前结果被折叠且确需正文时传 force=true。",
+        description="读取本会话真实研究记录（按时间倒序，不按出发地/日期隐藏过滤）。先 view=\"index\" 看目录，再按 record_ids 取正文；可按 tool_name/query_text/targets/target_date 过滤；next_offset 非空时按该值续页，不要用重叠 offset。每条最多2000字、总计约11600字（编码结果上限，含少量结构开销），原始记录保留。单条完整原文用 view=\"fields\"+fields（字段名见 projection.available_fields）或 view=\"text\"+text_offset 续读。同一 Run 内记录未新增时重复相同读取只返回紧凑说明；先前结果被折叠且确需正文时传 force=true。",
         input_schema={"type": "object", "properties": {
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "force": {"type": "boolean", "description": "为 true 时忽略本次运行内的不变缓存，重新返回所选视图的完整记录内容。"},
             "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
             "record_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 20, "uniqueItems": True,
-                "description": "按记录精确定位。view=summary/fields 可批量（fields 多条时每条约 4000 字、总量 12000 字内）；view=text 只能单个（正文按 text_offset 单条分页）"},
+                "description": "按记录精确定位。view=summary/fields 可批量（fields 多条时每条约 4000 字、总量 11600 字内）；view=text 只能单个（正文按 text_offset 单条分页）"},
             "query_text": {"type": "string", "maxLength": 200,
                 "description": "空格/逗号分隔的关键词；按任一关键词匹配"},
             "targets": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300},
@@ -126,7 +126,7 @@ def build_research_reader(composition_resolver: Callable) -> AsyncTool:
         next_offset = offset + len(records) if has_more else None
         result = {"records": records, "applied_filters": filters,
             "next_offset": next_offset,
-            "projection": {"max_record_characters": 2000, "max_total_characters": 12000,
+            "projection": {"max_record_characters": 2000, "max_total_characters": 11600,
                 "full_observations_preserved": True,
                 "pagination": "next_offset 非空时按该值继续；null 表示没有更多匹配记录"}}
         # 回退检测：同一条记录此前已读到 N 字符、本次又从 text_offset=0

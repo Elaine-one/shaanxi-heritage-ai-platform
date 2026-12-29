@@ -15,11 +15,29 @@ from Agent.domain.itinerary.place_identity import (
 )
 
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
+            "normalize_route_transport_mode",
             "place_coordinate_index", "route_endpoint_compatible", "coarse_route_endpoint",
             "route_precision_issue", "route_endpoint_raw_text",
             "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
             "record_evidence_texts", "record_evidence_text", "route_evidence_purpose",
             "COORDINATE_EVIDENCE_TOOLS"]
+
+#: 路线查询词表 → 测量/绑定词表：活动与查询工具接受 canonical
+#: driving/public_transit，内部绑定与 provider 仍使用 self_driving/public_transport。
+_ROUTE_TRANSPORT_MODE_ALIASES = {
+    "driving": "self_driving",
+    "self_driving": "self_driving",
+    "public_transit": "public_transport",
+    "public_transport": "public_transport",
+}
+
+
+def normalize_route_transport_mode(value, *, default=None):
+    """归一交通方式同义词（driving↔self_driving、public_transit↔public_transport）。"""
+    if isinstance(value, str) and value.strip():
+        normalized = value.strip()
+        return _ROUTE_TRANSPORT_MODE_ALIASES.get(normalized, normalized)
+    return default
 
 #: 查询信封字段：不是资料正文，不能被当成班次/日期/场景证据。
 _EVIDENCE_METADATA_KEYS = frozenset({
@@ -106,7 +124,8 @@ def route_evidence_purpose(record) -> str:
     if tool_name != "lookup_travel_route":
         return "not_applicable"
     query = _record_query_dict(record)
-    mode = str(query.get("transport_mode") or "self_driving")
+    mode = normalize_route_transport_mode(query.get("transport_mode"),
+                                          default="self_driving")
     if mode == "self_driving":
         return "driving_estimate"
     if mode != "public_transport":

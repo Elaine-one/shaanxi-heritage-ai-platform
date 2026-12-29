@@ -16,8 +16,8 @@ def bundle():
         route=SimpleNamespace(get_route=AsyncMock(return_value={"distance_km": 20})),
         weather=SimpleNamespace(get_weather_window=AsyncMock(return_value={"summary": "晴"})),
         transit=SimpleNamespace(get_transit_options=AsyncMock(return_value={"options": []})),
-        # bundle.poi（厚 PoiSearchProvider）仍属引擎依赖端口，但模型面
-        # POI 工具已退役——旅行只读工具不再消费它。
+        # bundle.poi（厚 PoiSearchProvider）仍属引擎依赖端口，但模型面不提供
+        # POI 检索工具——旅行只读工具不消费它。
         poi=SimpleNamespace(search_keyword=AsyncMock(return_value={"hits": []})),
     )
 
@@ -96,6 +96,20 @@ async def test_route_resolves_both_endpoints():
     assert result["result"]["distance_km"] == 20
     assert b.geocoding.resolve_location.await_count == 2
     assert b.route.get_route.await_args.kwargs == {"transport_mode": "self_driving"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_mode,provider_mode", [
+    ("driving", "self_driving"),
+    ("self_driving", "self_driving"),
+    ("public_transit", "public_transport"),
+    ("public_transport", "public_transport"),
+])
+async def test_route_accepts_canonical_and_provider_mode_names(input_mode, provider_mode):
+    b = bundle()
+    await handler(b, "lookup_travel_route")(
+        origin="武汉", destination="西安", transport_mode=input_mode)
+    assert b.route.get_route.await_args.kwargs == {"transport_mode": provider_mode}
 
 
 @pytest.mark.asyncio
@@ -185,4 +199,36 @@ async def test_public_transport_rejects_bare_coordinates_with_next_step():
         transport_mode="public_transport")
     assert result["result"]["status"] == "needs_clarification"
     assert "城市" in result["result"]["next_step"]
+    b.route.get_route.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_route_accepts_canonical_activity_mode_words():
+    """词表统一：活动 mode 的 canonical 值（driving/public_transit）
+    与 provider 词汇（self_driving/public_transport）同为合法输入，入
+    provider 前归一到 provider 词汇；schema 同时声明两套同义词。"""
+    b = bundle()
+    await handler(b, "lookup_travel_route")(
+        origin="武汉", destination="西安", transport_mode="driving")
+    assert b.route.get_route.await_args.kwargs == {"transport_mode": "self_driving"}
+
+    transit = await handler(b, "lookup_travel_route")(
+        origin="武汉", destination="西安", transport_mode="public_transit")
+    assert transit["result"]["distance_km"] == 20
+    assert b.route.get_route.await_args.kwargs == {"transport_mode": "public_transport"}
+
+    tools = {t.descriptor.name: t.descriptor
+            for t in build_travel_read_tools(b).tools}
+    mode = tools["lookup_travel_route"].input_schema["properties"]["transport_mode"]
+    assert mode["enum"] == ["driving", "public_transit", "self_driving", "public_transport"]
+    assert "driving" in mode["description"] and "public_transit" in mode["description"]
+
+
+@pytest.mark.asyncio
+async def test_route_still_rejects_unknown_mode_words():
+    """词表外的取值（如 rail）仍被明确拒绝，不静默降级为自驾。"""
+    b = bundle()
+    with pytest.raises(HarnessRuntimeError) as caught:
+        await handler(b, "lookup_travel_route")(
+            origin="武汉", destination="西安", transport_mode="rail")
+    assert "交通方式无效" in caught.value.error.message
     b.route.get_route.assert_not_awaited()

@@ -281,6 +281,10 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
             match_status = "no_match"
         raw_evidence = [item.model_dump(mode="json")
                         for item in result.evidence] if matched else []
+        # 契约口径：检索按已发布语料词面/语义命中。生产装配不注入
+        # 治理目录 → 生产 match_status ∈ {matched, no_match}，missing/
+        # ambiguous_subjects 恒空；partial/ambiguous 分支是协议保留位（治理
+        # 目录启用后产生），保留而非删除，测试替身可构造。
         payload = {
             "status": result.status.value,
             "degraded_backends": list(result.degraded_backends),
@@ -304,6 +308,8 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
                 "不要换措辞反复查询同一项目。如项目名明确或用户需要权威信息，可用 "
                 "internet_search/fetch_webpage 优先查 ihchina.cn、政府/文旅官方做一次补充核实，"
                 "注明来源与查询日期，区分平台资料与官方资料；仍查不到就收尾说明缺口。")
+        # 以下 partial/ambiguous 反馈仅治理目录启用时可达（生产恒 matched/
+        # no_match）；文案保留，避免目录接入后回执语义缺位。
         if match_status == "partial":
             missing = "、".join(result.missing_subjects) or "部分主体"
             payload["note"] = (

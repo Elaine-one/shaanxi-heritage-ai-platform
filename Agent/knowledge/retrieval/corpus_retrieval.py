@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Published-corpus retrieval: scoped lexical/vector recall, fusion and evidence.
 
-VECTOR denotes the corpus backend in the public protocol; HYBRID denotes corpus
-plus graph, not lexical/vector fusion. Errors propagate to the Harness boundary.
+VECTOR is the only implemented retrieval mode in the public protocol; the
+GRAPH/HYBRID enum values are unimplemented placeholders and are rejected by
+``retrieve``. Graph facts are served by the standalone ``query_heritage_graph``
+tool, not fused into this retrieval. Errors propagate to the Harness boundary.
 """
 
 from __future__ import annotations

@@ -72,7 +72,7 @@ class HarnessComposition:
 
 
 def _composition():
-    """最小组合：研究记录捕获/回读只需 research_store（候选组合已退役）。"""
+    """最小组合：研究记录捕获/回读只依赖 research_store。"""
     persistence = SimpleNamespace(
         research_store=FakeResearchStore(),
         planning_store=FakePlanningStore(),
@@ -325,7 +325,7 @@ def test_elided_history_note_exposes_complete_record_ids_the_reader_can_open():
 
 @pytest.mark.asyncio
 async def test_graph_projects_capture_names_the_observation_field_and_record_id():
-    """D1：查询工具返回即告诉模型“引用哪个字段、用哪条记录”。"""
+    """查询工具返回即告诉模型“引用哪个字段、用哪条记录”。"""
     composition, _ = _composition()
 
     async def query(heritage_id):
@@ -493,3 +493,35 @@ async def test_fields_view_accepts_multiple_records_with_bounded_output():
         actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2, is_cancelled=lambda: False)
     assert not text_multi.ok
     assert "只能一个" in text_multi.error_message
+
+@pytest.mark.asyncio
+async def test_read_budget_claims_match_encoded_cap():
+    """描述与 projection 声称的总量必须与实现一致。
+
+    实现按编码结果（records + applied_filters）在 11600 字符处截停；
+    描述与 ``projection.max_total_characters`` 不得声称更大的可用总量，
+    否则模型会按更大预算规划读取。同时锁定真实读取不超过该上限。
+    """
+    composition, _ = _composition()
+    resolver = lambda: composition
+    store = composition.persistence.research_store
+    for i in range(10):
+        store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN1,
+                     tool_name="lookup_travel_weather",
+                     query={"place": f"景点{i}"},
+                     result={"result": {"place": f"景点{i}", "text": "详情" * 2000}})
+    executor = ToolExecutor([build_research_reader(resolver)], default_timeout_seconds=3)
+    result = await executor.execute_one(ToolCallRequest(
+        tool_call_id="call-budget", name="read_thread_research",
+        arguments={"view": "summary"}),
+        actor_user_id=ACTOR, thread_id=THREAD, run_id=RUN2, is_cancelled=lambda: False)
+    assert result.ok, result.error_message
+    content = result.content
+    assert content["projection"]["max_total_characters"] == 11600
+    encoded = json.dumps({"records": content["records"],
+                          "applied_filters": content["applied_filters"]},
+                         ensure_ascii=False)
+    assert len(encoded) <= 11600
+    descriptor = build_research_reader(resolver).descriptor
+    assert "11600" in descriptor.description
+    assert "12000" not in descriptor.description

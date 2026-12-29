@@ -543,6 +543,7 @@ class CorpusIngestionService:
         *,
         raw_manifest: bytes,
         embedding_provider: EmbeddingProvider,
+        allowed_scopes: frozenset[str] | None = None,
     ) -> RevisionRecord:
         """重建：对 ready revision 以同清单字节重放索引。
 
@@ -551,6 +552,11 @@ class CorpusIngestionService:
         发布，消除先查指针后 CAS 的 TOCTOU 窗口）→ 发布互斥复核（指针
         指向本 revision 则回退 ready 后拒绝）→ 显式按名删旧 collection
         → 复用既有切块/嵌入路径重建 → ``count()`` 对账 → CAS 提交 ready。
+
+        ``allowed_scopes`` 必须与该 revision 导入/校验/索引时使用的白名单
+        一致（revision 元数据不持久化 scope 白名单；非默认白名单的重建由
+        调用方显式传参，缺省按默认 ``{"public"}`` 预检——与导入路径同一
+        语义，不静默放宽）。
 
         任一步失败落 ``failed``（终态，如实反映该 revision 索引已不可用；
         恢复路径 = 同清单重新导入新 revision）；finalization 推进本身
@@ -587,7 +593,8 @@ class CorpusIngestionService:
         try:
             self._index_remover(revision_id)
             preview = preview_manifest(
-                raw_manifest, corpus_id=revision.corpus_id
+                raw_manifest, corpus_id=revision.corpus_id,
+                allowed_scopes=allowed_scopes,
             )
             chunks, vectors = await self._build_chunks_and_vectors(
                 preview, embedding_provider

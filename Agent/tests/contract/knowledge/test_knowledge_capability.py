@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Knowledge / Skill / Personalization / Observability 契约测试（§7.2-7.3 / //）。
+"""Knowledge / Skill / Personalization / Observability 契约测试。
 
 覆盖：evidence 字段与 provenance、空检索/失败/降级语义、user memory
 provenance、observability noop。技能发现与加载见 ``test_skills_wiring.py``
-（技能已改为文件系统资产，选择权归模型）。
+（技能为文件系统资产，选择权归模型）。
 """
 
 import asyncio
@@ -24,7 +24,7 @@ from Agent.core.contracts import RuntimeEvent, EventType
 
 
 class TestKnowledgeEvidence:
-    """证据字段与 provenance（§7.3 / ）。"""
+    """证据字段与 provenance。"""
 
     def test_evidence_fields(self):
         ev = KnowledgeEvidence(
@@ -46,7 +46,7 @@ class TestKnowledgeEvidence:
 
 
 class TestKnowledgeRetrievalSemantics:
-    """空检索 / 降级 / 模式过滤。"""
+    """空检索 / 降级 / VECTOR 单一模式（生产无多后端融合检索）。"""
 
     def _corpus(self):
         return [
@@ -56,10 +56,17 @@ class TestKnowledgeRetrievalSemantics:
                               content="秦腔起源于陕西", score=0.8),
         ]
 
-    def test_hybrid_returns_both_and_fresh(self):
+    def test_default_mode_is_vector_and_only_vector_sources_retrieved(self):
+        """协议默认模式 = VECTOR；替身与生产一致只返回 vector 来源。
+
+        GRAPH/HYBRID 是未实现占位枚举（生产检索器拒绝），不存在
+        "默认语料+图谱融合检索"。
+        """
+        assert RetrievalRequest().mode is RetrievalMode.VECTOR
         kr = InMemoryKnowledgeRetrieval(self._corpus())
         result = asyncio.run(kr.retrieve(RetrievalRequest(query="陕西")))
-        assert {e.heritage_id for e in result.evidence} == {"h1", "h2"}
+        assert result.requested_mode is RetrievalMode.VECTOR
+        assert {e.heritage_id for e in result.evidence} == {"h1"}
         assert result.status is EvidenceStatus.FRESH
 
     def test_empty_query_returns_top_k(self):
@@ -75,22 +82,19 @@ class TestKnowledgeRetrievalSemantics:
         assert result.status is EvidenceStatus.FRESH
 
     def test_backend_failure_degraded_not_silent(self):
-        """单 backend 失败必须 degraded，不得伪装完整 hybrid 成功（§7.3）。"""
+        """backend 失败必须显式 degraded 并列出失败 backend。
+
+        生产检索器单后端故障 fail-closed（KNOWLEDGE_DEGRADED）；degraded
+        字段是协议保留位，由替身构造场景防止契约漂移——即使故障后无剩余
+        可用 evidence，也不得伪装成干净的空成功。
+        """
         kr = InMemoryKnowledgeRetrieval(
             self._corpus(), fail_backends={"vector"},
         )
         result = asyncio.run(kr.retrieve(RetrievalRequest(query="")))
         assert result.status is EvidenceStatus.DEGRADED
         assert result.degraded_backends == ("vector",)
-        # 仍保留可用 graph evidence
-        assert {e.source_type for e in result.evidence} == {"graph"}
-
-    def test_vector_only_mode_filters_graph(self):
-        kr = InMemoryKnowledgeRetrieval(self._corpus())
-        result = asyncio.run(kr.retrieve(
-            RetrievalRequest(query="", mode=RetrievalMode.VECTOR),
-        ))
-        assert all(e.source_type == "vector" for e in result.evidence)
+        assert result.is_empty
 
 
 # 技能发现（原 TestSkillDiscovery）已随技能改为**文件系统资产**而迁往
@@ -157,12 +161,12 @@ class TestObservability:
 class TestRagToolReadsRetrievalFromCanonicalDeps:
     """RAG 工具必须能从**真实**的 ``CanonicalComposition.deps`` 取到检索器。
 
- 缺陷教训：``search_heritage_knowledge`` 读
+ 关键点：``search_heritage_knowledge`` 读
  ``composition.deps.knowledge_retrieval``，而 ``CanonicalComposition.deps``
- 的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——该字段
- 在 ``CanonicalDeps`` 上不存在时 ``getattr`` 恒取到 None，
- **知识检索会永远返回 KNOWLEDGE_DEGRADED**。替身把 ``.deps`` 造成
- ``HarnessDependencies`` 形状时测试全绿、真实装配全挂，
+ 的类型是 ``CanonicalDeps``（**不是** ``HarnessDependencies``）——若
+ ``CanonicalDeps`` 上没有对应字段，``getattr`` 会取到 None，
+ **知识检索会返回 KNOWLEDGE_DEGRADED**。若替身把 ``.deps`` 造成
+ ``HarnessDependencies`` 形状，会掩盖真实装配结构不匹配，
  故本测试必须用真实组装。
 
  本测试用**真实的 CanonicalDeps**（而非 SimpleNamespace）构造，
@@ -209,3 +213,18 @@ class TestRagToolReadsRetrievalFromCanonicalDeps:
         with pytest.raises(HarnessRuntimeError) as exc:
             asyncio.run(tool.func("安塞腰鼓", actor_user_id="u1", thread_id="t1"))
         assert exc.value.code is ErrorCode.KNOWLEDGE_DEGRADED
+
+    def test_tool_reports_degraded_when_retriever_raises(self):
+        """检索器运行中抛错 = 结构化 KNOWLEDGE_DEGRADED（原始异常不外泄）。"""
+        from Agent.runtime import HarnessRuntimeError
+        from Agent.core.contracts import ErrorCode
+
+        class Boom:
+            async def retrieve(self, request):
+                raise RuntimeError("index connection lost; /internal/secret")
+
+        tool = self._tool(Boom())
+        with pytest.raises(HarnessRuntimeError) as exc:
+            asyncio.run(tool.func("安塞腰鼓", actor_user_id="u1", thread_id="t1"))
+        assert exc.value.code is ErrorCode.KNOWLEDGE_DEGRADED
+        assert "internal/secret" not in str(exc.value)

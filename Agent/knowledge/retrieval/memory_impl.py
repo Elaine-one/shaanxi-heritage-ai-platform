@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """KnowledgeRetrieval 的内存测试实现（仅测试/本地开发；不连接真实外部服务）。
 
-支持注入确定性 evidence 与可配置的 backend 故障，用于验证降级语义与
-evidence 结构；真实 Chroma/Neo4j backend 由基础设施层提供。
+支持注入确定性 evidence 与可配置的 backend 故障，用于验证 evidence 结构
+与 degraded 契约字段（生产检索器恒 FRESH、故障 fail-closed，见
+protocols 契约注记）；真实 Chroma/Neo4j backend 由基础设施层提供。
+检索语义与生产一致只实现 VECTOR：非 ``vector`` 来源不进入结果。
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ from Agent.knowledge.protocols import (
     EvidenceStatus,
     KnowledgeEvidence,
     KnowledgeRetrieval,
-    RetrievalMode,
     RetrievalRequest,
     RetrievalResult,
 )
@@ -25,7 +26,7 @@ class InMemoryKnowledgeRetrieval(KnowledgeRetrieval):
     """内存检索替身：从注入 evidence 中按 query 子串过滤，可选模拟故障。
 
     Args:
-        corpus: 可用 evidence 列表。
+        corpus: 可用 evidence 列表（仅 ``vector`` 来源参与检索结果）。
         fail_backends: 应模拟失败的 backend（如 {"vector"}），retrieve 时
             返回 degraded 状态且剔除对应 evidence。
 
@@ -66,10 +67,9 @@ class InMemoryKnowledgeRetrieval(KnowledgeRetrieval):
             )
         ]
 
-        if request.mode is RetrievalMode.VECTOR:
-            available = [e for e in available if e.source_type == "vector"]
-        elif request.mode is RetrievalMode.GRAPH:
-            available = [e for e in available if e.source_type == "graph"]
+        # 与生产唯一实现一致：只做 vector 检索；GRAPH/HYBRID 模式未实现，
+        # 替身不再模拟按模式路由的后端融合语义。
+        available = [e for e in available if e.source_type == "vector"]
 
         # 简单确定性过滤：query 子串或空 query 全量
         query = request.query.strip().lower()

@@ -13,7 +13,8 @@
   （available / permission / risk）+ 可选 Agent Profile 白名单交集（只收紧
   不放宽）；被过滤工具不会到达模型，也不会到达 ``ToolExecutor``。
 
-依赖方向：模块级只 import ``Agent.core.contracts``、``Agent.knowledge``
+依赖方向：模块级只 import ``Agent.core.contracts``、
+``Agent.knowledge.protocols``（检索值对象，守卫登记的 runtime 允许面）
 与本包内 model_capabilities/token_estimation/errors/tools/profile；函数内
 惰性导入 ``Agent.context`` 属架构守卫登记的 context↔runtime 例外。用户
 记忆只经 ``load_user_memory_facts`` 读取，未注入或读取异常时返回空
@@ -43,7 +44,7 @@ from Agent.core.contracts import (
     RuntimeLimitsConfig,
     TranscriptContextResolver,
 )
-from Agent.knowledge import (
+from Agent.knowledge.protocols import (
     KnowledgeEvidence,
     RetrievalMode,
     RetrievalRequest,

@@ -47,16 +47,12 @@ __all__ = [
     "load_travel_provider_config",
     "DEFAULT_AMAP_API_URL",
     "DEFAULT_MCP_TRANSPORT",
-    "PROVIDER_TIMEOUT_SECONDS",
 ]
 
 DEFAULT_AMAP_API_URL = "https://restapi.amap.com/v3"
 
 #: MCP 缺省传输（实测 ``/mcp`` 是 ``/sse`` 的超集，故缺省不必再指定）。
 DEFAULT_MCP_TRANSPORT = "streamable_http"
-
-#: Provider 请求超时（秒；模块常量，不设环境变量配置面）。
-PROVIDER_TIMEOUT_SECONDS = 10.0
 
 _AMAP_KEY_ENV = "AMAP_API_KEY"
 _AMAP_URL_ENV = "AMAP_API_URL"

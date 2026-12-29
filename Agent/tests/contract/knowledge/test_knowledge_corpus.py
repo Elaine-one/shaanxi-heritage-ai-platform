@@ -5,7 +5,7 @@
 - 语料模型 frozen、extra=forbid、metadata 递归冻结（外部修改不泄漏、
  非法值构造期拒绝）；
 - ``HashingEmbeddingProvider`` 确定性可复现、空文本零向量；它是测试替身，
- 不具备语义检索能力（本批不含真实语义嵌入提供方）；
+ 不具备语义检索能力（本测试集不接入真实语义嵌入模型）；
 - ``InMemoryVectorIndex`` 确定性排序（score 降序、同分 chunk_id 升序）、
  重复 chunk_id 显式失败、维度/top_k fail-closed、零向量无命中、
  score <= 0 不构成命中；
@@ -887,3 +887,33 @@ async def test_project_binding_without_eligible_evidence_reports_no_match():
     assert result.matched_subjects == ()
     assert "丙鼓乐" in result.missing_subjects
     assert result.feedback
+
+
+async def test_production_retriever_without_catalog_reports_honest_statuses():
+    """生产装配不注入治理目录：match_status ∈ {matched, no_match}，
+    missing/ambiguous_subjects 恒空——partial/ambiguous 及主体反馈是治理
+    目录启用后才产生的协议保留位，生产基线不得虚构覆盖判定。
+    """
+    embedding = HashingEmbeddingProvider()
+    index = InMemoryVectorIndex()
+    await _seed_index(index, embedding, [
+        _chunk("a", "皮影戏的工艺特色", doc_id="a"),
+    ])
+    retriever = CorpusKnowledgeRetriever(
+        embedding_provider=embedding, index=index,
+    )
+    assert retriever._catalog_is_governed is False  # 生产装配形态：空目录
+
+    hit = await retriever.retrieve(RetrievalRequest(
+        query="皮影戏的工艺特色", mode=RetrievalMode.VECTOR, top_k=3))
+    assert hit.evidence
+    assert hit.match_status == "matched"
+    assert hit.matched_subjects == ()
+    assert hit.missing_subjects == () and hit.ambiguous_subjects == ()
+
+    miss = await retriever.retrieve(RetrievalRequest(
+        query="超导量子比特纠错", mode=RetrievalMode.VECTOR))
+    assert miss.evidence == () and miss.no_match is True
+    assert miss.match_status == "no_match"
+    assert miss.missing_subjects == () and miss.ambiguous_subjects == ()
+    assert miss.feedback

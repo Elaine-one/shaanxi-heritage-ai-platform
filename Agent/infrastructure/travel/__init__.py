@@ -22,7 +22,6 @@ from Agent.infrastructure.travel.config import (
     DEFAULT_MCP_TRANSPORT,
     AmapConfig,
     McpConfig,
-    PROVIDER_TIMEOUT_SECONDS,
     TravelProviderConfig,
     TravelProviderConfigError,
     WeatherConfig,
@@ -45,5 +44,4 @@ __all__ = [
     "TravelProviderConfigError",
     "DEFAULT_MCP_TRANSPORT",
     "load_travel_provider_config",
-    "PROVIDER_TIMEOUT_SECONDS",
 ]
