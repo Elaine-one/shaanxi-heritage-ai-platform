@@ -1,7 +1,8 @@
-"""真实持久化组合根上的偏好写入、重启召回和来源会话删除。"""
+"""真实持久化组合根上的 Ask 证据、偏好写入、重启召回和来源会话删除。"""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -168,3 +169,65 @@ async def test_profile_memory_survives_reopen_and_tracks_latest_source(tmp_path,
         assert "我一直吃素" in text and "我一直不吃辣" not in text
         assert await delete(latest) == 2
         assert await recalled(owner) == []
+
+
+@pytest.mark.parametrize("bound", [False, True])
+async def test_batch_resume_preserves_answer_and_only_normalizes_bound_days(tmp_path, threads, bound):
+    owner = str(uuid4())
+    headers = SessionIdentityProviderStub.headers(owner)
+    usage = ModelTokenUsage(8, 5, 13)
+
+    def tool(name, arguments):
+        return ModelCallResult(tool_calls=(ModelToolCall(name, name, arguments),),
+                               finish_reason="tool_calls", usage=usage)
+
+    async with _service(tmp_path, [owner]) as (client, provider):
+        async def post(url, **body):
+            response = await client.post(url, headers=headers, json=body)
+            assert response.status_code in (200, 201, 202), response.text
+            return response.json()
+
+        async def draft():
+            result = await client.get(f"planning/drafts/{draft_id}", headers=headers)
+            assert result.status_code == 200
+            return result.json()
+
+        tid = (await post("threads"))["thread_id"]
+        threads.append(tid)
+        draft_id = (await post("planning/drafts", thread_id=tid))["draft_id"]
+        length = {"id": "length", "prompt": "这趟玩几天？", "options": ["3", "7"]}
+        if bound:
+            length["field"] = "travel_days"
+        mode = {"id": "mode", "field": "travel_mode", "prompt": "怎么出行？",
+                "options": ["自驾", "公共交通"]}
+        done = ModelCallResult(content="已处理", finish_reason="stop", usage=usage)
+        provider._script.extend([
+            tool("ask_user", {"questions": [mode, length]}),
+            tool("update_draft", {"draft_id": draft_id, "fields": {
+                "travel_days": {"value": 3, "quote": "3天", "kind": "day_count"}}}),
+            done,
+        ])
+        rid = (await post(f"threads/{tid}/runs", user_input="规划旅行"))["run_id"]
+        iid = (await _wait(client, rid, "waiting_for_user", headers))["interaction_id"]
+        await post(f"runs/{rid}/interactions/{iid}/resume",
+                   answers=[{"id": "length", "answer": "3"}, {"id": "mode", "answer": "自驾"}])
+        await _wait(client, rid, "completed", headers)
+
+        transcript = await client.get(f"threads/{tid}/transcript", headers=headers)
+        answers = [(m["provenance"]["question_id"], m["content"])
+                   for m in transcript.json()["messages"]
+                   if (m.get("provenance") or {}).get("kind") == "interaction_answer"]
+        assert answers == [("mode", "自驾"), ("length", "3")]
+        resumed = "\n".join(m.content for m in provider.requests[1].messages if m.role == "user")
+        assert resumed.count("回答：3") == resumed.count("回答：自驾") == 1
+        assert length["prompt"] in resumed and "3天" not in resumed
+        receipt, = [json.loads(m.content) for m in provider.requests[2].messages if m.role == "tool"]
+        assert receipt["rejected"][0]["reason"] == "quote_not_found"
+        assert not receipt["changed"]
+        saved = await draft()
+        requirements = saved["requirements"]
+        assert requirements["travel_mode"] == {"value": "self_driving", "source": "choice_card"}
+        if bound:
+            assert requirements["travel_days"] == {"value": 3, "source": "choice_card"}
+        else:
+            assert "travel_days" not in requirements

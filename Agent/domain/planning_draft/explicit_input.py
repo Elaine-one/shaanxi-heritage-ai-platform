@@ -9,10 +9,8 @@ quote 文本展开与预算等值比较：
   归一为有序结构化记录。Ask 的**题干只提供上下文**，不进入用户原话；
   只有用户的答案/消息才是证据（``runtime`` 内核恢复路径与命题验证面的
   证据域构造都以此为唯一入口）；
-- :func:`evidence_quote_texts`：把证据记录展开为 quote 校验文本序列
-  （消息原文 + Ask 答案；天数题的裸数字回答在同一记录文本追加 ``N天``
-  归一片段，使其可作为 ``day_count`` 命题被日历重算）。字段作用域拆分由 ``propositions``
-  按绑定元数据完成；quote 由模型锚定证据位置，残余语义风险由自纠与评估兜底；
+- :func:`evidence_quotes`：按记录顺序取原始消息或答案及显式字段绑定。
+  题干只供理解上下文，业务值的归一化不改变可以引用的原话；
 - :func:`budget_values_equivalent`：预算表达的金额归一等值判定
   （``requirements_impact`` 判定"仅等值表达变化"时复用，1W/1万/一万与
   1万元 同额；限定词语义签名不一致时 fail-closed）。
@@ -34,10 +32,6 @@ __all__ = [
 
 _QA_ANSWER_LINE = re.compile(r"^回答[:：]\s*(.*)$")
 _QA_NUMBERED_PROMPT = re.compile(r"^\d+[.、]\s*(.+)$")
-
-#: 天数问题的题干特征（只用于识别裸数字答案的语义，题干本身不是证据）。
-_DAY_QUESTION_PROMPT = re.compile(r"(?<!第)(?:几|多少)\s*天")
-_BARE_QUANTITY = re.compile(r"^(\d{1,2}|[一二两三四五六七八九十]{1,3})$")
 
 
 def _parse_qa_evidence_text(text: str) -> list[dict[str, Any]]:
@@ -155,23 +149,11 @@ def normalize_user_evidence(source: Any) -> list[dict[str, Any]]:
     return records
 
 
-def _day_answer_fragment(answer: str) -> str:
-    """天数问题的裸数字回答转成同义天数片段，仅用于证据解析，不改原话。"""
-    text = str(answer or "").strip()
-    if _BARE_QUANTITY.match(text):
-        return f"{text}天"
-    return text
-
-
 def evidence_quotes(records: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """证据记录 → (quote 校验文本序列, 各文本的字段绑定)（题干不进入）。
 
     - ``message`` 记录：用户消息原文，字段绑定为 ``""``（对所有字段开放）；
-    - ``ask_answer`` 记录：**原始答案文本始终进入证据域**（quote 须逐字
-      摘自用户原话，裸数字答案 "9" 的原文保留在证据域中）；天数题
-      （``field=travel_days`` 或无 field 但题干在问天数）的裸数字回答
-      在同一记录文本追加 ``N天`` 归一片段，供 ``day_count`` 命题日历重算
-      （不新增证据序号，provenance 仍指向原答案记录）；
+    - ``ask_answer`` 记录：只保留答案，不按题干或字段补写单位；
     - 字段绑定取答案记录的 ``field``（生产 ``answer_records`` 携带），
       供 ``propositions`` 做同字段作用域校验（他题绑定答案不能支持本字段）。
     """
@@ -187,16 +169,8 @@ def evidence_quotes(records: list[dict[str, Any]]) -> tuple[list[str], list[str]
         answer = str(record.get("answer") or "").strip()
         if not answer:
             continue
-        field = str(record.get("field") or "")
-        prompt = str(record.get("prompt") or "")
-        evidence_text = answer
-        if field == "travel_days" or (
-                not field and _DAY_QUESTION_PROMPT.search(prompt)):
-            fragment = _day_answer_fragment(answer)
-            if fragment != answer:
-                evidence_text = f"{answer}（{fragment}）"
-        texts.append(evidence_text)
-        fields.append(field)
+        texts.append(answer)
+        fields.append(str(record.get("field") or ""))
     return texts, fields
 
 

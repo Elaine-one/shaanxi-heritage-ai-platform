@@ -779,12 +779,7 @@ class TestConfirmItineraryPath:
 
 
 class TestBatchAskAnswerEvidence:
-    """复现 Thread（武汉/9/3人）：批量 Ask 答案必须按用户明确来源落库。
-
-    天数题的裸数字回答经 ``evidence_quote_texts`` 带 ``N天`` 归一片段，
-    ``day_count`` 命题可被日历重算；非天数题的裸数字不提供单位，无法
-    伪装成天数命题（fail-closed）。
-    """
+    """题干用于理解问题，不提供用户没有说出的单位或字段绑定。"""
 
     _ORIGINAL = "想去西安看非遗，帮我安排一下"
 
@@ -806,48 +801,44 @@ class TestBatchAskAnswerEvidence:
                 "_today": "2026-12-21"},
         ))
 
-    def test_rendered_answers_with_question_prompts_are_user_input(self):
-        """实际渲染输出（题干 + 裸数字回答）：三字段全 user_input。"""
-        from Agent.runtime.execution.interaction_batch import (
-            format_answers_for_model, normalize_questions,
-        )
+    def test_bound_batch_retains_answers_and_field_sources(self):
+        from Agent.runtime.execution.interaction_batch import answer_records, normalize_questions
 
         specs = normalize_questions([
-            {"id": "days", "prompt": "这次想玩几天？", "field": "travel_days"},
+            {"id": "days", "prompt": "想待多久？", "field": "travel_days"},
             {"id": "from", "prompt": "从哪里出发？", "field": "departure_location"},
             {"id": "people", "prompt": "同行几个人？", "field": "companion_count"},
         ])
-        user_text = format_answers_for_model(
-            [("days", "9"), ("from", "武汉"), ("people", "3")], questions=specs)
+        records = answer_records([("days", "9"), ("from", "武汉"), ("people", "3")],
+                                 questions=specs)
         store = FakeDraftStore(_make_draft())
-        out = self._update(store, user_text)
-        assert out["ok"] is True
-        req = store._draft.requirements
-        for field in ("travel_days", "departure_location", "companion_count"):
-            assert req.source_of(field) == "user_input", field
-        assert req.value_of("travel_days") == 9
-        assert req.value_of("companion_count") == 3
-        assert req.value_of("departure_location") == "武汉"
-        assert "系统推测" not in "".join(out["summary"])
+        out = asyncio.run(build_update_draft_tool(lambda: store).func(
+            draft_id="draft-1", actor_user_id="u1",
+            fields={"travel_days": proposition(9, "9", kind="day_count"),
+                    "departure_location": proposition("武汉", "武汉"),
+                    "companion_count": proposition(3, "3")},
+            execution_context={"_user_evidence": records}))
+        assert out["provenance"] == {"travel_days": 0, "departure_location": 1,
+                                     "companion_count": 2}
+        for field, value in (("travel_days", 9), ("departure_location", "武汉"),
+                             ("companion_count", 3)):
+            assert store._draft.requirements.entries[field] == {
+                "source": "user_input", "value": value}
 
-    def test_bare_day_answer_after_day_question_is_user_input(self):
-        """裸数字回答紧跟天数问题 → 归一片段使命题可日历重算并落 user_input。"""
+    def test_rendered_answer_does_not_inherit_unit_from_prompt(self):
         store = FakeDraftStore(_make_draft())
         out = self._update(store, (
             "1. 这次想玩几天？\n回答：9\n\n"
             "2. 从哪里出发？\n回答：武汉\n\n"
             "3. 同行几个人？\n回答：3人"))
-        assert out["ok"] is True
-        req = store._draft.requirements
-        assert req.source_of("travel_days") == "user_input"
-        assert req.value_of("travel_days") == 9
-        assert "basis" not in req.entries["travel_days"]
-        assert req.source_of("departure_location") == "user_input"
-        assert req.source_of("companion_count") == "user_input"
+        assert _rejected_reasons(out)["travel_days"]["reason"] == "quote_not_found"
+        assert store._draft.requirements.value_of("travel_days") is None
+        assert store._draft.requirements.value_of("departure_location") == "武汉"
+        assert store._draft.requirements.value_of("companion_count") == 3
 
     def test_bare_number_quote_from_bound_answer_is_valid_day_count(self):
         """结构化 Ask 记录（field 绑定）的裸数字回答逐字进入证据域：
-        quote="9" 直接可用（day_count 接受裸值）；quote="9天" 同样可用。"""
+        quote="9" 可用，补单位的 quote="9天" 不属于原话。"""
         store = FakeDraftStore(_make_draft())
         tool = build_update_draft_tool(lambda: store)
         records = [{"kind": "ask_answer", "question_id": "days",
@@ -869,7 +860,8 @@ class TestBatchAskAnswerEvidence:
             actor_user_id="u1",
             execution_context={"_user_evidence": records,
                                "_today": "2026-12-21"}))
-        assert out2["ok"] is True
+        assert not out2["changed"] and "travel_days" not in out2.get("provenance", {})
+        assert _rejected_reasons(out2)["travel_days"]["reason"] == "quote_not_found"
 
     def test_bare_number_quote_from_unbound_text_needs_context(self):
         """自由消息/未绑定文本中的裸数字不作为时间命题证据：拒绝并提示
