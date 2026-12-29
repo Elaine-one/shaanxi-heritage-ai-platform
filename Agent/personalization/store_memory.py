@@ -14,6 +14,7 @@ Namespace 约定：``("users", user_id, "memory")``——按用户隔离、跨 T
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -36,6 +37,9 @@ class BaseStoreUserMemory(UserMemory):
         if store is None:
             raise ValueError("BaseStoreUserMemory 需要显式 BaseStore")
         self._store = store
+        # 组合根在同一事件循环内共享这个记忆实例。BaseStore 没有条件删除，
+        # 扫描来源与删键之间不能让另一会话用同一键覆盖为新事实。
+        self._mutation_lock = asyncio.Lock()
 
     @staticmethod
     def _namespace(user_id: str) -> tuple[str, str, str]:
@@ -83,11 +87,15 @@ class BaseStoreUserMemory(UserMemory):
         return facts
 
     async def put_fact(self, fact: UserMemoryFact) -> UserMemoryFact:
-        await self._store.aput(
-            self._namespace(fact.user_id), fact.fact_id,
-            fact.model_dump(mode="json"),
-        )
-        return fact
+        namespace = self._namespace(fact.user_id)
+        async with self._mutation_lock:
+            item = await self._store.aget(namespace, fact.fact_id)
+            if item is not None:
+                current = UserMemoryFact.model_validate(item.value)
+                if not fact.supersedes(current):
+                    return current
+            await self._store.aput(namespace, fact.fact_id, fact.model_dump(mode="json"))
+            return fact
 
     async def retract_thread_facts(self, user_id: str, thread_id: str) -> int:
         """删除该用户下 provenance 指向已删除 Thread 的事实，返回删除条数。
@@ -97,6 +105,10 @@ class BaseStoreUserMemory(UserMemory):
         """
         if not user_id or not thread_id:
             return 0
+        async with self._mutation_lock:
+            return await self._retract_thread_facts(user_id, thread_id)
+
+    async def _retract_thread_facts(self, user_id: str, thread_id: str) -> int:
         namespace = self._namespace(user_id)
         keys: list[str] = []
         offset = 0

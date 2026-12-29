@@ -24,7 +24,10 @@ class InMemoryUserMemory(UserMemory):
     async def put_fact(self, fact: UserMemoryFact) -> UserMemoryFact:
         with self._lock:
             facts = self._facts.setdefault(fact.user_id, [])
-            # 与持久实现同语义：同 fact_id 覆盖（字段级现行事实唯一）。
+            # 与持久实现同语义，迟到或重复处理的旧事实不能覆盖新答复。
+            for current in facts:
+                if current.fact_id == fact.fact_id and not fact.supersedes(current):
+                    return current
             facts[:] = [f for f in facts if f.fact_id != fact.fact_id]
             facts.append(fact)
             return fact

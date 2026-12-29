@@ -15,6 +15,7 @@ import pytest
 from Agent.domain.planning_draft.planning import TravelPlanningCoordinator
 from Agent.orchestration.planning_interaction import build_interaction_answer_sink
 from Agent.personalization import UserMemoryFact
+from Agent.personalization.profile_memory import put_profile_fact
 from Agent.personalization.sqlite_store import (
     ManagedAsyncSqliteStore, default_user_memory_db,
 )
@@ -28,6 +29,76 @@ def _fact(fact_id, user_id, content, thread_id):
 
 
 class TestManagedSqliteStore:
+    def test_late_answer_and_replay_cannot_replace_a_newer_profile(self, tmp_path):
+        async def run():
+            db = str(tmp_path / "memory.db")
+            store = ManagedAsyncSqliteStore(db)
+            memory = BaseStoreUserMemory(store)
+
+            async def save(thread, text, answered_at):
+                await put_profile_fact(
+                    memory, user_id="u1", field="special_requests", label="特殊限制",
+                    display=text, thread_id=thread, source_interaction_id=f"ix-{thread}",
+                    answered_at=answered_at)
+
+            try:
+                await save("newer", "一直吃素", "2026-01-01T10:01:00+00:00")
+            finally:
+                await store.aclose()
+            store = ManagedAsyncSqliteStore(db)
+            memory = BaseStoreUserMemory(store)
+            try:
+                await save("older", "一直不吃辣", "2026-01-01T10:00:00+00:00")
+                await save("same-time", "同刻的另一答复", "2026-01-01T10:01:00+00:00")
+                await save("newer", "重复提取", "2026-01-01T10:02:00+00:00")
+                assert await memory.retract_thread_facts("u1", "older") == 0
+                fact, = await memory.get_facts("u1")
+                assert fact.content == "特殊限制：一直吃素"
+                assert fact.source_interaction_id == "ix-newer"
+                assert fact.created_at.isoformat() == "2026-01-01T10:01:00+00:00"
+                assert await memory.retract_thread_facts("u1", "newer") == 1
+                assert await memory.get_facts("u1") == []
+            finally:
+                await store.aclose()
+
+        asyncio.run(run())
+
+    def test_overwrite_during_thread_retraction_preserves_new_source(self, tmp_path):
+        async def run():
+            deleting = asyncio.Event()
+            resume = asyncio.Event()
+
+            class PausedDeleteStore(ManagedAsyncSqliteStore):
+                async def adelete(self, namespace, key):
+                    deleting.set()
+                    await resume.wait()
+                    return await super().adelete(namespace, key)
+
+            store = PausedDeleteStore(str(tmp_path / "memory.db"))
+            memory = BaseStoreUserMemory(store)
+            try:
+                await memory.put_fact(_fact("f1", "u1", "节奏偏好：轻松悠闲", "old"))
+                retract = asyncio.create_task(memory.retract_thread_facts("u1", "old"))
+                await asyncio.wait_for(deleting.wait(), 5)
+                started = asyncio.Event()
+
+                async def replace():
+                    started.set()
+                    return await memory.put_fact(
+                        _fact("f1", "u1", "节奏偏好：劳逸结合", "new"))
+
+                overwrite = asyncio.create_task(replace())
+                await started.wait()
+                resume.set()
+                removed, saved = await asyncio.gather(retract, overwrite)
+                assert removed == 1 and saved.source_thread_id == "new"
+                assert await memory.get_facts("u1") == [saved]
+            finally:
+                resume.set()
+                await store.aclose()
+
+        asyncio.run(run())
+
     def test_roundtrip_overwrite_and_reopen(self, tmp_path):
         db = str(tmp_path / "memory.db")
 
@@ -209,6 +280,36 @@ class TestDeletionCoordinatorWiring:
 
 
 class TestSinkMemoryEmission:
+    def test_repeated_field_in_batch_uses_only_the_accepted_answer(self):
+        from Agent.personalization import InMemoryUserMemory
+
+        async def run():
+            memory = InMemoryUserMemory()
+            repo = _FakeRepo(TravelPlanningCoordinator.create_draft(
+                draft_id="d1", thread_id="th-1", actor_user_id="u1",
+                favorites=[], selected_ids=[], today=date(2026, 12, 14)))
+            batch = SimpleNamespace(
+                thread_id="th-1", interaction_id="ix-1", questions=[
+                    {"id": "first", "field": "pace", "prompt": "出行节奏？"},
+                    {"id": "second", "field": "pace", "prompt": "偏好的参观节奏？"},
+                ])
+            sink = build_interaction_answer_sink(repo, user_memory=memory)
+            await sink(_FakeHarness(batch), "run-1", None, "u1",
+                       answers=[{"id": "second", "answer": "劳逸结合"},
+                                {"id": "first", "answer": "轻松悠闲"}])
+            assert repo._draft.requirements.value_of("pace") == "balanced"
+            fact, = await memory.get_facts("u1")
+            assert fact.content == "节奏偏好：劳逸结合"
+            version = repo._draft.version
+            batch.interaction_id = "ix-2"
+            await sink(_FakeHarness(batch), "run-2", None, "u1",
+                       answers=[{"id": "first", "answer": "轻松悠闲"},
+                                {"id": "second", "answer": "还没确定"}])
+            assert repo._draft.version == version
+            assert list(await memory.get_facts("u1")) == [fact]
+
+        asyncio.run(run())
+
     def test_profile_fields_only_and_same_field_overwrite(self, tmp_path):
         async def run():
             store = ManagedAsyncSqliteStore(str(tmp_path / "m.db"))

@@ -735,6 +735,7 @@ def build_canonical_persistent_composition(
         readiness_probes=(MySqlReadinessProbe(persistence.pool),),
         planning_repo=persistence.planning_store,
         favorites_provider=favorites_provider,
+        user_memory=user_memory,
         interaction_answer_sink=build_interaction_answer_sink(
             persistence.planning_store, user_memory=user_memory,
             working_plan_reconciler=_working_plan_reconciler(persistence.plan_store),

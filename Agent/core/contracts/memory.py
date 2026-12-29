@@ -38,3 +38,12 @@ class UserMemoryFact(BaseModel):
         return (self.source_thread_id is not None
                 and (self.source_message_id is not None
                      or self.source_interaction_id is not None))
+
+    def supersedes(self, previous: "UserMemoryFact") -> bool:
+        """同一用户与事实键只接受更新的来源。重放同一回答或时间相同均保留原值。"""
+        return (
+            self.user_id == previous.user_id and self.fact_id == previous.fact_id
+            and self.created_at > previous.created_at
+            and (not self.source_interaction_id
+                 or self.source_interaction_id != previous.source_interaction_id)
+        )

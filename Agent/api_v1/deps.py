@@ -54,6 +54,9 @@ class CanonicalDeps:
     readiness_probes: Tuple = ()
     planning_repo: Any = None
     favorites_provider: Any = None
+    # 用户长期记忆（UserMemory 协议）。规划工具对已验证的 Ask 用户偏好
+    # 按既有 profile 策略写入；默认 None 表示未装配，不影响草稿写入。
+    user_memory: Any = None
     # 交互答案的规划落库处理器。签名
     # ``async (harness, run_id, answer, actor) -> None``。默认 None 时 resume
     # 端点跳过该步，草稿写入回退为模型自行调用 update_draft。
