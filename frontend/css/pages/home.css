@@ -1,0 +1,34 @@
+/* 两项总数与按最高级别细分的三项名录统计分行展示。 */
+.stats-section {
+    display: grid;
+    align-items: center;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 1rem 0;
+}
+.stats-section .stat-item {
+    grid-column: span 2;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+.stats-section .stat-item:nth-child(-n + 2) { grid-column: span 3; }
+.stats-section .stat-item:is(:nth-child(2), :nth-child(4), :nth-child(5)) {
+    border-left: 1px solid #e8decf;
+}
+.stats-section .stat-item:nth-child(n + 3) .stat-number { font-size: 1.75rem; }
+.stats-section a.stat-item:hover { text-underline-offset: .25em; }
+.news-preview .news-title { text-decoration: none; line-height: 1.6; }
+.news-preview .news-date { line-height: 1.7; }
+.news-preview .news-title:hover { text-decoration: underline; text-underline-offset: .2em; }
+.shaanxi-decoration { pointer-events: none; bottom: 0; right: 0; width: 92px; height: 92px; }
+
+@media (max-width: 1370px) {
+    .shaanxi-decoration { display: none; }
+}
+@media (max-width: 480px) {
+    .stats-section { padding: 18px 8px; }
+    .stats-section .stat-label { font-size: .78rem; }
+    .news-preview { padding: 18px; }
+    .news-preview .news-item { flex-direction: column; gap: 2px; }
+}

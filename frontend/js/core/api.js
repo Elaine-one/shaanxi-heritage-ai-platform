@@ -112,6 +112,8 @@ const heritageAPI = {
         return apiRequest('/items/regions/');
     },
 
+    getHomepage: () => apiRequest('/items/homepage/', { cache: 'no-store' }),
+
     getStats: () => {
         return apiRequest('/items/stats/');
     },

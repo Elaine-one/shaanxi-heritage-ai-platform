@@ -703,6 +703,8 @@ footer::before {
 /* 统计数据部分 */
 .stats-section {
     display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
     justify-content: space-between;
     background-color: rgba(255, 255, 255, 0.8);
     padding: 25px;
@@ -711,6 +713,8 @@ footer::before {
     border: 1px solid rgba(212, 185, 106, 0.3);
 }
 
+.stats-section .stat-item { flex: 1 1 110px; text-decoration: none; }
+.stats-section a.stat-item:hover { text-decoration: underline; color: var(--shaanxi-red); }
 .stat-item {
     text-align: center;
     padding: 0 15px;

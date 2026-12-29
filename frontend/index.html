@@ -8,10 +8,11 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link rel="shortcut icon" href="/static/common/favicon.ico">
     <link rel="stylesheet" type="text/css" href="/css/base/common.css?v=20261230-ui">
+    <link rel="stylesheet" href="/css/pages/home.css?v=20261230-ui">
     <link rel="stylesheet" href="/css/components/modal.css">
     <link rel="stylesheet" href="/css/components/notification.css">
     <!-- 先加载API相关脚本 -->
-    <script src="/js/core/api.js" defer></script>
+    <script src="/js/core/api.js?v=20261230-home" defer></script>
     <script src="/js/core/sanitizer.js" defer></script>
     <script src="/js/api/heritage-api.js" defer></script>
     <!-- 用户认证脚本 -->
@@ -61,7 +62,7 @@
         <div class="fireworks firework2"></div>
         <div class="fireworks firework3"></div>
         
-        <div class="shaanxi-decoration"></div>
+        <div class="shaanxi-decoration" aria-hidden="true"></div>
         
         <div class="main-title">
             <h2>陕西非物质文化遗产</h2>
@@ -89,22 +90,26 @@
             </div>
             
             <div class="stats-section">
-                <div class="stat-item">
-                    <span class="stat-number" id="stat-national">--</span>
-                    <span class="stat-label">国家级非遗</span>
-                </div>
-                <div class="stat-item">
-                    <span class="stat-number" id="stat-provincial">--</span>
-                    <span class="stat-label">省级非遗</span>
-                </div>
-                <div class="stat-item">
-                    <span class="stat-number" id="stat-city">--</span>
-                    <span class="stat-label">市县级非遗</span>
-                </div>
+                <a class="stat-item" href="/pages/non-heritage-list.html">
+                    <span class="stat-number" id="stat-total">--</span>
+                    <span class="stat-label">收录项目</span>
+                </a>
                 <div class="stat-item">
                     <span class="stat-number" id="stat-creations">--</span>
                     <span class="stat-label">公开创作作品</span>
                 </div>
+                <a class="stat-item" href="/pages/non-heritage-list.html?highest_level=国家级">
+                    <span class="stat-number" id="stat-national">--</span>
+                    <span class="stat-label">最高为国家级</span>
+                </a>
+                <a class="stat-item" href="/pages/non-heritage-list.html?highest_level=省级">
+                    <span class="stat-number" id="stat-provincial">--</span>
+                    <span class="stat-label">最高为省级</span>
+                </a>
+                <a class="stat-item" href="/pages/non-heritage-list.html?highest_level=市级">
+                    <span class="stat-number" id="stat-city">--</span>
+                    <span class="stat-label">最高为市级</span>
+                </a>
             </div>
             
             <div class="news-preview">
@@ -153,7 +158,7 @@
     <script src="/js/utils/date-utils.js" defer></script>
     
     
-    <script src="/js/pages/index.js" defer></script> 
+    <script src="/js/pages/index.js?v=20261230-stats" defer></script>
     <script src="/js/shared/notice-copy.js?v=20261219" defer></script>
     <script src="/js/components/knowledge-assistant.js?v=20261225" defer></script>
 </body>
