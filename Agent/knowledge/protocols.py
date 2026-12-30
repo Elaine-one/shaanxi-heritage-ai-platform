@@ -67,6 +67,8 @@ class RetrievalResult:
     missing_subjects: tuple[str, ...] = ()
     ambiguous_subjects: tuple[str, ...] = ()
     feedback: str = ""
+    #: 仅用于共享别名的并列说明。按目录列出全部候选，不能因本次只查到一方而缩小。
+    alternative_project_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "evidence", tuple(self.evidence))
@@ -74,6 +76,7 @@ class RetrievalResult:
         object.__setattr__(self, "matched_subjects", tuple(self.matched_subjects))
         object.__setattr__(self, "missing_subjects", tuple(self.missing_subjects))
         object.__setattr__(self, "ambiguous_subjects", tuple(self.ambiguous_subjects))
+        object.__setattr__(self, "alternative_project_ids", tuple(self.alternative_project_ids))
 
     @property
     def is_empty(self) -> bool:

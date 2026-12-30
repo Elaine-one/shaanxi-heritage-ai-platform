@@ -36,7 +36,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from typing import Callable, Protocol
@@ -791,15 +791,5 @@ class PublishedCorpusKnowledgeRetriever:
                     explanation=ev.explanation,
                 )
             )
-        return RetrievalResult(
-            evidence=evidence,
-            status=result.status,
-            degraded_backends=result.degraded_backends,
-            requested_mode=result.requested_mode,
-            no_match=result.no_match,
-            match_status=result.match_status,
-            matched_subjects=result.matched_subjects,
-            missing_subjects=result.missing_subjects,
-            ambiguous_subjects=result.ambiguous_subjects,
-            feedback=result.feedback,
-        )
+        # 发布层只为证据附加版本，保留检索层给出的主体身份和消歧信息。
+        return replace(result, evidence=tuple(evidence))

@@ -612,11 +612,12 @@ class TestWebsiteKnowledgeCitations:
     )
 
     def _reply(self, content, *, stream=(), evidence=(_PUBLIC_EVIDENCE,), match_status="matched",
-               question="表演形式是什么？", history=()):
+               question="表演形式是什么？", alternatives=(), history=()):
         class Retrieval:
             async def retrieve(self, request):
                 return RetrievalResult(
                     evidence=evidence, match_status=match_status,
+                    alternative_project_ids=alternatives,
                     no_match=match_status == "no_match",
                 )
 
@@ -777,6 +778,35 @@ class TestWebsiteKnowledgeCitations:
         assert "event: done" not in response.text
         response, _ = self._reply("not_found\n请确认具体项目。", match_status=status)
         assert response.json() == {"status": "not_found", "answer": "请确认具体项目。", "sources": []}
+
+    def test_shared_name_allows_a_sourced_comparison_but_not_a_one_sided_claim(self):
+        other = KnowledgeEvidence(
+            source_type="vector", score=0.8, heritage_id="heritage-13", content="乙地鼓舞为独舞。",
+            provenance={"scope": "public", "title": "乙地鼓舞"},
+        )
+        options = dict(evidence=(_PUBLIC_EVIDENCE, other), match_status="ambiguous",
+                       alternatives=("heritage-12", "heritage-13"), question="两地的鼓舞各怎么演？")
+        parts = ("answered\n安塞腰鼓以集体表演为主。[1]", "乙地鼓舞为独舞。[2]")
+        response, payload = self._reply("".join(parts), **options)
+        assert payload["retrieval_feedback"]["can_compare"] is True
+        assert response.json()["status"] == "answered"
+        stream, _ = self._reply("".join(parts), stream=parts, **options)
+        frames = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+        assert frames[-1] == response.json()
+        assert "".join(frame["delta"] for frame in frames[:-1]) == frames[-1]["answer"]
+
+        one_side = parts[0] + "[1]"
+        rejected, _ = self._reply(one_side, **options)
+        assert rejected.json()["details"]["reason"] == "invalid_citation"
+        stream, _ = self._reply(one_side, stream=(one_side,), **options)
+        assert "event: error" in stream.text and "event: content_delta" not in stream.text
+
+        options["evidence"] = (_PUBLIC_EVIDENCE, other.model_copy(update={"provenance": {"scope": "private"}}))
+        clarification, payload = self._reply("not_found\n你指哪个地区？", **options)
+        assert payload["retrieval_feedback"]["can_compare"] is False
+        assert clarification.json()["status"] == "not_found"
+        rejected, _ = self._reply(parts[0], **options)
+        assert rejected.json()["details"]["reason"] == "invalid_answer"
 
     def test_whitespace_only_public_evidence_cannot_support_a_claim(self):
         blank = _PUBLIC_EVIDENCE.model_copy(update={"content": "\n  "})

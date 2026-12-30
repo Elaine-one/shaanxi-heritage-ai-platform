@@ -522,12 +522,17 @@ class CorpusKnowledgeRetriever:
                     if len(policy_docs) == 1:
                         notes.append(f"本次片段中未定位到{label}条首，请核对文件和条号。")
         uncertain = self._unresolved(analysis.rewritten_query, projects, analysis.subjects)
+        # 共享别名可以按项目逐一说明。同名人物、文件和未指明的代词不能靠项目数量消歧。
+        alternatives = ()
+        if concepts and len(ambiguous) == len(concepts):
+            alternatives = tuple(dict.fromkeys(key for concept in concepts for key in concept.members))
         if not selected:
             status = "no_match"
             feedback = "未检索到可靠的非遗资料。"
         elif ambiguous:
             status = "ambiguous"
-            feedback = "请先确认查询对象。"
+            feedback = ("可分项目说明，不能擅自选定其中一项。"
+                        if alternatives and returned.issuperset(alternatives) else "请先确认查询对象。")
         elif missing or omitted or uncertain or unconfirmed_policy or (len(policy_docs) > 1 and len(labels) > 1):
             status = "partial"
             feedback = f"已检索到：{'、'.join(matched)}。" if matched else ""
@@ -554,6 +559,7 @@ class CorpusKnowledgeRetriever:
             match_status=status, matched_subjects=tuple(dict.fromkeys(matched)),
             missing_subjects=tuple(dict.fromkeys(missing + omitted + uncertain)),
             ambiguous_subjects=tuple(ambiguous), feedback=feedback + "".join(notes),
+            alternative_project_ids=alternatives,
         )
 
     async def retrieve(self, request: RetrievalRequest) -> RetrievalResult:

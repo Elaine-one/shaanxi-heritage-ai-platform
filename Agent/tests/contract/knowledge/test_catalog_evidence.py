@@ -7,6 +7,7 @@ import pytest
 from Agent.knowledge.indexes.chroma_index import ChromaVectorIndex
 from Agent.knowledge.indexes.vector_index import ChunkHit, InMemoryVectorIndex
 from Agent.knowledge.ingestion.catalog_snapshot import entities
+from Agent.knowledge.ingestion.ingestion import PublishedCorpusKnowledgeRetriever
 from Agent.knowledge.models import KnowledgeChunk
 from Agent.knowledge.protocols import RetrievalRequest
 from Agent.knowledge.retrieval.corpus_retrieval import CorpusKnowledgeRetriever
@@ -98,9 +99,32 @@ async def test_same_name_people_use_relationship_and_distinct_people_get_slots()
               _chunk("b-p1", "b", "乙地木偶戏 · 张甲")]
     result = await _query("张甲是谁", chunks)
     assert result.match_status == "ambiguous"
+    assert not result.alternative_project_ids
     result = await _query("甲地木偶戏的张甲和吕乙的个人编号", chunks, limit=2)
     assert {e.provenance["doc_id"] for e in result.evidence} == {"a-p1", "a-p2"}
     assert result.match_status == "matched" and "未见个人编号" in result.feedback
+
+
+@pytest.mark.asyncio
+async def test_shared_alias_reports_every_project_even_when_only_one_fits():
+    chunks = [_chunk("a", "a", "甲地木偶戏"), _chunk("b", "b", "乙地木偶戏")]
+
+    async def embed(query):
+        return [1.0]
+
+    index = InMemoryVectorIndex()
+    await index.add(chunks, [[1.0], [1.0]])
+    published = PublishedCorpusKnowledgeRetriever(
+        index=index, catalog=_catalog(), embedding_provider=SimpleNamespace(embed_query=embed),
+        corpus_id="public", revision_id="current", allowed_scopes=frozenset({"public"}),
+        check_catalog=lambda: "verified",
+    )
+    for limit in (1, 2):
+        result = await published.retrieve(RetrievalRequest(query="旧木偶的表演特色", top_k=limit))
+        assert result.match_status == "ambiguous"
+        assert set(result.alternative_project_ids) == {"a", "b"}
+        assert len(result.evidence) == limit
+        assert all(item.provenance["revision_id"] == "current" for item in result.evidence)
 
 
 @pytest.mark.asyncio
