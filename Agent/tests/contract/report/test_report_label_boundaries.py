@@ -42,7 +42,7 @@ def test_public_operation_projects_purpose_aware_labels():
     partial = public_operation({**base, "assessment": "partial",
                                 "goal": {"purpose": "executable"}})
     assert draft["assessment_label"] == "意向预览 · 内容已保存"
-    assert executable["assessment_label"] == "最终攻略 · 内容已保存"
+    assert executable["assessment_label"] == "出行攻略 · 内容已保存"
     assert partial["assessment_label"] == "出行攻略 · 部分安排待补齐"
     assert _ASSESSMENT_LABELS["complete"] == "行程攻略 · 内容已保存"
     assert assessment_label("unknown") == "unknown"

@@ -305,5 +305,15 @@ def test_complete_draft_report_does_not_claim_final_guide():
         status="saved", assessment="complete", result_artifact_id="artifact-1",
         goal={"purpose": "executable", "source_message_id": "m-1",
               "core_requirements": []}))
-    assert "内容已完整" in draft and "最终攻略" not in draft
-    assert "可作为最终攻略使用" in executable
+    assert "意向预览已生成并保存" in draft and "最终攻略" not in draft
+    assert "出行攻略已生成并保存" in executable
+    assert "可作为最终攻略使用" not in executable
+
+
+def test_saved_reply_includes_the_published_version_confirmation():
+    operation = _operation(status="saved", assessment="partial", result_artifact_id="artifact-1")
+    service = _Service(_Operations(operation))
+    service.saved_confirmation = lambda op, actor: "核对当日入馆与预约要求"
+    task = ReportTaskPolicy(service).current(run_id="r-1", thread_id="t-1", actor_user_id="u-1")
+    assert "已保存" in task.summary and "核对当日入馆与预约要求" in task.summary
+    assert task.summary.count("核对当日入馆与预约要求") == 1

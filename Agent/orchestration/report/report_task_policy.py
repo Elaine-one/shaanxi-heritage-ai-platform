@@ -402,13 +402,23 @@ class ReportTaskPolicy:
                 # 卡片"攻略已保存"一致，不得写"还未保存"；partial 不承诺
                 # "报告里已逐条标注"（缺日/核心未验证类 partial 只有状态条）。
                 purpose = (operation.get("goal") or {}).get("purpose")
-                complete_summary = ("攻略已生成并保存，可作为最终攻略使用。"
+                complete_summary = ("出行攻略已生成并保存。"
                                     if purpose == "executable"
-                                    else "攻略已生成并保存，内容已完整。")
+                                    else "意向预览已生成并保存。")
                 summary = {"complete": complete_summary,
                            "partial": "攻略已保存；其中部分安排还需要核实或确认。",
                            "needs_decision": "攻略已保存（待确认版）：还需要你确认"
                                              "几项核心安排，再生成最终版。"}[status]
+                # 仅从已保存版本摘录。历史文件可能没有可读的章节快照。
+                if hasattr(self.service, "saved_confirmation"):
+                    try:
+                        confirmation = self.service.saved_confirmation(operation, actor_user_id)
+                    except Exception as error:  # 已保存的事实不因附加说明不可读而改变
+                        _LOG.warning("report confirmation unavailable: %s", type(error).__name__)
+                        confirmation = ""
+                    summary += " 可在攻略卡片查看或下载 HTML。"
+                    if confirmation:
+                        summary += "\n\n攻略中的出发前确认\n\n" + confirmation
             elif operation["status"] != "open":
                 status = "failed"
                 summary = "本次攻略未完成保存。" + _retained(operation)
@@ -475,7 +485,7 @@ class ReportTaskPolicy:
             facts = (self.service.current_trip_facts(operation)
                      if hasattr(self.service, "current_trip_facts") else None)
             pending_instruction += _trip_facts_text(facts)
-        digest = "" if scope else self._research_digest(thread_id, actor_user_id)
+        digest = "" if scope or status != "pending" else self._research_digest(thread_id, actor_user_id)
         if digest:
             pending_instruction += " " + digest
         # 阶段工具面单一来源：allowed_tools 字段与收尾声明的 can_edit 判定

@@ -85,7 +85,7 @@ def assessment_label(assessment: str, purpose: str | None = None) -> str:
     if purpose == "draft":
         prefix = "意向预览"
     elif purpose == "executable":
-        prefix = "最终攻略" if assessment == "complete" else "出行攻略"
+        prefix = "出行攻略"
     else:
         prefix = "行程攻略" if assessment == "complete" else "预览"
     suffix = {"complete": "内容已保存",

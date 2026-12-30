@@ -72,10 +72,10 @@ def simplified_report_descriptor():
         "写作规范、事实边界（未覆盖信息写“待核实”）、补查与冲突处理以本轮 export-preview 技能/参考规范为准"
         "（含项目简介边界、12306 车次口径、班次/路线统计表述与预算费用口径）。"
         "title 只写行程主题（目的地/天数/核心体验），不要附带状态后缀。"
-        "返回 saved=true 才表示已保存；assessment=complete 表示按本次 purpose 的核心要求完整交付"
-        "（draft 是完整意向预览，executable 且 complete 才是可直接执行的最终攻略）；"
+        "返回 saved=true 才表示已保存；assessment=complete 仅表示已通过可检查的结构和事实约束"
+        "（draft 仍是意向预览，不能保证实时接待或每句解说已核验）；"
         "partial/needs_decision 为待补齐/待确认预览，不能称为已完成或最终可执行。"
-        "面向用户只说已保存/已生成新版攻略或 assessment_label，不复述 report_version、"
+        "保存成功后系统直接展示状态和出发前确认。该节应简明列出实际待核事项，不复述 report_version、"
         "版本序号、artifact/operation ID 等内部字段。失败时旧报告保留，不能宣称已生成。"),
         input_schema={"type": "object", "properties": {
             "operation_id": {"type": "string"},

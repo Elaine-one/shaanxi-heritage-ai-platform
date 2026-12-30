@@ -104,6 +104,19 @@ class ReportDeliveryService:
         self.persistence = persistence
         self.operations = persistence.report_store
 
+    def saved_confirmation(self, operation, actor):
+        """复用同一版攻略的出发前确认，避免聊天另写一套事实。"""
+        artifact = self.persistence.artifact_store.get(operation["result_artifact_id"], actor)
+        if (artifact.artifact_id != operation["result_artifact_id"]
+                or artifact.owner_user_id != actor or artifact.thread_id != operation["thread_id"]
+                or artifact.plan_id != operation["plan_id"]
+                or artifact.revision_id != operation["source_revision_id"]
+                or artifact.metadata.get("requirements_version") != operation["requirements_version"]):
+            return ""
+        sections = artifact.request_parameters.get("commentary") or {}
+        text = sections.get("uncertain") if isinstance(sections, Mapping) else None
+        return text.strip() if isinstance(text, str) else ""
+
     def _edit_base(self, operation, actor):
         # 只读操作激活时锁定的上一版。最终并发检查仍在 publish 的事务中完成。
         key = operation.get("expected_latest_report_id")
@@ -556,6 +569,7 @@ class ReportDeliveryService:
                       "generator": "simplified-hybrid",
                       "purpose": goal.purpose,
                       "assessment_label": assessment_label(assessment, goal.purpose),
+                      "assessment_reason": assessment_details.get("reason"),
                       "frozen_research_cutoff": cutoff,
                       "supplementary_research": supplementary_metadata,
                       "supplementary_conflict_count": len(supplementary_conflicts),

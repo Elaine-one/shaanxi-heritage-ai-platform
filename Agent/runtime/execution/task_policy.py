@@ -61,35 +61,14 @@ class TaskContract:
 SAVED_TASK_STATUSES = frozenset({"complete", "partial", "needs_decision"})
 
 
-def task_saved_before_provider_failure(
-        task: TaskContract | None, error: Exception, *,
-        has_pending_work: bool = False) -> bool:
-    """保存成功后的模型服务故障，才允许沿用已保存业务结果。
-
-    仅靠“task 状态是 complete”不够：必须是报告操作已有 operation_id 和
-    来源 revision（publish 已按该来源做 CAS），且没有待执行工具/待结算
-    批次（失败只发生在最后的非必要回复阶段）。其他错误、来源缺失或仍有
-    必要工作时一律按真实失败处理。
-    """
+def has_saved_result(task: TaskContract | None, state: Mapping[str, Any]) -> bool:
+    """已提交的产物本身就是任务结果。未结算的工具批仍须按原路径恢复。"""
     if task is None or task.status not in SAVED_TASK_STATUSES:
         return False
-    if has_pending_work or not task.operation_id:
-        return False
-    source_revision_id = (task.input_state or {}).get("source_revision_id")
-    artifact_id = (task.input_state or {}).get("result_artifact_id")
-    if not source_revision_id or not artifact_id:
-        return False
-    code = getattr(getattr(error, "code", None), "value", None)
-    if code is None:
-        code = str(getattr(error, "code", "") or "")
-    if code == "MODEL_PROVIDER_UNAVAILABLE":
-        return True
-    if code == "RUN_LIMIT_EXCEEDED":
-        details = getattr(getattr(error, "error", None), "details", None)
-        return isinstance(details, Mapping) and (
-            details.get("reason") == "wall_clock_deadline")
-    return False
-
+    evidence = task.input_state or {}
+    return bool(task.operation_id and task.summary and evidence.get("source_revision_id")
+                and evidence.get("result_artifact_id")
+                and not state.get("pending_calls") and not state.get("batch_plan"))
 
 
 def task_terminal_content(task: TaskContract, model_content: str) -> str:

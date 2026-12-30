@@ -3282,7 +3282,7 @@ def test_complete_label_and_distance_rounding_do_not_overclaim():
     assert "最终" not in assessment_label("complete", "draft")
     assert assessment_label("partial", "draft") == "意向预览 · 部分安排待补齐"
     assert assessment_label("needs_decision", "draft") == "意向预览 · 需要先确认"
-    assert assessment_label("complete", "executable") == "最终攻略 · 内容已保存"
+    assert assessment_label("complete", "executable") == "出行攻略 · 内容已保存"
     assert assessment_label("partial", "executable") == "出行攻略 · 部分安排待补齐"
     assert _format_distance(29.353) == "29.4"
     assert _format_distance(35.171) == "35.2"

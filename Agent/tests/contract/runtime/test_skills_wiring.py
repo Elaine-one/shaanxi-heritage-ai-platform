@@ -168,7 +168,8 @@ class TestSkillAuthoring:
         report = loader.load("export-preview")
         assert "begin_report_task" in report.body and "save_travel_report" in report.body
         assert "待核实" in loader.read_resource("export-preview", "references/report-writing-spec.md")
-        assert "自动保存" in report.body and "assessment" in report.body
+        assert "自动保存" in report.metadata.description
+        assert "保存后直接向用户展示回执" in report.body and "assessment" in report.body
 
     def test_body_is_loaded_on_demand_and_mentions_real_tools(self):
         loader = FileSystemSkillLoader()

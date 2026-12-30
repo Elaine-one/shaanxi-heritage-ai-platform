@@ -1614,22 +1614,22 @@ class TestSavedTaskWallClockUsage:
         assert policy.settled == []
         note = final["content_parts"][-1]
         assert "攻略已生成并保存" in note
-        assert "已保存的成果不受影响" in note
+        assert note == self._task().summary
         # pending 账本并入本轮真实用量（37 tokens / 1 step），漏记会被测出。
         assert final["total_tokens"] == 37
         assert final["model_steps"] == 1
 
-    def test_mid_call_wall_clock_deadline_keeps_saved_outcome_and_usage(self):
+    def test_saved_task_skips_model_even_with_ample_time_and_preserves_prior_usage(self):
         final, model, policy = self._run(deadline_seconds=600, mid_call=True)
-        assert model.steps_taken == 1
+        assert model.steps_taken == 0
         assert final["terminal_payload"] == {
             "operation_id": "op-saved", "business_outcome": "complete",
             "assessment": "complete"}
         assert not final.get("budget_exhausted")
         assert policy.settled == []
         assert final["content_parts"][-1] == "攻略已生成并保存，可作为最终攻略使用。"
-        # 调用中断时已发生的预留费用（100）并入 pending 账本后在本轮结算。
-        assert final["total_tokens"] == 100
+        # 已有的 37 必须结算；不应再产生一次调用的 100 预留。
+        assert final["total_tokens"] == 37
         assert final["model_steps"] == 1
 
     def test_pending_task_wall_clock_note_is_declared_by_task(self):

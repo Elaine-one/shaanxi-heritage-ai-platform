@@ -85,12 +85,13 @@ def test_activation_precedes_parallel_research_and_upgrades_before_next_model_st
     ], on_step=lambda request: budgets.append(request.budget.remaining_tokens))
     loop, events = build_loop(model, policy, [activation, make_tool("research", research), make_tool("publish", publish)])
     result = run(loop)
-    # 保存态保留模型自然终答；任务状态由 terminal_payload 承载，不被正文改写。
-    assert result.status is RunStatus.COMPLETED and result.content == "模型成功宣言"
+    # 持久化产物是交付终点，不再向模型支付一轮重复宣告的费用。
+    assert result.status is RunStatus.COMPLETED and result.content == "已保存"
+    assert model.steps_taken == 2
     assert result.terminal_payload == {"operation_id": "op-test",
                                        "business_outcome": "complete",
                                        "assessment": "complete"}
-    assert order == ["activation", "research"] and budgets == [100, 380, 280]
+    assert order == ["activation", "research"] and budgets == [100, 380]
 
 
 def test_model_done_without_saved_result_gets_one_nudge_then_truthful_summary():
@@ -112,8 +113,7 @@ def test_saved_partial_never_becomes_complete_from_model_prose():
     policy = Policy(contract(status="partial", summary="已保存，核心场次待核实"))
     loop, _ = build_loop(FakeModel([ModelResponse(content="场次全部查实", done=True)]), policy)
     content = run(loop).content
-    # 模型正文保留在前，真实状态摘要补充在后：正文不能把 partial 说成 complete。
-    assert content.startswith("场次全部查实")
+    assert "场次全部查实" not in content
     assert "已保存，核心场次待核实" in content
 
 
@@ -231,7 +231,7 @@ def test_task_activation_note_prefix_is_declared():
     """任务激活注记前缀由任务声明（TaskContract.activation_note_prefix）。
 
     报告任务声明领域前缀；未声明（缺省或未配置该属性的任务替身）回退任务
-    无关通用前缀，内核不硬编码领域词。非 pending 任务不产生注记。
+    无关通用前缀，内核不硬编码领域词。非 pending 任务缺少结果摘要时不产生注记。
     """
     from types import SimpleNamespace
 
@@ -598,13 +598,17 @@ def test_finalization_rejection_is_state_error_not_revision_conflict():
         ModelResponse(tool_calls=[tool_call("x", "expand"), tool_call("c", "commit")]),
         ModelResponse(done=True),
     ])
-    loop, _ = build_loop(model, policy, [make_tool("expand", expand), tool])
+    loop, events = build_loop(model, policy, [make_tool("expand", expand), tool])
     run(loop)
     assert called == ["publish"]
-    rejected = [r for r in model.requests[1].pending_tool_results if not r.ok]
-    assert rejected and rejected[0].error_code is ErrorCode.VALIDATION_ERROR
-    assert rejected[0].error_code is not ErrorCode.PLAN_REVISION_CONFLICT
-    assert "read_thread_research" in rejected[0].error_message
+    # 交付后不再调模型，从已投影的执行回执核对拒绝原因。
+    rejected = [e.payload for e in events.list_events("run")
+                if e.type is EventType.TOOL_RESULT and not e.payload["ok"]]
+    assert len(rejected) == 1
+    assert rejected[0]["error_code"] == ErrorCode.VALIDATION_ERROR.value
+    assert rejected[0]["error_code"] != ErrorCode.PLAN_REVISION_CONFLICT.value
+    assert "read_thread_research" in rejected[0]["error_message"]
+    assert "修改工作稿" not in rejected[0]["error_message"]
 
 
 class _ReservingModel(BaseFakeModel):
@@ -711,47 +715,17 @@ def test_visible_claim_guard_is_receipt_driven_and_ignores_prose_claims():
         "write_status": "ok", "write": {"revision_id": "rev-1"}}) is None
 
 
-def test_provider_failure_after_saved_task_keeps_business_outcome():
-    from types import SimpleNamespace
+def test_saved_task_requires_durable_result_and_settled_batch():
+    from Agent.runtime.execution.task_policy import has_saved_result
 
-    from Agent.core.contracts import ErrorCode
-    from Agent.runtime.execution.task_policy import (
-        TaskContract, task_saved_before_provider_failure,
-    )
-
-    saved = TaskContract(
-        key="report", token_budget=1, model_steps=1, tool_rounds=1,
-        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
-        reserve_seconds=0, output_tokens=1, pending_instruction="",
-        operation_id="op-1", input_state={"source_revision_id": "rev-1",
-        "result_artifact_id": "artifact-1"},
-        status="complete", summary="攻略已生成并保存。")
-    pending = TaskContract(
-        key="report", token_budget=1, model_steps=1, tool_rounds=1,
-        wall_seconds=1, reserve_tokens=0, reserve_steps=0,
-        reserve_seconds=0, output_tokens=1, pending_instruction="",
-        operation_id="op-1", input_state={"source_revision_id": "rev-1",
-        "result_artifact_id": "artifact-1"},
-        status="pending", summary="尚未保存。")
-    unavailable = SimpleNamespace(code=ErrorCode.MODEL_PROVIDER_UNAVAILABLE)
-    assert task_saved_before_provider_failure(saved, unavailable) is True
-    assert task_saved_before_provider_failure(pending, unavailable) is False
-    assert task_saved_before_provider_failure(saved, SimpleNamespace(
-        code=ErrorCode.RUN_LIMIT_EXCEEDED)) is False
-    deadline_error = SimpleNamespace(
-        code=ErrorCode.RUN_LIMIT_EXCEEDED,
-        error=SimpleNamespace(details={"reason": "wall_clock_deadline"}))
-    assert task_saved_before_provider_failure(saved, deadline_error) is True
-    assert task_saved_before_provider_failure(pending, deadline_error) is False
-    assert task_saved_before_provider_failure(
-        replace(saved, operation_id=None), unavailable) is False
-    assert task_saved_before_provider_failure(
-        replace(saved, input_state={"source_revision_id": ""}), unavailable) is False
-    assert task_saved_before_provider_failure(
-        replace(saved, input_state={"source_revision_id": "rev-1",
-                                  "result_artifact_id": ""}), unavailable) is False
-    assert task_saved_before_provider_failure(
-        saved, unavailable, has_pending_work=True) is False
+    saved = contract(status="complete", summary="攻略已保存")
+    assert has_saved_result(saved, {})
+    assert not has_saved_result(replace(saved, status="pending"), {})
+    assert not has_saved_result(replace(saved, operation_id=None), {})
+    assert not has_saved_result(replace(saved, input_state={"source_revision_id": "rev"}), {})
+    assert not has_saved_result(replace(saved, input_state={"result_artifact_id": "file"}), {})
+    assert not has_saved_result(saved, {"pending_calls": ["call"]})
+    assert not has_saved_result(saved, {"batch_plan": {"round": 1}})
 
 
 def test_provider_failure_after_report_save_does_not_fail_the_run():
@@ -780,6 +754,7 @@ def test_provider_failure_after_report_save_does_not_fail_the_run():
     result = run(loop)
     assert result.status is RunStatus.COMPLETED
     assert result.content == "攻略已生成并保存。"
+    assert len(model.requests) == 1
     assert result.terminal_payload["business_outcome"] == "complete"
 
 
@@ -843,3 +818,16 @@ def test_planning_keeps_discovery_and_research_within_runtime_permissions():
 
     allowed = ("load_skill", "search_tools", "lookup_travel_route", "replace_itinerary_days")
     assert stage_allowed_tools(SimpleNamespace(allowed_tools=allowed), None) == allowed
+
+
+def test_saved_task_ends_before_another_model_call_or_interaction():
+    for status in ("complete", "partial", "needs_decision"):
+        task = contract(status=status, reserve_tokens=500, summary="已保存本次成果",
+                        finalization_instruction="再次发起发布", allowed_tools=("publish",))
+        model = FakeModel([ModelResponse(request_interaction=True, interaction_prompt="继续？")])
+        loop, _ = build_loop(model, Policy(task))
+        result = run(loop)
+        assert result.status is RunStatus.COMPLETED
+        assert result.content == task.summary
+        assert result.terminal_payload["assessment"] == status
+        assert model.requests == []

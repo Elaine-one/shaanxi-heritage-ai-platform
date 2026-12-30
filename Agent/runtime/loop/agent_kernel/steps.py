@@ -38,7 +38,7 @@ from Agent.runtime.checkpointing.stage_journal import STAGE_VERSION, digest
 from Agent.runtime.tooling.tools import ToolResult
 from Agent.runtime.execution.task_policy import (
     SAVED_TASK_STATUSES,
-    task_saved_before_provider_failure,
+    has_saved_result,
     task_terminal_content,
     visible_claim_correction,
 )
@@ -869,7 +869,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             return {}
         _check_cancelled(ctx)
         task = _lookup_task(ctx)
-        if task and task.status == "blocked":
+        if has_saved_result(task, working) or (task and task.status == "blocked"):
             return {}
         deadline = _deadline(working)
         policy: dict[str, Any] = {}
@@ -935,6 +935,12 @@ class AgentStepsMiddleware(AgentMiddleware):
         state = dict(request.state)
         _check_cancelled(ctx)
         task = _lookup_task(ctx)
+        if has_saved_result(task, state):
+            # 复用终态投影及其检查点。保存之后不再让模型重新解释已交付内容、
+            # 发起另一份任务或请求用户回答。
+            return AIMessage(content=task.summary, response_metadata={
+                "heritage_done": True, "heritage_note": task.summary,
+                "heritage_terminal": _gate_terminal_payload(task)})
         if task and task.status == "blocked":
             # 权威业务停止：无需模型调用重新发现已耗尽的修复额度。语义随
             # AIMessage checkpoint 化，after_model 据此记录（崩溃安全）。
@@ -1244,23 +1250,6 @@ class AgentStepsMiddleware(AgentMiddleware):
                     overflow_checkpoint = our_request.context_checkpoint
                     ctx.current_model_request = our_request
                     result = await handler(request)
-                elif task_saved_before_provider_failure(
-                        task, error,
-                        has_pending_work=bool(state.get("pending_calls")
-                                              or state.get("batch_plan"))):
-                    # 报告已持久化且没有待执行工具/待结算批次；provider
-                    # 失败只发生在最后的非必要回复阶段。保留已发生成本，
-                    # 用任务摘要作为终态可见正文；其他失败仍走原失败路径。
-                    await _retain_stage_costs(ctx, model_steps + 1)
-                    note = task_terminal_content(task, "")
-                    return AIMessage(content=note, response_metadata={
-                        "heritage_done": True, "heritage_note": note,
-                        "heritage_terminal": {
-                            "operation_id": task.operation_id,
-                            "business_outcome": task.status,
-                            "assessment": task.status,
-                        },
-                    })
                 elif _wall_clock_deadline_error(error):
                     # 模型调用中途撞上墙钟截止点：不是供应方故障，按与调用前
                     # 闸门相同的“时间不足”口径体面收尾（已保存成果保留、已
@@ -1953,8 +1942,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                     "kind": "reject", "call": _tool_call_to_dict(call),
                     "result": _tool_result_to_dict(ToolResult(
                         tool_call_id=call.tool_call_id, name=call.name, ok=False,
-                        error_message="当前处于任务收尾预留：新的检索已暂停。已有资料用 read_thread_research 读取，"
-                            "随后修改工作稿并生成保存；不要把已经查到的资料当成未查。",
+                        error_message="当前处于任务收尾预留，新的检索已暂停。按需用 read_thread_research 核对已有资料，在当前任务范围内收尾。",
                         error_code=ErrorCode.VALIDATION_ERROR, retryable=False))}
         # 激活先行：串行 journal 化执行；任一失败整批拒绝。
         activations = [call for call in call_objs
