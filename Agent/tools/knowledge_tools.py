@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import asdict
-import math
 from typing import Any, Callable
 
 from Agent.core.contracts import ErrorCode, ToolDescriptor
 from Agent.infrastructure.knowledge_graph import Neo4jHeritageGraphReader, load_graph_reader  # noqa: F401 - re-exported for callers
-from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader
-from Agent.infrastructure.knowledge_graph.neo4j_reader import PROJECT_QUERIES
-from Agent.domain.itinerary.travel_planning import HeritageQuerySpec
-from Agent.domain.itinerary.travel_planning import rank_by_distance
+from Agent.infrastructure.knowledge_graph.project_reader import GraphHeritageProjectReader, profile_from_row
+from Agent.infrastructure.knowledge_graph.neo4j_reader import GraphReadError
+from Agent.infrastructure.knowledge_graph.query_contract import (
+    ENUMS, MODE_FIELDS, NUMBERS, PROJECT_QUERIES, TEXT_LIMITS, validate_query,
+)
+from Agent.domain.itinerary.travel_planning import HeritageQuerySpec, rank_by_distance, validate_heritage_id
 from Agent.knowledge.protocols import RetrievalMode, RetrievalRequest
 from Agent.core.contracts import HarnessRuntimeError
 from Agent.runtime.tooling.tools import AsyncTool
@@ -24,42 +24,52 @@ RAG_TOOL_NAME = "search_heritage_knowledge"
 
 
 def graph_descriptor() -> ToolDescriptor:
+    labels = {
+        "subject": "region 必填地区，dynasty 必填朝代名",
+        "name": "projects/nearby 的项目名、别名或完整认定名",
+        "category": "projects 的项目类别",
+        "region": "projects 的地区，多项用顿号分隔",
+        "person": "仅知姓名先用 projects 反查。people 和 inheritors 必须同时传 heritage_id",
+        "organization": "仅知机构名先用 projects 反查。organizations 必须同时传 heritage_id",
+        "place": "projects/places 的场所名称",
+        "role": "people/organizations 中的完整角色原文，精确匹配",
+        "applicant": "recognitions 的申报地或单位原文",
+        "protection_unit": "projects/recognitions 的名录所载保护单位名称",
+        "level": "projects/recognitions 的认定级别，inheritors 的个人级别",
+    }
+    properties = {
+        "mode": {"type": "string", "enum": list(MODE_FIELDS),
+                 "description": "无项目编号时先用 projects 反查。people 查项目下全部角色，inheritors 只查获认定的传承人"},
+        "heritage_id": {"type": "string", "maxLength": 32, "description": "项目编号 heritage-数字"},
+        "has_protection_unit": {"type": "boolean", "description": "projects/recognitions 筛选该次认定是否记载保护单位"},
+        "max_distance_km": {"type": "number", "exclusiveMinimum": 0, "description": "仅 nearby，须有精确坐标"},
+        **{key: {"type": "string", "minLength": 1, "maxLength": size,
+                 "description": labels[key]} for key, size in TEXT_LIMITS.items()},
+        **{key: {"type": "string", "enum": list(values)} for key, values in ENUMS.items()},
+        **{key: {"type": "integer", "minimum": 0 if key == "offset" else 1,
+                 "maximum": maximum} for key, maximum in NUMBERS.items()},
+    }
     return ToolDescriptor(
         name=GRAPH_TOOL_NAME,
         description=(
-            "查询从公开目录生成的陕西非遗知识图谱。projects：按编号、名称、类别、地区取项目详情；"
-            "nearby：同地区项目，不代表车程。recognitions：名录原条目，不能按申报顺序配对保护单位；"
-            "people：所有关联人物。organizations：机构职责。places：地点线索，不保证开放、不可直接导航。"
-            "inheritors/lineage：查传承人/师承路径。其余模式查历史朝代及地域关联。"
-            "朝代关联源于历史资料提及，不直接证明起源年代。只读；图谱没有数据时会如实返回空结果。"
-            "heritage_id 使用 heritage-数字。引用资料时按项目和来源说明；资料缺失或不确定处如实说明，不要猜测。"
+            "只读查询平台公开图谱。projects 至少传一个条件，可按名称、人物、机构、场所或认定反查。"
+            "region 传 subject。两种地区查询 region_scope 可选 display 展示城市、distribution 流布、"
+            "applicant 申报地区或单位原文、related 相关地区、place 场所辖区。默认 any 合并前四种，"
+            "按 region_matches 分辨角色。查申报原文用 region_scope=applicant，"
+            "recognitions 用 applicant，不自动换算新旧地名。"
+            "多地用顿号，region_match 默认 all，可选 any。nearby 传名称或编号，仅同城线索。"
+            "以下需 heritage_id：related 还需 relation，people 查所有角色，inheritors 仅个人认定，"
+            "organizations 查机构职责，places 查地点不可直接导航，recognitions 查名录及保护单位。"
+            "projects/recognitions 的 level、batch、year、protection_unit 同条匹配。"
+            "同查保护单位与地区须指定口径，申报方与保护单位仅按明确配对查。"
+            "inheritors 的 batch 指个人批次。朝代 dynasty、timeline、project_dynasties 与师承 lineage "
+            "在目录未收录时返回未收录，后两者需项目编号。"
+            "默认每页 10，people/organizations 默认 20，has_more 时按 next_offset 续查。references 按序标示身份与出处。"
         ),
-        input_schema={"type": "object", "properties": {
-            "mode": {"type": "string", "enum": [
-                "projects", "nearby", "dynasty", "timeline", "project_dynasties",
-                "related", "region", "inheritors", "lineage", "recognitions", "people", "organizations", "places",
-            ]},
-            "subject": {"type": "string", "maxLength": 100,
-                        "description": "朝代名或地区名；对应 dynasty/region 模式"},
-            "heritage_id": {"type": "string", "maxLength": 32,
-                            "description": "项目稳定编号，如 heritage-12"},
-            "relation": {"type": "string", "enum": ["category", "region", "level"]},
-            "name": {"type": "string", "maxLength": 32},
-            "category": {"type": "string", "maxLength": 32},
-            "region": {"type": "string", "maxLength": 32},
-            "max_distance_km": {"type": "number", "exclusiveMinimum": 0},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
-        }, "required": ["mode"], "additionalProperties": False},
-        timeout_seconds=15, idempotent=True, retryable=True,
-        recovery_safe=True,
+        input_schema={"type": "object", "properties": properties, "required": ["mode"],
+                      "additionalProperties": False},
+        timeout_seconds=15, idempotent=True, retryable=True, recovery_safe=True,
     )
-
-
-def _numeric_id(raw: str | None) -> int | None:
-    if not isinstance(raw, str) or not raw.startswith("heritage-"):
-        return None
-    suffix = raw.removeprefix("heritage-")
-    return int(suffix) if suffix.isdecimal() else None
 
 
 def _knowledge_unavailable() -> HarnessRuntimeError:
@@ -70,169 +80,166 @@ def _knowledge_unavailable() -> HarnessRuntimeError:
 
 
 def build_graph_tool(reader: Neo4jHeritageGraphReader, *, breaker=None) -> AsyncTool:
-    """Wrap graph reads with validation and the shared provider circuit breaker."""
-    descriptor = graph_descriptor()
-
-    async def query_heritage_graph(mode: str, subject: str = "",
-                                   heritage_id: str | None = None,
-                                   relation: str = "", limit: int = 10,
-                                   name: str | None = None, category: str | None = None,
-                                   region: str | None = None, max_distance_km: float | None = None):
-        invalid_filters = (
-            (mode not in {"projects", "nearby"} and any(value is not None for value in (name, category, region, max_distance_km)))
-            or (mode in {"projects", "nearby"} and (subject or relation))
-            or (mode == "projects" and max_distance_km is not None)
-            or (mode == "nearby" and (category is not None or region is not None))
-        )
-        if invalid_filters:
-            raise HarnessRuntimeError.from_error(code=ErrorCode.VALIDATION_ERROR,
-                                                  message="筛选字段与查询模式不匹配，请按工具字段说明查询")
-        parsed_id = _numeric_id(heritage_id)
-        if mode in PROJECT_QUERIES and parsed_id is None:
+    """Validate the complete request before occupying a circuit breaker probe."""
+    async def query_heritage_graph(mode: str | None = None, **filters):
+        if "heritage_id" in filters:
+            raw = validate_heritage_id(filters["heritage_id"])
+            filters["heritage_id"] = int(raw.removeprefix("heritage-"))
+        try:
+            args = validate_query(mode, filters)
+        except ValueError as exc:
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR,
-                message="该查询需要有效 heritage_id（如 heritage-12）",
-            )
+                code=ErrorCode.VALIDATION_ERROR, message=str(exc),
+            ) from None
         if breaker is not None and not breaker.allow_probe():
-            # 断路 open（或半开探针已被占用）：零网络调用 fast-fail。
             raise _knowledge_unavailable()
         try:
-            if mode in {"projects", "nearby"}:
-                result = await _query_projects(GraphHeritageProjectReader(reader), mode=mode,
-                    heritage_id=heritage_id, name=name, category=category, region=region,
-                    limit=limit, max_distance_km=max_distance_km)
-                if breaker is not None:
-                    breaker.record_success()
-                return result
-            rows = await asyncio.to_thread(reader.query, mode=mode, subject=subject,
-                heritage_id=parsed_id, relation=relation, limit=limit)
+            limit = args.pop("limit", 20 if mode in ("people", "organizations") else 10)
+            offset = args.pop("offset", 0)
+            if mode == "nearby":
+                result = await _nearby(GraphHeritageProjectReader(reader), limit=limit, offset=offset, **args)
+            else:
+                result = await _graph_page(reader, mode, args, limit, offset)
         except HarnessRuntimeError:
             if breaker is not None:
                 breaker.record_success()
             raise
-        except ValueError as exc:
-            # 参数错误：图谱可达，不熔断。
+        except ValueError:
             if breaker is not None:
                 breaker.record_success()
             raise HarnessRuntimeError.from_error(
-                code=ErrorCode.VALIDATION_ERROR, message=str(exc),
+                code=ErrorCode.VALIDATION_ERROR, message="图谱筛选条件无效",
             ) from None
         except Exception:
             if breaker is not None:
                 breaker.record_failure("graph_unavailable")
             raise _knowledge_unavailable() from None
         except BaseException:
-            # 取消/超时不计为图谱失败，但必须释放半开探针。
             if breaker is not None:
                 breaker.abandon_probe()
             raise
         if breaker is not None:
             breaker.record_success()
-        if mode in {"inheritors", "lineage", "recognitions", "people", "organizations", "places"}:
-            items = [dict(row) if isinstance(row, Mapping) else {"value": row}
-                     for row in rows]
-            return {"ok": True, "mode": mode, "heritage_id": heritage_id,
-                    "source": "heritage_knowledge_graph",
-                    "count": len(items), "items": items}
-        # 图谱整数 ID 在工具出口统一为领域稳定身份。
-        items = []
-        for row in rows:
-            item = dict(row) if isinstance(row, Mapping) else {"value": row}
-            if item.get("heritage_id") is None and item.get("id") is not None:
-                item["heritage_id"] = f"heritage-{item['id']}"
-            items.append(item)
-        result = {"ok": True, "count": len(items), "items": items,
-                  "source": "heritage_knowledge_graph"}
-        if mode in {"dynasty", "timeline", "project_dynasties"}:
-            result["relation_semantics"] = "historical_association"
-            result["note"] = "历史资料关联的朝代不等于项目起源年代；具体起源须结合原文与来源判读。"
         return result
 
-    return AsyncTool(descriptor, query_heritage_graph)
+    return AsyncTool(graph_descriptor(), query_heritage_graph)
 
 
-async def _query_projects(reader, *, mode, heritage_id, name, category, region,
-                          limit, max_distance_km):
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
-        raise ValueError("返回条数必须在 1 到 20 之间")
-    spec = HeritageQuerySpec(heritage_id=heritage_id, name_contains=name,
-                            category=category, region=region, limit=limit)
+def _page(mode, items, limit, offset, **extra):
+    more = len(items) > limit
+    status = "truncated" if more else "matched"
+    if not items:
+        status = "page_empty" if offset else "no_match"
+    return {"ok": True, "source": "heritage_knowledge_graph", "mode": mode,
+            "count": min(len(items), limit), "items": items[:limit], "offset": offset, "limit": limit,
+            "has_more": more, "next_offset": offset + limit if more else None,
+            "status": status, **extra}
+
+
+async def _graph_page(reader, mode, args, limit, offset):
     if mode == "projects":
-        profiles = await reader.query_profiles(spec)
-        if not profiles:
-            empty_graph = False
-            try:
-                empty_graph = len(await reader.list_published_heritage_ids()) == 0
-            except Exception:  # 探测失败不改变原有空结果语义
-                empty_graph = False
-            result = {"ok": True, "source": "heritage_knowledge_graph",
-                      "count": 0, "items": []}
-            if empty_graph:
-                result["note"] = (
-                    "图谱暂无项目数据（可能尚未同步）；请改用 "
-                    "search_heritage_knowledge 查询已发布的非遗资料；"
-                    "如本地资料也未覆盖，可用 internet_search/fetch_webpage 优先查 "
-                    "ihchina.cn、政府/文旅官方做一次权威公开资料核实，并注明来源与查询日期；"
-                    "不要用不同条件反复查询图谱。")
-            else:
-                result["note"] = (
-                    "图谱未查到匹配项目（count=0），这不表示该项目不存在或未列入名录；"
-                    "如用户提供了具体项目名，可改用 search_heritage_knowledge 查已发布资料；"
-                    "若本地知识库也未覆盖，可用 internet_search/fetch_webpage 优先查 "
-                    "ihchina.cn、政府/文旅官方做一次权威公开资料核实，记录来源与查询日期，"
-                    "并区分平台资料与官方资料；"
-                    "不要反复更换名称/条件空查图谱或循环检索；未核实前不要编造项目编号、级别或批次。")
-            return result
-        profiles_raw = [asdict(profile) for profile in profiles]
-        items = []
-        for profile in profiles_raw:
-            item = {key: value for key, value in profile.items()
-                    if key not in {"image_paths", "main_image_path"}}
-            clipped = [key for key, value in item.items() if isinstance(value, str) and len(value) > 300]
-            for key in clipped:
-                item[key] = item[key][:300]
+        identity = args.pop("heritage_id", None)
+        rows = await asyncio.to_thread(
+            reader.read_projects, ids=[identity] if identity else None,
+            limit=limit, offset=offset, lookahead=True, **args,
+        )
+    else:
+        rows = await asyncio.to_thread(
+            reader.query, mode=mode, limit=limit, offset=offset, lookahead=True, **args,
+        )
+    refs, items, full = [], [], []
+    for row in rows:
+        item = dict(row)
+        ref = item.pop("_reference", {})
+        if mode == "projects":
+            profile = profile_from_row(item["project"])
+            if profile is None:
+                raise GraphReadError("公开项目格式无效")
+            raw = asdict(profile)
+            full.append(raw)
+            item = {k: v for k, v in raw.items() if k not in {"image_paths", "main_image_path"}
+                    and (v or k in {"region", "level", "category", "inheritors", "introduction"})}
+            clipped = [k for k, v in item.items() if isinstance(v, str) and len(v) > 300]
+            for field in clipped:
+                item[field] = item[field][:300]
             if clipped:
                 item["truncated_fields"] = clipped
-            items.append(item)
-        return {"ok": True, "source": "heritage_knowledge_graph", "count": len(items),
-                "items": items,
-                "_full_result": {"ok": True, "source": "heritage_knowledge_graph",
-                                 "count": len(profiles_raw), "items": profiles_raw}}
-    if not heritage_id and not name:
-        raise ValueError("邻近查询需要项目编号或名称")
-    if max_distance_km is not None and (isinstance(max_distance_km, bool)
-            or not isinstance(max_distance_km, (int, float))
-            or not math.isfinite(max_distance_km) or max_distance_km <= 0):
-        raise ValueError("max_distance_km 必须为正数")
-    seeds = await reader.query_locations(HeritageQuerySpec(
-        heritage_id=heritage_id, name_contains=name, limit=2))
+        elif item.get("id") is not None:
+            item["heritage_id"] = f"heritage-{item['id']}"
+        refs.append(ref)
+        items.append(item)
+
+    result = _page(mode, items, limit, offset)
+    # Research records treat heritage_id as evidence. An empty page only
+    # establishes the search conditions, which are already stored in the query.
+    if items and mode in PROJECT_QUERIES:
+        result["heritage_id"] = f"heritage-{args['heritage_id']}"
+    if any(refs):
+        result["catalog_digest"] = refs[0].get("digest")
+        result["references"] = [{k: v for k, v in ref.items() if k != "digest"} for ref in refs[:limit]]
+    if mode in ("dynasty", "timeline", "project_dynasties"):
+        result["relation_semantics"] = "historical_association"
+        result["note"] = "朝代关联不能替代具体起源的原始依据。"
+    if not items:
+        if offset:
+            result.update(status="page_empty", note="当前偏移没有更多记录，不能据此否定此前结果。")
+        elif mode in ("lineage", "dynasty", "timeline", "project_dynasties"):
+            result.update(status="unrecorded_relation", note="公开图谱未收录相应师承或朝代关系，请核对有来源的原文。")
+        elif mode == "projects" and not await asyncio.to_thread(reader.project_ids):
+            result.update(status="empty_graph", note="图谱暂无项目（可能尚未同步），可查 search_heritage_knowledge。")
+        else:
+            result["note"] = "公开图谱未查到匹配记录，不能推断事实不存在。可用 search_heritage_knowledge 核对原文。"
+    if mode == "recognitions":
+        result["scope"] = "申报地区或单位与保护单位分别列示。仅 protection_pairs 明示的配对可直接采用。"
+    elif mode == "places" or args.get("region_scope") == "place":
+        result["scope"] = "只含已关联场所。按地区查场所需有可解析的地区节点，不保证开放或可导航。"
+    elif mode == "region" or args.get("region"):
+        scope = args.get("region_scope", "any")
+        if scope == "any":
+            result["scope"] = "综合地区只筛候选。按 region_matches 区分关系，查申报原文用 region_scope=applicant 或按项目查 recognitions。"
+        elif scope == "applicant":
+            result["scope"] = "按申报地区或单位原文包含匹配，不换算新旧地名。单位名称含地名不能证明该地区申报。"
+    important = {"recognitions": ("year", "number", "batch"), "places": ("address",),
+                 "inheritors": ("level", "number", "batch")}.get(mode, ())
+    missing = [{"row": index, "fields": [k for k in important if not item.get(k)]}
+               for index, item in enumerate(items[:limit], 1) if any(not item.get(k) for k in important)]
+    if missing:
+        result["missing_fields"] = missing
+        result["note"] = "部分记录缺少字段，按行号列出。请保留未知项，不猜测补值。"
+    if mode == "projects" and full:
+        result["_full_result"] = {**result, "items": full[:limit]}
+    return result
+
+
+async def _nearby(reader, *, limit, offset, heritage_id=None, name=None, max_distance_km=None):
+    seed_id = f"heritage-{heritage_id}" if heritage_id else None
+    seeds = await reader.query_location_seeds(HeritageQuerySpec(
+        heritage_id=seed_id, name_contains=name, limit=2))
     if not seeds:
-        return {"ok": True, "count": 0, "items": [], "source": "heritage_knowledge_graph",
-                "note": "没有找到包含有效地区信息的项目地点。"}
+        return _page("nearby", [], limit, offset, note="未找到包含地区信息的项目。")
     if len(seeds) > 1:
-        raise ValueError("名称匹配多个项目，请先查询 projects 并使用准确的 heritage_id")
+        raise HarnessRuntimeError.from_error(
+            code=ErrorCode.VALIDATION_ERROR, message="名称匹配多个项目，请先查询 projects 确认项目编号",
+        )
     seed = seeds[0]
-    if not seed.region:
-        return {"ok": True, "count": 0, "items": [], "source": "heritage_knowledge_graph",
-                "note": "起点项目缺少地区，无法确定邻近查询的候选范围。"}
+    if seed is None:
+        return _page("nearby", [], limit, offset, status="insufficient_data", note="起点地区信息不完整，无法确定同城范围。")
     available = seed.latitude is not None and seed.longitude is not None
     if max_distance_km is not None and not available:
-        return {"ok": True, "source": "heritage_knowledge_graph", "seed": seed.heritage_id,
-                "count": 0, "items": [], "max_distance_km": max_distance_km,
-                "distance_available": False, "note": "起点缺少精确坐标，无法按距离筛选。"}
-    pool = await reader.query_locations(HeritageQuerySpec(region=seed.region, limit=200))
-    ranking = rank_by_distance(seed, pool, limit=limit, max_distance_km=max_distance_km) if available else None
+        return _page("nearby", [], limit, offset, status="insufficient_data", seed=seed.heritage_id,
+                     max_distance_km=max_distance_km, distance_available=False,
+                     note="起点缺少精确坐标，无法按距离筛选。")
+    pool = await reader.query_city_locations(seed.region)
+    ranking = rank_by_distance(seed, pool, limit=len(pool), max_distance_km=max_distance_km) if available else None
     items = [{**asdict(place), "distance_km": round(distance, 1)}
              for place, distance in ranking.ranked] if ranking else [
-        {**asdict(place), "distance_km": None} for place in pool
-        if place.heritage_id != seed.heritage_id][:limit]
-    return {"ok": True, "source": "heritage_knowledge_graph", "seed": seed.heritage_id,
-            "count": len(items), "items": items, "distance_available": available,
-            "distance_kind": "straight_line_km", "candidates_considered": len(pool),
-            "unrankable_count": len(ranking.unrankable) if ranking else sum(place.heritage_id != seed.heritage_id for place in pool),
-            "max_distance_km": max_distance_km,
-            "candidates_scope": f"同地区（{seed.region}）前 200 个项目",
-            "note": "距离是球面直线距离，不是行车距离或耗时；缺坐标时不提供距离。"}
+        {**asdict(place), "distance_km": None} for place in pool if place.heritage_id != seed.heritage_id]
+    return _page("nearby", items[offset:], limit, offset, seed=seed.heritage_id,
+                 distance_available=available, distance_kind="straight_line_km",
+                 candidates_considered=len(pool), candidate_limit_reached=len(pool) == 200,
+                 unrankable_count=len(ranking.unrankable) if ranking else len(items),
+                 max_distance_km=max_distance_km, candidates_scope=f"共享展示城市（{seed.region}）前 200 个项目",
+                 note="距离是球面直线距离，不是行车距离或耗时。缺坐标时仅提供同城线索。")
 
 
 def rag_descriptor() -> ToolDescriptor:
@@ -307,16 +314,17 @@ def build_rag_tool(composition_resolver: Callable[[], Any]) -> AsyncTool:
         else:
             payload["note"] = (
                 "未检索到可靠匹配的非遗资料证据（no_match）。不要据此编造项目名称、"
-                "级别、批次、编号或归属；请直接说明本地资料库未覆盖/未查到并保留不确定性，"
+                "级别、批次、编号或归属。请说明本次未查到可靠证据并保留不确定性，"
                 "不要换措辞反复查询同一项目。如项目名明确或用户需要权威信息，可用 "
                 "internet_search/fetch_webpage 优先查 ihchina.cn、政府/文旅官方做一次补充核实，"
                 "注明来源与查询日期，区分平台资料与官方资料；仍查不到就收尾说明缺口。")
-        # 发布目录可能只覆盖部分主体，也可能命中同名项目。
+        # missing_subjects 同时包含本页放不下、缺少证据和待确认的对象。
         if match_status == "partial":
-            missing = "、".join(result.missing_subjects) or "部分主体"
+            missing = "、".join(result.missing_subjects)
+            scope = f"本次未提供{missing}的证据。" if missing else "本次资料只能部分支持查询。"
             payload["note"] = (
-                f"本次只检索到部分主体的证据，未覆盖：{missing}。请明确说明哪些主体已查到、"
-                "哪些本地资料库未覆盖，不要用已查到项目的资料代替缺失主体作答，也不要编造缺失主体信息。")
+                f"{scope}请按 feedback 区分返回容量不足、暂无证据和主体尚未确认。"
+                "原因不明时只说明本次结果的范围，不推断目录缺失，也不要借用其他项目的资料作答。")
         elif match_status == "ambiguous":
             ambiguous = "、".join(result.ambiguous_subjects) or "该名称"
             payload["note"] = (

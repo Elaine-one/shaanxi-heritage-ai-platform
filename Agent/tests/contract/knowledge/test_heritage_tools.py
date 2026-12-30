@@ -20,6 +20,9 @@ class _Graph:
             {"id": 9, "name": "无坐标项目", "category": "传统音乐", "region": "延安"},
         ]
 
+    def project_ids(self):
+        return tuple(f"heritage-{row['id']}" for row in self.rows)
+
     def read_projects(self, **filters):
         self.calls.append(filters)
         rows = self.rows
@@ -53,7 +56,8 @@ class TestQueryHeritage:
         graph = _Graph()
         result = _call(graph, name="剪纸", region="延安", category="传统美术", limit=2)
         assert result["items"][0]["heritage_id"] == "heritage-2"
-        assert graph.calls[0] == {"ids": None, "name": "剪纸", "region": "延安", "category": "传统美术", "limit": 2}
+        assert graph.calls[0] == {"ids": None, "name": "剪纸", "region": "延安", "category": "传统美术",
+                                  "limit": 2, "offset": 0, "lookahead": True}
 
     def test_capability_absent_is_structured_error(self):
         with pytest.raises(HarnessRuntimeError) as exc:
@@ -106,6 +110,11 @@ class TestQueryNearby:
         _call(graph, "nearby", name="安塞腰鼓")
         assert graph.calls[-1]["ids"] is None and graph.calls[-1]["name"] is None
         assert graph.calls[-1]["region"] == "延安"
+        assert graph.calls[-1]["region_scope"] == "display"
+
+    def test_nearby_offset_beyond_result_is_not_an_empty_search(self):
+        page = _call(_Graph(), "nearby", heritage_id="heritage-1", offset=2)
+        assert page["status"] == "page_empty" and not page["has_more"]
 
     def test_seed_without_coords_never_fabricates_distance(self):
         result = _call(_Graph(), "nearby", heritage_id="heritage-9")
@@ -143,6 +152,15 @@ class TestQueryNearby:
         graph.rows[0]["region"] = ""
         result = _call(graph, "nearby", heritage_id="heritage-1")
         assert result["count"] == 0 and "地区" in result["note"]
+        assert result["status"] == "insufficient_data"
+        assert len(graph.calls) == 1
+
+    def test_missing_location_cannot_disambiguate_a_name(self):
+        graph = _Graph()
+        graph.rows[0].update(name="延安鼓舞", region="")
+        with pytest.raises(HarnessRuntimeError) as exc:
+            _call(graph, "nearby", name="延安")
+        assert exc.value.code is ErrorCode.VALIDATION_ERROR
         assert len(graph.calls) == 1
 
 

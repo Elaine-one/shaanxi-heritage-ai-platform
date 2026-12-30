@@ -112,8 +112,8 @@ def test_graph_tool_validates_heritage_ids_and_passes_related_query():
         mode="related", heritage_id="heritage-7", relation="level", limit=3,
     ))
     assert result["count"] == 1
-    assert calls == [{"mode": "related", "subject": "", "heritage_id": 7,
-                      "relation": "level", "limit": 3}]
+    assert calls == [{"mode": "related", "heritage_id": 7, "relation": "level",
+                      "limit": 3, "offset": 0, "lookahead": True}]
     with pytest.raises(HarnessRuntimeError):
         asyncio.run(tool.func(mode="related", heritage_id="not-an-id", relation="level"))
 

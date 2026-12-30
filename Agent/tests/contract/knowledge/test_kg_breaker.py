@@ -52,7 +52,7 @@ def _tool(reader, *, threshold=3, recovery=60.0, clock=None):
 
 
 def _call(tool, **kwargs):
-    return asyncio.run(tool.func(**({"mode": "region", **kwargs})))
+    return asyncio.run(tool.func(**({"mode": "region", "subject": "延安", **kwargs})))
 
 
 class TestCircuitOpen:
@@ -194,7 +194,7 @@ class TestProbeCancellationRelease:
         tool = build_graph_tool(HangingReader(), breaker=breaker)
         with pytest.raises(KeyboardInterrupt):
             # 工具内的 allow_probe() 占用半开探针，随后被取消退出
-            asyncio.run(tool.func(mode="region"))
+            asyncio.run(tool.func(mode="region", subject="延安"))
         # 探针已释放：可以再探，不会永久 fast-fail
         assert breaker.state == BREAKER_STATE_HALF_OPEN
         assert breaker.allow_probe() is True

@@ -157,6 +157,17 @@ class GraphHeritageProjectReader:
         rows = await self._rows(**self._filters(spec))
         return tuple(item for row in rows if (item := location_from_row(row)) is not None)
 
+    async def query_location_seeds(self, spec: HeritageQuerySpec):
+        """Preserve missing locations so an ambiguous name cannot resolve by accident."""
+        rows = await self._rows(**self._filters(spec))
+        return tuple(location_from_row(row) for row in rows)
+
+    async def query_city_locations(self, region: str):
+        """An administrative or historical association does not imply proximity."""
+        rows = await self._rows(ids=None, name=None, region=region, region_scope="display",
+                                region_match="any", limit=200)
+        return tuple(item for row in rows if (item := location_from_row(row)) is not None)
+
     @staticmethod
     def _filters(spec):
         return {"ids": [int(spec.heritage_id.split("-", 1)[1])] if spec.heritage_id else None,
