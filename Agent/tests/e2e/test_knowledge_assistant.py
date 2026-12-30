@@ -33,14 +33,18 @@ def widget():
             else:
                 answer = state.get("answer", "### 表演\n\n- **影人**由艺人操纵。<img src=unsafe> [1]")
                 result = {
-                    "status": "answered", "answer": answer,
-                    "sources": [{"number": 1, "title": "华州皮影", "project_id": "12",
-                                 "excerpt": "由艺人在幕布后操纵影人。" * 15}],
+                    "status": state.get("answer_status", "answered"), "answer": answer,
+                    "sources": state.get("sources", [{
+                        "number": 1, "title": "华州皮影", "project_id": "12",
+                        "excerpt": "由艺人在幕布后操纵影人。" * 15,
+                    }]),
                 }
                 assert route.request.headers["accept"] == "text/event-stream"
+                terminal = (f"event: error\ndata: {json.dumps(state['error'])}\n\n" if "error" in state
+                            else f"event: done\ndata: {json.dumps(result)}\n\n")
                 route.fulfill(content_type="text/event-stream", body=(
                     f"event: content_delta\ndata: {json.dumps({'delta': answer})}\n\n"
-                    f"event: done\ndata: {json.dumps(result)}\n\n"
+                    + terminal
                 ))
         elif url.path == "/api/items/12/":
             route.fulfill(json={"name": "华州皮影", "main_image_url": "/static/common/knowledge-assistant-avatar.webp"})
@@ -105,6 +109,78 @@ def test_widget_answers_with_a_source_and_keeps_the_result_when_closed(widget):
     expect(page.get_by_role("button", name="陕西皮影戏有什么特色？")).to_be_visible()
 
 
+@pytest.mark.parametrize("article_type", ["policy", "news"])
+def test_widget_preserves_original_source_number_and_article_link(widget, article_type):
+    page, state, expect = widget
+    state["sources"] = [{
+        "number": 2, "title": "原文", "article_type": article_type,
+        "article_id": "32", "excerpt": "活动的详细介绍。",
+    }]
+    state["answer"] = "活动介绍。[2] 具体安排。[2]"
+    page.goto(f"{ORIGIN}/index.html")
+    page.get_by_role("button", name="非遗问答", exact=True).click()
+    page.get_by_role("button", name="陕西皮影戏有什么特色？").click()
+    citations = page.get_by_role("button", name="查看出处 2", exact=True)
+    expect(citations).to_have_count(2)
+    citations.last.click()
+    row = page.locator("knowledge-assistant .sources li")
+    expect(row).to_be_focused()
+    expect(row).to_have_attribute("value", "2")
+    expect(row.get_by_role("link")).to_have_attribute("href", f"/pages/{article_type}.html?id=32")
+    expect(page.locator("knowledge-assistant .project-image")).to_have_count(0)
+
+
+@pytest.mark.parametrize("terminal_error", [True, False])
+def test_widget_retracts_invalid_preview_and_keeps_it_out_of_history(widget, terminal_error):
+    page, state, expect = widget
+    if terminal_error:
+        state["error"] = {"code": "MODEL_PROVIDER_REJECTED", "details": {"reason": "invalid_citation"}}
+    state["answer"] = "未经确认的预览。" if terminal_error else "错误编号。[2]"
+    page.goto(f"{ORIGIN}/index.html")
+    page.get_by_role("button", name="非遗问答", exact=True).click()
+    page.get_by_role("button", name="陕西皮影戏有什么特色？").click()
+    expect(page.locator("knowledge-assistant .answer-status")).to_contain_text("引用与出处不一致")
+    expect(page.locator("knowledge-assistant .answer")).to_be_empty()
+    expect(page.locator("knowledge-assistant .sources")).to_be_hidden()
+    expect(page.get_by_label("你的问题")).to_have_value("陕西皮影戏有什么特色？")
+    state.pop("error", None)
+    state["answer"] = "艺人操纵影人。[1]"
+    page.get_by_role("button", name="提问", exact=True).click()
+    expect(page.get_by_role("button", name="查看出处 1", exact=True)).to_be_visible()
+    assert state["requests"][1].post_data_json["previous_turns"] == []
+
+
+def test_widget_clarification_keeps_citation_without_promoting_a_project(widget):
+    page, state, expect = widget
+    state.update(answer_status="not_found", answer="资料只提到影人的操纵方式。[1] 你指哪场演出？")
+    page.goto(f"{ORIGIN}/index.html")
+    page.get_by_role("button", name="非遗问答", exact=True).click()
+    page.get_by_role("button", name="陕西皮影戏有什么特色？").click()
+    page.get_by_role("button", name="查看出处 1", exact=True).click()
+    expect(page.locator("knowledge-assistant .sources li")).to_be_focused()
+    expect(page.locator("knowledge-assistant .project-image")).to_have_count(0)
+    page.get_by_label("你的问题").fill("另一项活动")
+    page.get_by_role("button", name="提问", exact=True).click()
+    expect(page.get_by_role("button", name="查看出处 1", exact=True)).to_have_count(2)
+    assert state["requests"][1].post_data_json["previous_turns"] == []
+
+
+def test_general_explanation_has_no_sources_and_supports_followup(widget):
+    page, state, expect = widget
+    state.update(answer_status="general", answer="一般以口头方式传授。", sources=[])
+    page.goto(f"{ORIGIN}/index.html")
+    page.get_by_role("button", name="非遗问答", exact=True).click()
+    page.get_by_label("你的问题").fill("什么叫口传？")
+    page.get_by_role("button", name="提问", exact=True).click()
+    expect(page.locator("knowledge-assistant .answer-status")).to_contain_text("未引用平台资料")
+    expect(page.locator("knowledge-assistant .sources")).to_be_hidden()
+    page.get_by_label("你的问题").fill("能举例吗？")
+    page.get_by_role("button", name="提问", exact=True).click()
+    expect(page.locator("knowledge-assistant .answer-status.complete")).to_have_count(2)
+    assert state["requests"][1].post_data_json["previous_turns"] == [
+        {"question": "什么叫口传？", "answer": state["answer"]}]
+
+
 def test_guest_can_ask_a_question_on_mobile(widget):
     page, state, expect = widget
     page.set_viewport_size({"width": 375, "height": 667})
@@ -128,7 +204,7 @@ def test_long_reply_keeps_panel_size_and_allows_jumping_to_latest(widget):
     state["answer"] = "从表演形式说起。\n\n" + "\n\n".join(
         f"### 第 {number} 节\n\n" + "影人由艺人操纵，伴奏与舞台配合完成表演。" * 4
         for number in range(1, 22)
-    )
+    ) + "[1]"
     page.goto(f"{ORIGIN}/index.html")
     page.get_by_role("button", name="非遗问答", exact=True).click()
     panel = page.get_by_role("region", name="非遗小助手")

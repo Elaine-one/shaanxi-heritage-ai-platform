@@ -332,6 +332,7 @@ async def retrieve_run_knowledge_result(
     user_input: str,
     thread_id: str,
     actor_user_id: str | None,
+    top_k: int = RetrievalRequest.top_k,
 ) -> RetrievalResult | None:
     """Run 期知识检索（三态失败语义的唯一实现点）。
 
@@ -370,6 +371,7 @@ async def retrieve_run_knowledge_result(
         result = await knowledge_retrieval.retrieve(
             RetrievalRequest(
                 query=query,
+                top_k=top_k,
                 mode=RetrievalMode.VECTOR,
                 thread_id=thread_id,
                 user_id=actor_user_id,

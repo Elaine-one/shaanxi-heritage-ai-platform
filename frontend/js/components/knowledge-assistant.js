@@ -266,17 +266,24 @@
         return '';
     }
 
+    function citationError() {
+        return new Error(answerError('MODEL_PROVIDER_REJECTED', 0, 'invalid_citation'));
+    }
+
     function linkCitations(turn, sources, rows) {
         const walker = document.createTreeWalker(turn.querySelector('.answer'), NodeFilter.SHOW_TEXT);
         const nodes = [];
+        const linked = new Set();
         while (walker.nextNode()) nodes.push(walker.currentNode);
         for (const node of nodes) {
             if (node.parentElement.closest('pre, code, a, button')) continue;
-            const matches = [...node.data.matchAll(/\[(\d+)\]/g)].filter(match => rows.has(match[1]));
+            const matches = [...node.data.matchAll(/\[(\d+)\]/g)];
             if (!matches.length) continue;
             const fragment = document.createDocumentFragment();
             let offset = 0;
             for (const match of matches) {
+                if (!rows.has(match[1])) throw citationError();
+                linked.add(match[1]);
                 fragment.append(node.data.slice(offset, match.index));
                 const citation = document.createElement('button');
                 citation.type = 'button';
@@ -295,6 +302,7 @@
             fragment.append(node.data.slice(offset));
             node.replaceWith(fragment);
         }
+        if (linked.size !== rows.size) throw citationError();
     }
 
     function showSources(turn, items) {
@@ -302,6 +310,9 @@
         const list = sources.querySelector('ol');
         const rows = new Map();
         for (const item of items) {
+            if (!Number.isSafeInteger(item.number) || item.number < 1 || rows.has(String(item.number))) {
+                throw citationError();
+            }
             const row = document.createElement('li');
             const href = sourceLink(item);
             const title = document.createElement(href ? 'a' : 'span');
@@ -331,12 +342,12 @@
                 });
                 row.append(toggle);
             }
-            list.append(row);
             rows.set(String(item.number), row);
         }
+        linkCitations(turn, sources, rows);
+        list.append(...rows.values());
         sources.hidden = !items.length;
         sources.querySelector('summary').textContent = '查看出处（' + items.length + '）';
-        if (rows.size) linkCitations(turn, sources, rows);
         sources.addEventListener('toggle', () => {
             if (sources.open && !list.contains(shadow.activeElement) && list.firstElementChild
                 && list.firstElementChild.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) {
@@ -348,7 +359,7 @@
     }
 
     async function showProjectImage(turn, items) {
-        const source = items.find(item => /^\d+$/.test(item.project_id || ''));
+        const source = items.find(item => /^[1-9]\d*$/.test(item.project_id || ''));
         if (!source || shownProjects.has(source.project_id)) return;
         try {
             const response = await fetch('/api/items/' + source.project_id + '/', { credentials: 'omit' });
@@ -469,19 +480,21 @@
         let text = '';
         try {
             const result = await ask(question, delta => {
-                status.textContent = '';
+                if (!text) status.textContent = '正在生成，出处待核对…';
                 text += delta;
                 paintAnswer(answer, text, false);
             });
             await markdownReady;
+            if ((result.status === 'answered' && !result.sources.length)
+                || (['conversation', 'general'].includes(result.status) && result.sources.length)) throw citationError();
             paintAnswer(answer, result.answer, true);
-            status.classList.add('complete');
-            status.textContent = '回答已完成';
             showSources(turn, result.sources);
-            if (result.status === 'answered') {
+            status.classList.add('complete');
+            status.textContent = result.status === 'general' ? '一般文化说明，未引用平台资料' : '回答已完成';
+            if (result.status === 'answered' || result.status === 'general') {
                 previousTurns.push({ question, answer: result.answer.slice(0, 1000) });
                 if (previousTurns.length > 3) previousTurns.shift();
-                void showProjectImage(turn, result.sources);
+                if (result.status === 'answered') void showProjectImage(turn, result.sources);
             } else if (result.status === 'conversation') {
                 turn.querySelector('.resources').append($('.examples').cloneNode(true));
                 updateLatest();

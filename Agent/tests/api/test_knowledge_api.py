@@ -603,6 +603,210 @@ _PUBLIC_EVIDENCE = KnowledgeEvidence(
 )
 
 
+class TestWebsiteKnowledgeCitations:
+    _records = (
+        KnowledgeEvidence(source_type="vector", score=0.9, content="名录编号Ⅳ―21，公布于2016年4月1日。",
+                          provenance={"title": "公开资料", "scope": "public", "doc_id": "heritage-7-lists"}),
+        KnowledgeEvidence(source_type="vector", score=0.8, content="个人编号02-0143，登记日期2020-04-02。",
+                          provenance={"title": "公开资料", "scope": "public", "doc_id": "heritage-7-p1"}),
+    )
+
+    def _reply(self, content, *, stream=(), evidence=(_PUBLIC_EVIDENCE,), match_status="matched",
+               question="表演形式是什么？"):
+        class Retrieval:
+            async def retrieve(self, request):
+                return RetrievalResult(
+                    evidence=evidence, match_status=match_status,
+                    no_match=match_status == "no_match",
+                )
+
+        class Model(CapturingModel):
+            async def step(self, request):
+                self.requests.append(request)
+                for part in stream:
+                    request.stream_sink(part)
+                return ModelResponse(content=content, done=True, streamed=bool(stream))
+
+        app, _, _, model = _build(knowledge_retrieval=Retrieval(), model=Model())
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/knowledge/answer", json={"question": question},
+                headers={"Accept": "text/event-stream"} if stream else {},
+            )
+        return response, json.loads(model.requests[0].user_input)
+
+    @pytest.mark.parametrize("content", [
+        "answered\n没有出处。", "answered\n[1]", "answered\n回答。[0]",
+        "answered\n回答。[1][99]", "answered\n回答。[1][01]", "answered\n回答。[1][2",
+        "answered\n回答。[1,2]", "answered\n回答。[1](https://example.test)",
+        "answered\n回答。\u0060[1]\u0060", "answered\n回答。\n\n~~~\n[1]\n~~~",
+        "conversation\n你好。[1]", "not_found\n请补充信息。[2]",
+    ])
+    def test_rejects_invalid_or_invisible_citations(self, content):
+        response, _ = self._reply(content)
+        assert response.status_code == 502
+        assert response.json()["details"] == {"reason": "invalid_citation"}
+        assert response.json()["code"] == "MODEL_PROVIDER_REJECTED"
+
+    def test_clarification_can_cite_context_without_becoming_an_answer(self):
+        stream = ("not_found\n资料仅介绍了集体表演。", "[1]", " 请补充要查的演出日期。")
+        response, _ = self._reply("".join(stream), stream=stream)
+        frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert frames[-1]["status"] == "not_found"
+        assert [s["number"] for s in frames[-1]["sources"]] == [1]
+        assert "".join(frame["delta"] for frame in frames[:-1]) == frames[-1]["answer"]
+
+    def test_general_explanation_is_distinct_from_a_platform_answer(self):
+        text = "general\n口耳相传指人们通过讲述和聆听传下知识。"
+        response, _ = self._reply(text, evidence=(), match_status="no_match")
+        assert response.json() == {"status": "general", "answer": text.splitlines()[1], "sources": []}
+        for body in ("民间故事。[1]", "项目名录编号是Ⅳ-21。"):
+            response, _ = self._reply("general\n" + body, evidence=self._records)
+            assert response.status_code == 502
+        response, _ = self._reply("not_found\n项目编号是Ⅳ-21，不清楚场次。")
+        assert response.json()["details"] == {"reason": "citation_value_mismatch"}
+
+    def test_combined_citations_keep_each_source_and_stream_boundary(self):
+        parts = ("answered\n个人编号02-0143，项目编号Ⅳ-21。", "[２", "， ", "1]", " 可核对。")
+        for stream in ((), parts):
+            response, _ = self._reply("".join(parts), evidence=self._records, stream=stream)
+            if stream:
+                frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+                result = frames[-1]
+                assert "".join(frame["delta"] for frame in frames[:-1]) == result["answer"]
+            else:
+                result = response.json()
+            assert result["answer"].endswith("。[2][1] 可核对。")
+            assert [s["number"] for s in result["sources"]] == [1, 2]
+        for marker in ("[1,99]", "[１,０２]", "[1,2](url)", "[1,0]", "[1,2,]"):
+            response, _ = self._reply("answered\n项目说明。" + marker, evidence=self._records)
+            assert response.status_code == 502
+
+    def test_fifth_source_is_available_within_existing_text_budget(self):
+        records = tuple(_PUBLIC_EVIDENCE.model_copy(update={"content": str(i) + "艺" * 1700})
+                        for i in range(6))
+        response, payload = self._reply("answered\n资料说明。[5]", evidence=records)
+        assert len(payload["evidence"]) == 5
+        assert sum(len(e["text"]) for e in payload["evidence"]) <= 4800
+        assert response.json()["sources"][0]["excerpt"] == payload["evidence"][4]["text"]
+
+    @pytest.mark.parametrize("body", [
+        "项目编号为Ⅳ-2。[1]",
+        "名录编号为Ⅳ - 2。\n见资料[1]。",
+        "参照资料[1]，编号为Ⅳ-2。",
+        "公布日期为2016年4月1日。[1] 编号为Ⅳ-2。",
+        "个人编号为02-0144。[2]",
+        "公布日期为2016年4月1日。[2] 登记日期为2020年4月2日。[1]",
+        "个人编号为02-0143。[1]\n名录编号为IV-21。[2]",
+    ])
+    def test_values_must_be_present_in_the_cited_passage(self, body):
+        response, _ = self._reply("answered\n" + body, evidence=self._records)
+        assert response.status_code == 502
+        assert response.json()["details"] == {"reason": "citation_value_mismatch"}
+
+    def test_clarification_must_not_invent_a_cited_identifier(self):
+        response, _ = self._reply("not_found\n现有资料只列出Ⅳ-2。[1] 请补充具体场次。", evidence=self._records)
+        assert response.status_code == 502
+        assert response.json()["details"] == {"reason": "citation_value_mismatch"}
+
+    @pytest.mark.parametrize("separator", [" ", "\u00a0", "、"])
+    def test_stream_waits_for_adjacent_sources_before_rejecting_their_combined_values(self, separator):
+        parts = ("answered\n名录号 **IV—21**、个人编号 02-0143。", "[1]", separator, "[2]")
+        response, _ = self._reply("".join(parts), stream=parts, evidence=self._records)
+        frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert frames[-1]["status"] == "answered"
+        assert [s["number"] for s in frames[-1]["sources"]] == [1, 2]
+        assert "".join(frame["delta"] for frame in frames[:-1]) == frames[-1]["answer"]
+        assert f"[1]{separator}[2]" in frames[-1]["answer"]
+
+    def test_misattributed_value_cannot_finish_or_publish_a_source_marker(self):
+        parts = ("answered\n个人编号为02-0143。", "[", "1", "]")
+        response, _ = self._reply("".join(parts), stream=parts, evidence=self._records)
+        assert "event: error" in response.text and "citation_value_mismatch" in response.text
+        assert "[1]" not in response.text and "event: done" not in response.text
+
+    def test_date_spelling_and_correction_of_user_supplied_number_are_allowed(self):
+        response, _ = self._reply(
+            "answered\n不是Ⅳ-22，名录编号为 IV-21，公布于2016-04-01。[1]\n登记日期为2020 年 4 月 2 日。[2]",
+            evidence=self._records, question="名录编号是Ⅳ-22吗？什么时候公布、登记的？",
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "answered"
+
+    def test_month_followed_by_count_is_not_a_full_date(self):
+        month = self._records[0].model_copy(update={"content": "2018年9月，有12人参加。"})
+        response, _ = self._reply("answered\n2018年9月12人参加。[1]", evidence=(month,))
+        assert response.status_code == 200
+
+    def test_slash_date_can_support_a_chinese_date(self):
+        source = self._records[0].model_copy(update={"content": "公布日期为2016/04/01。"})
+        response, _ = self._reply("answered\n公布于2016年4月1日。[1]", evidence=(source,))
+        assert response.status_code == 200
+
+    def test_only_cited_sources_keep_original_numbers_and_model_text(self):
+        long_text = "背景。" * 150 + "实际表演形式。" + "其他资料。" * 320
+        policy = KnowledgeEvidence(
+            source_type="vector", score=0.8, content=long_text,
+            provenance={"doc_id": "policies-19", "scope": "public", "title": "资料"},
+        )
+        content = "answered\n**表演形式**。[2] 见资料。[2]"
+        response, payload = self._reply(content, evidence=(_PUBLIC_EVIDENCE, policy))
+        assert response.status_code == 200
+        assert response.json()["sources"] == [{
+            "number": 2, "title": "资料", "excerpt": long_text[:1600],
+            "article_type": "policy", "article_id": "19", "project_id": None,
+        }]
+        assert payload["evidence"][1]["text"] == response.json()["sources"][0]["excerpt"]
+
+    @pytest.mark.parametrize("status", ["ambiguous", "no_match"])
+    def test_candidate_evidence_does_not_authorize_a_definitive_answer(self, status):
+        content = "answered\n未经确认。[1]"
+        response, _ = self._reply(content, stream=(content,), match_status=status)
+        assert "event: error" in response.text
+        assert "event: content_delta" not in response.text
+        assert "event: done" not in response.text
+        response, _ = self._reply("not_found\n请确认具体项目。", match_status=status)
+        assert response.json() == {"status": "not_found", "answer": "请确认具体项目。", "sources": []}
+
+    def test_whitespace_only_public_evidence_cannot_support_a_claim(self):
+        blank = _PUBLIC_EVIDENCE.model_copy(update={"content": "\n  "})
+        response, payload = self._reply("answered\n未经确认。[1]", evidence=(blank,))
+        assert payload["evidence"] == []
+        assert payload["retrieval_feedback"]["match_status"] == "no_match"
+        assert response.status_code == 502
+
+    def test_no_match_cannot_cite_discarded_candidates(self):
+        response, payload = self._reply("not_found\n候选项目。[1]", match_status="no_match")
+        assert payload["evidence"] == []
+        assert response.status_code == 502
+        assert response.json()["details"] == {"reason": "invalid_citation"}
+
+    def test_split_out_of_bounds_marker_never_reaches_stream(self):
+        stream = ("answered\n表演形式。", "[", "9", "9", "]")
+        response, _ = self._reply("".join(stream), stream=stream)
+        assert "event: error" in response.text and "invalid_citation" in response.text
+        assert "event: done" not in response.text
+        assert "表演形式。" in response.text
+        assert "[" not in response.text and "]" not in response.text
+
+    def test_stream_and_terminal_content_must_agree(self):
+        response, _ = self._reply("answered\n已确认。[1]", stream=("not_found\n缺少资料。",))
+        assert "event: error" in response.text and "inconsistent_stream" in response.text
+        assert "event: done" not in response.text
+
+    def test_adjacent_markers_arrive_intact_and_match_done(self):
+        second = KnowledgeEvidence(
+            source_type="vector", score=0.8, content="以集体表演为主。",
+            provenance={"doc_id": "news-2", "scope": "public", "title": "报道"},
+        )
+        stream = ("answered\n集体表演。", "[", "2", "][", "1", "]")
+        response, _ = self._reply("".join(stream), stream=stream, evidence=(_PUBLIC_EVIDENCE, second))
+        frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert frames[:-1] == [{"delta": "集体表演。"}, {"delta": "[2][1]"}]
+        assert frames[-1]["answer"] == "集体表演。[2][1]"
+        assert [item["number"] for item in frames[-1]["sources"]] == [1, 2]
+
+
 class TestWebsiteKnowledgeAnswerFailureSemantics:
     def test_truncated_answer_is_a_length_limit_not_service_unavailable(self):
         class TruncatedModel(CapturingModel):

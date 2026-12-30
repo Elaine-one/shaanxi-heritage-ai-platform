@@ -250,7 +250,7 @@ def test_report_facts_and_html_keep_normal_project_data_for_any_dataset():
 
 
 def test_knowledge_feedback_copy_is_honest_about_catalog_governance():
-    """检索反馈与目录关联，未能确认主体时必须澄清。"""
+    """区分检索范围、来源限定、普通文化解释与需要澄清的歧义。"""
     from pathlib import Path
 
     skills_root = Path(__file__).resolve().parents[3] / "skills"
@@ -259,11 +259,13 @@ def test_knowledge_feedback_copy_is_honest_about_catalog_governance():
     planning_skill = (skills_root / "travel-planning" / "SKILL.md").read_text(
         encoding="utf-8")
 
-    # 问答指令：命中口径 + 歧义/部分覆盖的诚实处理 + 反馈字段的条件性。
-    assert "按已发布语料的词面/语义命中" in _INSTRUCTION
-    assert "未命中即未检索到可靠资料" in _INSTRUCTION
-    assert "同名多项目" in _INSTRUCTION and "请用户澄清" in _INSTRUCTION
-    assert "missing_subjects" in _INSTRUCTION and "ambiguous_subjects" in _INSTRUCTION
+    # 检索字段的传递由模型输入契约测试检查，不要求在用户可见答复中复述字段名。
+    assert "未返回不代表不存在或全库没有" in _INSTRUCTION
+    assert "分清本次未展示与缺少依据" in _INSTRUCTION
+    assert "不要移用另一项目的事实" in _INSTRUCTION
+    assert "歧义确实影响回答时才追问" in _INSTRUCTION
+    assert "用户限定平台资料、文件或原文" in _INSTRUCTION and "不能用常识代替" in _INSTRUCTION
+    assert "general" in _INSTRUCTION and "不要引用或暗示平台核实" in _INSTRUCTION
     assert "当前默认检索不会输出" not in _INSTRUCTION
     # 不得再把"检索反馈必然指出部分覆盖/歧义"写成无条件承诺。
     assert "如果检索反馈指出只覆盖部分主体" not in _INSTRUCTION

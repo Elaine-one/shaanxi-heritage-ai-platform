@@ -53,6 +53,14 @@ def test_partial_match_reports_missing_subject_without_hiding_evidence():
     assert "陕北说书" in payload["note"]
 
 
+def test_partial_document_match_does_not_imply_a_missing_subject():
+    payload = _run(RetrievalResult(evidence=(_evidence(),), match_status="partial",
+                                   feedback="请核对文件全称。"))
+    assert payload["missing_subjects"] == []
+    assert "未提供" not in payload["note"]
+    assert payload["feedback"] == "请核对文件全称。"
+
+
 def test_ambiguous_subjects_are_explicitly_surfaced():
     result = RetrievalResult(
         evidence=(_evidence("heritage-22"),), status=EvidenceStatus.FRESH,
@@ -87,6 +95,26 @@ class _Model:
     async def step(self, request):
         self.payload = __import__("json").loads(request.user_input)
         return ModelResponse(content="answered\n部分资料已覆盖。[1]", done=True, token_usage=1)
+
+
+def test_knowledge_answer_passes_ambiguous_subjects_without_confirming_a_project():
+    class Retrieval:
+        async def retrieve(self, request):
+            return RetrievalResult(evidence=(_evidence(),), match_status="ambiguous",
+                                   ambiguous_subjects=("花鼓",))
+
+    class ClarifyingModel(_Model):
+        async def step(self, request):
+            await super().step(request)
+            return ModelResponse(content="not_found\n你指哪个地区的花鼓？", done=True)
+
+    model = ClarifyingModel()
+    answer = asyncio.run(KnowledgeAnswerService(Retrieval(), model).answer(question="花鼓怎么演？"))
+    assert answer.status == "not_found"
+    feedback = model.payload["retrieval_feedback"]
+    assert feedback["match_status"] == "ambiguous"
+    assert feedback["ambiguous_subjects"] == ["花鼓"]
+    assert not feedback["matched_subjects"]
 
 
 def test_knowledge_answer_passes_partial_match_feedback_to_model():
@@ -131,7 +159,10 @@ def test_followup_preserves_current_question_for_catalog_retrieval():
 
         index = InMemoryVectorIndex()
         project_id = "heritage-7"
-        catalog = EntityCatalog([EntityEntry(entity_id=project_id, name="华州皮影")])
+        catalog = EntityCatalog([
+            EntityEntry(entity_id=project_id, name="华州皮影"),
+            EntityEntry(entity_id="heritage-8", name="安塞腰鼓"),
+        ])
         chunks = [
             KnowledgeChunk(doc_id=key, chunk_id=key + "::c0000", chunk_index=0, content=title,
                            metadata={"scope": "public", "title": title, "heritage_id": project_id,
@@ -144,6 +175,12 @@ def test_followup_preserves_current_question_for_catalog_retrieval():
         )
         query = _retrieval_query("它的名录编号？", (("华州皮影", "资料"),))
         result = await retriever.retrieve(RetrievalRequest(query=query, top_k=1))
+        assert result.evidence[0].provenance["doc_id"] == project_id + "-lists"
+        turns = (("安塞腰鼓\n特色", "旧回答"), ("华州皮影", "另一项目"), ("它的特色？", "安塞腰鼓"))
+        query = _retrieval_query("它的名录编号？", turns)
+        assert query.splitlines() == ["安塞腰鼓 特色", "华州皮影", "它的特色？", "它的名录编号？"]
+        result = await retriever.retrieve(RetrievalRequest(query=query, top_k=1))
+        assert result.matched_subjects == ("华州皮影",)
         assert result.evidence[0].provenance["doc_id"] == project_id + "-lists"
         long_prior = (("华州皮影" + "甲" * 496, "资料"),)
         query = _retrieval_query("它的\n名录编号？", long_prior)

@@ -35,6 +35,13 @@ test('六个已知 code 各自返回独立产品文案', () => {
     assert.strictEqual(seen.size, codes.length, '六个 code 不应共用同一兜底文案');
 });
 
+test('区分出处无效与流式内容不一致', () => {
+    const code = 'MODEL_PROVIDER_REJECTED';
+    assert.match(copy.answerError(code, 502, 'invalid_citation'), /引用与出处不一致/);
+    assert.match(copy.answerError(code, 0, 'citation_value_mismatch'), /编号或日期/);
+    assert.match(copy.answerError(code, 0, 'inconsistent_stream'), /回答内容前后不一致/);
+});
+
 test('429 无 code 使用限流文案', () => {
     assert.match(copy.answerError(null, 429), /提问的人较多/);
     assert.strictEqual(copy.answerError(null, 429),

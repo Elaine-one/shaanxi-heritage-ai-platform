@@ -22,6 +22,9 @@
     output_truncated: '回答达到长度上限，请缩短问题或分步提问。',
     task_deadline: '这次回答等得太久，先停下来了，请稍后重试。',
     rate_limited: '回答服务正忙，请稍后再试。',
+    invalid_citation: '这次回答的引用与出处不一致，请重新提问。',
+    citation_value_mismatch: '回答中的编号或日期未能在所引资料中核对，请重新提问。',
+    inconsistent_stream: '回答内容前后不一致，请重新提问。',
   };
 
   var CODE_COPY = {
