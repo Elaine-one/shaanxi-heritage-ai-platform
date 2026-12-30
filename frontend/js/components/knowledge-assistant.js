@@ -5,17 +5,36 @@
     const host = document.createElement('knowledge-assistant');
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
-        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261225">
+        <link rel="stylesheet" href="/css/components/knowledge-assistant.css?v=20261230-2">
         <button class="launcher" type="button" aria-label="非遗问答" title="非遗问答"
                 aria-expanded="false" aria-controls="assistant-panel">
-            <span class="character" aria-hidden="true"><span class="character-art"></span></span>
+            <span class="character" aria-hidden="true">
+                <img class="character-art" src="/css/components/knowledge-assistant/tiger.webp" alt="">
+            </span>
+            <span class="peek" aria-hidden="true"></span>
+            <span class="wake" aria-hidden="true">
+                <svg viewBox="0 0 32 32" width="22" height="22" fill="currentColor">
+                    <ellipse cx="5" cy="13" rx="3" ry="4" transform="rotate(-25 5 13)"/>
+                    <ellipse cx="12" cy="7" rx="3.3" ry="4.5"/>
+                    <ellipse cx="21" cy="7" rx="3.3" ry="4.5"/>
+                    <ellipse cx="27" cy="13" rx="3" ry="4" transform="rotate(25 27 13)"/>
+                    <path d="M16 13C11 13 6 20 6 24S10 29 13 28Q16 27 19 28C23 29 26 28 26 24S21 13 16 13Z"/>
+                </svg>
+            </span>
             <span class="launcher-hint" aria-hidden="true" hidden></span>
+        </button>
+        <button type="button" class="tuck" title="隐藏小老虎，点击爪印唤醒" aria-label="隐藏小老虎">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5 5 5 5-5 5m6-10 5 5-5 5"/>
+            </svg>
         </button>
         <section class="panel" id="assistant-panel" aria-labelledby="assistant-title" tabindex="-1" hidden>
             <div class="heading">
                 <h2 id="assistant-title">非遗小助手</h2>
                 <button class="latest" type="button" hidden>跳到最新</button>
                 <button class="reset" type="button" aria-label="新建对话" title="新建对话" hidden></button>
+                <button class="hide-assistant" type="button" title="隐藏小老虎，点击爪印唤醒">隐藏</button>
                 <button class="close" type="button" aria-label="收起非遗问答" title="收起非遗问答"></button>
             </div>
             <div class="reading-area">
@@ -26,7 +45,9 @@
                                 <h3>想了解哪项非遗？</h3>
                                 <p>聊聊陕西的技艺、戏曲和民俗。</p>
                             </div>
-                            <span class="character" aria-hidden="true"><span class="character-art"></span></span>
+                            <span class="character" aria-hidden="true">
+                                <img class="character-art" src="/css/components/knowledge-assistant/tiger-welcome.webp" loading="lazy" alt="">
+                            </span>
                         </div>
                         <div class="examples" aria-label="示例问题">
                             <button type="button">陕西皮影戏有什么特色？</button>
@@ -59,6 +80,7 @@
     `;
     const $ = selector => shadow.querySelector(selector);
     const launcher = $('.launcher');
+    const tuck = $('.tuck');
     const hint = $('.launcher-hint');
     const panel = $('.panel');
     const form = $('form');
@@ -78,7 +100,6 @@
         '安塞腰鼓的鼓点有什么讲究？',
     ];
     let pending = false;
-    let greetingsRemaining = 2;
     let greetingTimer;
     let dismissTimer;
     let markdownReady;
@@ -86,30 +107,70 @@
     const shownProjects = new Set();
 
     function hideGreeting() {
+        clearTimeout(greetingTimer);
+        clearTimeout(dismissTimer);
         hint.hidden = true;
         host.removeAttribute('data-greeting');
     }
 
     function scheduleGreeting() {
-        if (host.hidden || document.hidden || reducedMotion.matches || greetingsRemaining === 0) return;
-
-        const delay = (greetingsRemaining === 2 ? 7000 : 35000) + Math.random() * 3000;
+        if (document.hidden || reducedMotion.matches || !greetings.length) return;
         greetingTimer = setTimeout(() => {
+            if (host.dataset.dock || !panel.hidden || !launcher.matches(':hover')) return;
             const index = Math.floor(Math.random() * greetings.length);
             hint.textContent = greetings.splice(index, 1)[0];
-            greetingsRemaining -= 1;
             hint.hidden = false;
             host.setAttribute('data-greeting', '');
             dismissTimer = setTimeout(hideGreeting, 4200);
-            scheduleGreeting();
+        }, 1100);
+    }
+
+    // 主动隐藏是持久偏好。自动收起只在本标签页记住，避免每次跳转都重新出场。
+    const hiddenKey = 'knowledge-assistant.hidden';
+    const seenKey = 'knowledge-assistant.seen';
+    let restTimer, hoverTimer;
+    let muted = false, seen = false;
+    try { muted = localStorage.getItem(hiddenKey) === '1'; } catch { /* 禁用存储时仍可操作 */ }
+    try {
+        seen = sessionStorage.getItem(seenKey) === '1';
+        sessionStorage.setItem(seenKey, '1');
+    } catch { /* 只影响刷新后的初始姿态 */ }
+
+    function stopTimers() {
+        clearTimeout(restTimer);
+        clearTimeout(hoverTimer);
+        hideGreeting();
+    }
+
+    function dock(pose) {
+        stopTimers();
+        if (pose) host.dataset.dock = pose;
+        else delete host.dataset.dock;
+        const label = pose === 'hidden' ? '唤醒小老虎' : '非遗问答';
+        launcher.setAttribute('aria-label', label);
+        launcher.title = label;
+    }
+
+    function restAfter(delay) {
+        clearTimeout(restTimer);
+        restTimer = setTimeout(() => {
+            if (panel.hidden && !host.dataset.dock && !tuck.matches(':focus-visible, :hover')) dock('peek');
         }, delay);
     }
 
-    function updateGreetingSchedule() {
-        clearTimeout(greetingTimer);
-        clearTimeout(dismissTimer);
-        hideGreeting();
-        scheduleGreeting();
+    function preferHidden(value) {
+        muted = value;
+        try {
+            if (value) localStorage.setItem(hiddenKey, '1');
+            else localStorage.removeItem(hiddenKey);
+        } catch { /* 无存储权限时偏好仍在当前页面有效 */ }
+        if (!panel.hidden) {
+            setOpen(false);
+            return;
+        }
+        dock(value ? 'hidden' : '');
+        launcher.focus({ preventScroll: true });
+        if (!value) restAfter(8000);
     }
 
     function updateComposer() {
@@ -117,10 +178,8 @@
     }
 
     function setOpen(open) {
-        if (open) {
-            greetingsRemaining = 0;
-            updateGreetingSchedule();
-        }
+        if (open) greetings.length = 0;
+        dock(open ? '' : muted ? 'hidden' : 'peek');
         panel.hidden = !open;
         launcher.setAttribute('aria-expanded', String(open));
         host.toggleAttribute('data-open', open);
@@ -147,7 +206,40 @@
         scrollWithin(turn.querySelector('.turn-end'), 'bottom');
         turn.focus({ preventScroll: true });
     });
-    launcher.addEventListener('click', () => setOpen(panel.hidden));
+    launcher.addEventListener('click', () => muted ? preferHidden(false) : setOpen(true));
+    tuck.addEventListener('click', () => preferHidden(true));
+    $('.hide-assistant').addEventListener('click', () => preferHidden(true));
+    // 停留才展开，快速掠过右侧滚动条或触摸滑动不触发。轻点始终直达问答。
+    launcher.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'mouse' || muted || !panel.hidden) return;
+        if (host.dataset.dock === 'peek') {
+            hoverTimer = setTimeout(() => {
+                dock('');
+                scheduleGreeting();
+                restAfter(15000);
+            }, 240);
+        } else {
+            restAfter(15000);
+            scheduleGreeting();
+        }
+    });
+    function leaveActor() {
+        clearTimeout(hoverTimer);
+        hideGreeting();
+        if (panel.hidden && !host.dataset.dock) restAfter(2800);
+    }
+    launcher.addEventListener('pointerleave', leaveActor);
+    tuck.addEventListener('blur', leaveActor);
+    tuck.addEventListener('pointerleave', leaveActor);
+    window.addEventListener('scroll', () => {
+        if (!panel.hidden || host.dataset.dock || window.scrollY < 64 || tuck.matches(':focus-visible')) return;
+        dock('peek');
+    }, { passive: true });
+    window.addEventListener('storage', event => {
+        if (event.key !== hiddenKey && event.key !== null) return;
+        muted = event.newValue === '1';
+        if (panel.hidden) dock(muted ? 'hidden' : 'peek');
+    });
     $('.close').addEventListener('click', () => setOpen(false));
     shadow.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !panel.hidden) {
@@ -461,6 +553,8 @@
         event.preventDefault();
         const question = input.value.trim();
         if (pending || !question) return;
+        // 发送后按钮会禁用、示例会隐藏，保持焦点在面板内以便 Esc 收起。
+        if (shadow.activeElement !== input) panel.focus({ preventScroll: true });
         pending = true;
         input.value = '';
         updateComposer();
@@ -517,11 +611,20 @@
     host.hidden = true;
     $('link').addEventListener('load', () => {
         host.hidden = false;
-        scheduleGreeting();
+        if (muted || seen || document.querySelector('.map-main') || reducedMotion.matches) {
+            dock(muted ? 'hidden' : 'peek');
+        } else restAfter(matchMedia('(pointer: coarse)').matches ? 6000 : 9000);
     }, { once: true });
-    document.addEventListener('visibilitychange', updateGreetingSchedule);
-    reducedMotion.addEventListener('change', updateGreetingSchedule);
+    function restIfIdle() {
+        if (panel.hidden && !muted) dock('peek');
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) restIfIdle(); });
+    reducedMotion.addEventListener('change', restIfIdle);
     document.body.append(host);
+    // 角色渲染独立于问答链路，加载失败时保留静态入口和所有原有操作。
+    import('./assistant-tiger.js')
+        .then(({ mountTiger }) => mountTiger(host, launcher, reducedMotion))
+        .catch(() => { /* 可选动画不可用时，保留原画。 */ });
     // 个人中心「智能规划」页签本身就是一个对话入口，右下角悬浮助手会盖住
     // 输入区右下角并与页内助手重复；该页签激活时暂时隐藏，切回其它页签恢复。
     function syncProfilePlanningVisibility() {

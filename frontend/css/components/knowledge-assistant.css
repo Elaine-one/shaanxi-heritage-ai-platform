@@ -5,7 +5,8 @@
     --red: #8f322d;
     --line: #e9e1d7;
     --wash: #f3ede5;
-    --edge: 20px;
+    --edge: 18px;
+    --tiger-size: clamp(140px, 11.8vw, 186px);
     --bottom: max(var(--edge), env(safe-area-inset-bottom));
     position: fixed;
     z-index: 900;
@@ -26,36 +27,163 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 }
 
 .launcher {
-    display: grid;
-    place-items: center;
+    position: relative;
+    display: block;
+    width: calc(var(--tiger-size) + var(--edge));
+    height: var(--tiger-size);
     padding: 0;
     border: 0;
-    border-radius: 14px;
+    border-radius: 32% 0 0 32%;
+    touch-action: manipulation;
+    pointer-events: auto;
     background: transparent;
     -webkit-tap-highlight-color: transparent;
 }
 
-:host([data-open]) .launcher { display: none; }
+:host([data-open]) .launcher, :host([data-open]) .tuck, :host([data-dock]) .tuck { display: none; }
+:host(:not([data-open])) {
+    inset-inline-end: env(safe-area-inset-right, 0px);
+    inset-block-end: calc(var(--bottom) + var(--assistant-clearance, 0px));
+    pointer-events: none;
+}
 
 .character {
     position: relative;
     display: grid;
     flex: none;
-    width: 50px;
-    height: 58px;
+    width: var(--tiger-size);
+    aspect-ratio: 1;
+    pointer-events: none;
     isolation: isolate;
     perspective: 250px;
 }
 
-.launcher .character { width: 84px; height: 92px; }
-.launcher:hover .character-art { transform: rotateY(-11deg) scale(1.05); }
+.launcher .character {
+    position: absolute;
+    right: var(--edge);
+    bottom: 0;
+    transform-origin: 50% 96%;
+    transition: transform 130ms ease-out, translate .42s cubic-bezier(.2,.9,.32,1.12) .15s, rotate .4s ease-out .15s;
+}
+.launcher:active .character { transform: scale(1.025, .94); }
 
+/* 只有露出的部分可以点，收起后原本的矩形完全让给页面。 */
+:host([data-dock]) .launcher {
+    --dock-height: 92px;
+    width: 60px;
+    height: var(--dock-height);
+    margin-bottom: max(0px, (var(--tiger-size) - var(--dock-height)) / 2);
+    outline-offset: -3px;
+}
+:host([data-dock]) .launcher .character {
+    bottom: min(0px, (var(--dock-height) - var(--tiger-size)) / 2);
+    translate: calc(115% + var(--edge) + env(safe-area-inset-right)) 0;
+    rotate: 8deg;
+    transition: translate .36s cubic-bezier(.55,-.1,.68,.52), rotate .34s ease-in;
+}
+.peek, .wake {
+    position: absolute;
+    inset: 50% 0 auto auto;
+    pointer-events: none;
+    translate: calc(110% + env(safe-area-inset-right)) -50%;
+    transition: translate .18s ease-in;
+}
+.peek {
+    width: 60px;
+    height: 92px;
+    clip-path: inset(-12px 0 -8px -6px);
+    filter: drop-shadow(0 2px 3px #54250f38);
+}
+:host([data-dock="peek"]) .peek, :host([data-dock="hidden"]) .wake {
+    translate: 0 -50%;
+    transition: translate .38s cubic-bezier(.18,.86,.3,1.14) .33s;
+}
+/* 同一张原画中提取歪头和前爪，贴边后不再持续重绘画布。 */
+.peek::before, .peek::after {
+    position: absolute;
+    content: '';
+    background: url('./knowledge-assistant/tiger.webp') no-repeat;
+}
+.peek::before {
+    width: 118px;
+    height: 118px;
+    left: 0;
+    top: 6px;
+    background-size: contain;
+    clip-path: polygon(0 0, 76% 0, 73% 42%, 61% 49%, 45% 53%, 26% 53%, 0 50%);
+    transform-origin: 41% 30%;
+    rotate: -31deg;
+}
+.peek::after {
+    width: 28px;
+    height: 25px;
+    right: -4px;
+    bottom: 4px;
+    background-size: 166px;
+    background-position: -39px -141px;
+    border-radius: 48%;
+    rotate: 65deg;
+    filter: drop-shadow(-1px 1px 1px #60250854);
+}
+:host([data-dock="hidden"]) .launcher {
+    --dock-height: 52px;
+    width: 44px;
+}
+.wake {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 48px;
+    color: #98412b;
+    background: #fff8eaf5;
+    border: 1px solid #dfc5a2;
+    border-right: 0;
+    border-radius: 24px 0 0 24px;
+    box-shadow: 0 2px 8px #64270521;
+}
+.launcher:is(:hover,:focus-visible) .wake { color: #fff4d6; background: var(--red); }
+.tuck {
+    position: absolute;
+    right: 5px;
+    top: -2px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid #e1c7ab;
+    background: var(--surface);
+    color: var(--red);
+    box-shadow: 0 2px 5px #64270521;
+    pointer-events: auto;
+}
+@media (hover: hover) {
+    :host(:not(:hover):not(:focus-within)) .tuck { opacity: 0; pointer-events: none; }
+}
+.tuck:hover { background: var(--red); color: white; }
+.hide-assistant {
+    border: 0;
+    background: transparent;
+    color: var(--secondary);
+    font-size: 12px;
+    padding: 10px 6px;
+    white-space: nowrap;
+}
+.hide-assistant:hover { color: var(--red); }
+@media (max-width: 480px), (max-height: 540px) {
+    .peek { transform: scale(.82); transform-origin: right center; }
+    :host([data-dock="peek"]) .launcher {
+        --dock-height: 76px;
+        width: 50px;
+    }
+    .heading .latest { padding-inline: 2px; }
+}
 .launcher-hint {
     position: absolute;
-    inset-inline-end: calc(100% + 5px);
-    inset-block-end: 57%;
+    inset-inline-end: calc(100% + 8px);
+    inset-block-end: var(--hint-bottom, 57%);
     width: max-content;
-    max-width: min(220px, calc(100vw - 120px));
+    max-width: min(220px, calc(100vw - var(--tiger-size) - 2 * var(--edge) - 12px));
     padding: 7px 11px;
     border: 1px solid #e5d9cb;
     border-radius: 11px;
@@ -81,50 +209,45 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
     rotate: 45deg;
 }
 
-:host([data-greeting]) .launcher .character {
-    animation: character-greet 620ms ease-in-out;
-}
-
 @keyframes greeting-entry {
     0%, 100% { opacity: 0; translate: 0 3px; }
     6%, 92% { opacity: 1; translate: 0 0; }
 }
 
-@keyframes character-greet {
-    40% { rotate: -7deg; translate: 0 -3px; }
-    75% { rotate: 3deg; }
-}
-
 .character::before {
     position: absolute;
-    inset: auto 17% 3%;
-    height: 12%;
+    inset: auto 12% -3% 9%;
+    height: 10%;
     content: '';
-    border-radius: 50%;
-    background: #6d392e38;
-    filter: blur(3px);
-    animation: character-shadow 4.8s ease-in-out infinite;
+    background: radial-gradient(ellipse, #56200960, #6b28182b 42%, transparent 71%);
 }
 
-.character-art {
-    position: relative;
-    background: url('/static/common/knowledge-assistant-avatar.webp') center / contain no-repeat;
+.character-art, .character canvas {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    inset: 0;
+    filter: drop-shadow(0 1px 2px #fffbef) drop-shadow(0 4px 5px #67270e30);
+}
+
+/* 画布外侧为抬头和摆尾留白，点击区域保持不变。 */
+.character canvas {
+    width: 120%;
+    height: 120%;
+    inset: -10%;
+}
+
+.greeting .character-art {
     transform: rotateX(var(--tilt, 0deg)) rotateY(var(--turn, 0deg));
-    transform-origin: 50% 65%;
-    filter: drop-shadow(0 5px 4px #59271d21);
+    transform-origin: 50% 95%;
     transition: transform 180ms ease-out;
     animation: character-hover 4.8s ease-in-out infinite;
 }
 
 @keyframes character-hover {
-    0%, 100% { translate: 0 0; rotate: 0deg; }
-    46% { translate: 0 -6px; rotate: -3deg; }
-    66% { translate: 0 -3px; rotate: 2deg; }
-}
-
-@keyframes character-shadow {
-    0%, 100% { scale: 1; opacity: .85; }
-    46% { scale: .78; opacity: .5; }
+    0%, 100% { scale: 1; rotate: 0deg; }
+    42% { scale: 1 1.025; rotate: -2deg; }
+    68% { scale: 1; rotate: 1deg; }
 }
 
 .panel {
@@ -263,7 +386,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
                 linear-gradient(110deg, #fcf5eb, #f7eee1);
 }
 
-.greeting .character { width: clamp(65px, 20vw, 84px); height: 86px; }
+.greeting .character { width: clamp(78px, 26vw, 112px); pointer-events: auto; }
 .welcome h3 { font-size: clamp(19px, 5vw, 23px); line-height: 1.3; font-weight: 720; }
 .greeting p { margin-top: 6px; color: var(--secondary); font-size: 12px; }
 .examples { display: grid; margin-top: 12px; }
@@ -460,13 +583,23 @@ form label {
 .send:disabled { background: #eae1d8; color: #74665a; cursor: default; }
 .sources a { color: var(--red); text-underline-offset: 3px; }
 
+@media (min-width: 901px) and (max-width: 1350px) {
+    :host { --edge: 10px; --tiger-size: clamp(118px, 50vw - 530px, 145px); }
+}
+@media (max-width: 900px) {
+    :host { --edge: 12px; --tiger-size: 124px; }
+}
 @media (max-width: 480px) {
-    :host { --edge: 10px; }
+    :host { --edge: 10px; --tiger-size: clamp(94px, 28vw, 116px); }
     .panel { height: min(640px, var(--available-height)); border-radius: 20px; }
-    .launcher .character { width: 66px; height: 72px; }
     .composer textarea { font-size: 16px; }
 }
 
+@media (max-height: 540px) {
+    :host { --tiger-size: 90px; --edge: 8px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+    .launcher:active .character { transform: none; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }

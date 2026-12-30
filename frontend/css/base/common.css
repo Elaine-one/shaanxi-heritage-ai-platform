@@ -42,6 +42,13 @@ html {
     background: transparent;
 }
 
+/* 论坛列表和帖子页的返回顶部按钮与问答入口共用右下角。 */
+.back-to-top.show ~ knowledge-assistant { --assistant-clearance: 82px; }
+.back-to-top.show ~ knowledge-assistant[data-open] { z-index: 1001; }
+@media (max-width: 768px) {
+    .back-to-top.show ~ knowledge-assistant { --assistant-clearance: 62px; }
+}
+
 /* 头部样式 */
 header {
     background-color: var(--shaanxi-red);

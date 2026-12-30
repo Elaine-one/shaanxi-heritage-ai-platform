@@ -22,6 +22,7 @@
 .news-preview .news-date { line-height: 1.7; }
 .news-preview .news-title:hover { text-decoration: underline; text-underline-offset: .2em; }
 .shaanxi-decoration { pointer-events: none; bottom: 0; right: 0; width: 92px; height: 92px; }
+body:has(> knowledge-assistant:not([hidden])) .shaanxi-decoration { display: none; }
 
 @media (max-width: 1370px) {
     .shaanxi-decoration { display: none; }

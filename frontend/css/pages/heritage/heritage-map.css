@@ -216,6 +216,25 @@ footer { display: none; }
     .map-stage:fullscreen .map-toolbar { bottom: auto; top: 70px; }
 }
 body:has(.map-main) > knowledge-assistant[data-open] { z-index: 1200; }
+/* 右下角上方是地图工具栏，矮屏时工具栏会横排到左侧。 */
+body:has(.map-main) > knowledge-assistant:not([data-open]) {
+    --edge: 10px;
+    --tiger-size: 96px;
+    --bottom: max(21px, env(safe-area-inset-bottom));
+}
+@media (max-height: 660px) {
+    body:has(.map-main) > knowledge-assistant:not([data-open]) { --tiger-size: 90px; }
+}
+@media (max-width: 760px) {
+    /* 手机底部的项目抽屉比地图工具栏更靠下，入口与工具栏并排。 */
+    body:has(.map-main) > knowledge-assistant:not([data-open]) {
+        --bottom: 134px;
+        --tiger-size: clamp(76px, calc(100vw - 228px), 98px);
+        --hint-bottom: calc(100% + 4px);
+    }
+    .map-stage .map-toolbar { right: auto; left: 12px; }
+    body:has(.map-sidebar.is-expanded) > knowledge-assistant:not([data-open]) { display: none; }
+}
 @media (min-width: 1600px) {
     .map-sidebar { width: 340px; flex-basis: 340px; }
 }
