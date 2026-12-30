@@ -52,7 +52,7 @@ CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS').split(',') if os.getenv
 # canonical 同源开发网关的唯一上游。空值表示能力未装配，网关安全返回 503。
 CANONICAL_AGENT_SERVICE_URL = os.getenv('CANONICAL_AGENT_SERVICE_URL', '').strip()
 
-# 仅用于公开的浏览器端 JavaScript API。未配置时页面使用本地文化分布图。
+# 仅用于公开的浏览器端 JavaScript API。未配置时不加载百度地图。
 BAIDU_MAP_AK = os.getenv('BAIDU_MAP_AK', '').strip()
 
 

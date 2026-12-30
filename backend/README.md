@@ -55,7 +55,7 @@ uv sync --locked --group dev
 cp -n .env.example .env
 ```
 
-按[配置模板](.env.example)设置 `DJANGO_SECRET_KEY`。使用百度底图时另设浏览器端 `BAIDU_MAP_AK` 并授权使用域名，留空时使用本地文化分布图。直接运行时，需在进程环境或 `backend/.env` 中补齐数据库和 Redis 连接参数，根目录的 Compose 配置不会自动注入。
+按[配置模板](.env.example)设置 `DJANGO_SECRET_KEY`。使用百度底图时另设浏览器端 `BAIDU_MAP_AK` 并授权使用域名，留空时仍可浏览项目列表和详情，地图区域提示暂不可用。直接运行时，需在进程环境或 `backend/.env` 中补齐数据库和 Redis 连接参数，根目录的 Compose 配置不会自动注入。
 
 - **MySQL**　默认端口 3306，宿主机连接 Compose 中的 MySQL 时使用 3307。
 

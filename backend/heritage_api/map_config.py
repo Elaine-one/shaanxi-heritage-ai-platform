@@ -1,4 +1,4 @@
-"""公开的浏览器端地图配置。未配置在线底图时使用本地分布图。"""
+"""公开的浏览器端地图配置。未配置密钥时关闭在线底图。"""
 from django.conf import settings
 from django.views.decorators.cache import never_cache
 from rest_framework.decorators import api_view, permission_classes
