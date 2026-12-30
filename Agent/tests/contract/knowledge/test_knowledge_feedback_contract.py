@@ -148,6 +148,18 @@ def test_retrieval_query_does_not_treat_modal_words_as_pronouns():
     assert _retrieval_query("它用的是什么唱腔？", prior) == "陕西皮影戏有什么特色？\n它用的是什么唱腔？"
 
 
+def test_dismissed_topic_is_not_a_reference_to_the_previous_project():
+    from Agent.orchestration.knowledge_answer import _retrieval_query
+
+    previous = (("甲地木偶戏", "木偶表演。"),)
+    for question in ("我先不谈这个，灯笼是怎么糊的？", "这个先放一放。山里的锣声是做什么的？",
+                     "换个话题，那个扎纸的手艺怎么学？", "河边唱歌的老人是谁？他以前学过戏吗？"):
+        assert _retrieval_query(question, previous) == question
+    for question in ("这个怎么做？", "先不谈这个的历史，它的唱腔呢？",
+                     "它的材料是什么?一般在哪儿制作？", "传承人是谁？他是怎么学会的？"):
+        assert _retrieval_query(question, previous) == "甲地木偶戏\n" + question
+
+
 def test_followup_preserves_current_question_for_catalog_retrieval():
     from Agent.knowledge import CorpusKnowledgeRetriever, InMemoryVectorIndex, KnowledgeChunk, RetrievalRequest
     from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry

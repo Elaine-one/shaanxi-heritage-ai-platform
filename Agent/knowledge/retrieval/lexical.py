@@ -128,9 +128,23 @@ _FOLLOWUP_REFERENCE = re.compile(
     r"(?:它|(?<!其)[他她]|(?<!尤)其(?!他)|(?<!应)该|这个|那个|这些|那些|前者|后者|上述|上面|前面|继续|还有)")
 
 
+def starts_new_topic(question: str) -> bool:
+    """仅把独立的告别旧话题分句当作边界，避免把“这个”误作新问题的检索主体。"""
+    opening = _SPLIT.split(question.strip(), maxsplit=1)[0]
+    opening = opening.removeprefix("我们").removeprefix("我").removesuffix("了")
+    return bool(re.fullmatch(
+        r"先?[不别][聊说谈讲提问](?:这个|那个|这些|它)"
+        r"|(?:这个|那个|这些|它)先?(?:不[聊说谈]|放一放|放下)"
+        r"|换一?个话题", opening,
+    ))
+
+
 def needs_context(question: str) -> bool:
-    """当前位置缺少主体或存在指代时，才沿历史继续寻找上一个主体。"""
-    return bool(_FOLLOWUP_REFERENCE.search(question)) or not subject_terms(question)
+    """按首个问句判断是否承接上文，后续问句的代词可指向本轮刚引入的对象。"""
+    if starts_new_topic(question):
+        return False
+    first = re.split(r"[？?]", question, maxsplit=1)[0]
+    return bool(_FOLLOWUP_REFERENCE.search(first)) or not subject_terms(first)
 
 
 def _is_cjk(char: str) -> bool:

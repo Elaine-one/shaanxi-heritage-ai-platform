@@ -19,7 +19,7 @@ import markdown
 
 from Agent.core.contracts import ErrorCode
 from Agent.knowledge.protocols import KnowledgeEvidence, KnowledgeRetrieval
-from Agent.knowledge.retrieval.lexical import needs_context
+from Agent.knowledge.retrieval.lexical import needs_context, starts_new_topic
 from Agent.runtime.models.auxiliary_model import AuxiliaryOutputUnavailable, AuxiliaryUsage, BoundedAuxiliaryGateway
 from Agent.runtime.session.context_binding import retrieve_run_knowledge_result
 from Agent.core.contracts import HarnessRuntimeError
@@ -103,6 +103,16 @@ class KnowledgeAnswer:
     status: AnswerStatus
     answer: str
     sources: tuple[AnswerSource, ...] = ()
+
+
+def _topic_history(question: str, turns: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """检索、生成和用户纠错共用话题边界，旧问题中的编号不能替新项目作证。"""
+    if starts_new_topic(question):
+        return ()
+    for index in reversed(range(len(turns))):
+        if starts_new_topic(turns[index][0]):
+            return turns[index:]
+    return turns
 
 
 def _retrieval_query(question: str, previous_turns: tuple[tuple[str, str], ...]) -> str:
@@ -345,6 +355,7 @@ class KnowledgeAnswerService:
         on_delta: Callable[[str], None] | None, *, deadline: float,
     ) -> KnowledgeAnswer:
         call_id = str(uuid4())
+        previous_turns = _topic_history(question, previous_turns)
         query = _retrieval_query(question, previous_turns)
         retrieval_result = await retrieve_run_knowledge_result(
             knowledge_retrieval=self._retrieval, profile_policy=self._profile_policy,

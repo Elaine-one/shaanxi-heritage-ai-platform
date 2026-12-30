@@ -612,7 +612,7 @@ class TestWebsiteKnowledgeCitations:
     )
 
     def _reply(self, content, *, stream=(), evidence=(_PUBLIC_EVIDENCE,), match_status="matched",
-               question="表演形式是什么？"):
+               question="表演形式是什么？", history=()):
         class Retrieval:
             async def retrieve(self, request):
                 return RetrievalResult(
@@ -630,7 +630,7 @@ class TestWebsiteKnowledgeCitations:
         app, _, _, model = _build(knowledge_retrieval=Retrieval(), model=Model())
         with TestClient(app) as client:
             response = client.post(
-                "/api/v1/knowledge/answer", json={"question": question},
+                "/api/v1/knowledge/answer", json={"question": question, "previous_turns": history},
                 headers={"Accept": "text/event-stream"} if stream else {},
             )
         return response, json.loads(model.requests[0].user_input)
@@ -732,6 +732,16 @@ class TestWebsiteKnowledgeCitations:
         )
         assert response.status_code == 200
         assert response.json()["status"] == "answered"
+
+    def test_explicit_topic_change_stops_old_identifier_reuse_across_later_turns(self):
+        old = {"question": "旧项目编号是 IV-22 吗？", "answer": "暂未核实。"}
+        switch = {"question": "换个话题，安塞腰鼓是什么？", "answer": "一种鼓舞。"}
+        for question, history, expected in (
+            (switch["question"], [old], []), ("它的编号呢？", [old, switch], [switch]),
+        ):
+            response, payload = self._reply("answered\n编号为 IV-22。[1]", question=question, history=history)
+            assert payload["previous_turns"] == expected
+            assert response.json()["details"]["reason"] == "citation_value_mismatch"
 
     def test_month_followed_by_count_is_not_a_full_date(self):
         month = self._records[0].model_copy(update={"content": "2018年9月，有12人参加。"})

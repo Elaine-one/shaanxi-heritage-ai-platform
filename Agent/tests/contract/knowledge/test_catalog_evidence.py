@@ -214,6 +214,9 @@ async def test_followup_keeps_prior_selection_and_flags_unspecified_singular():
     subject = CorpusKnowledgeRetriever(index=None, catalog=_catalog(), embedding_provider=None)
     switched = subject._subject_analysis("甲地木偶戏\n月球织造节的来历？\n它的编号呢")
     assert not switched.subjects
+    new_topic = "先不说它了，水上漂的彩灯怎么做？"
+    assert not subject._subject_analysis(prior + new_topic).subjects
+    assert not subject._subject_analysis(prior + new_topic + "\n它的材料呢？").subjects
 
 
 def _policy_catalog():

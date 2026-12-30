@@ -22,7 +22,7 @@ from Agent.knowledge.capability import (
 from Agent.knowledge.indexes.embeddings import EmbeddingProvider
 from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, SubjectAnalysis, SubjectMatch
 from Agent.knowledge.retrieval.lexical import (
-    needs_context, primary_subject_fragments, subject_fragments, subject_terms, terms,
+    needs_context, primary_subject_fragments, starts_new_topic, subject_fragments, subject_terms, terms,
 )
 from Agent.knowledge.retrieval.policy import (
     headings, locate_provisions, provision_candidates, requested_articles,
@@ -98,7 +98,7 @@ class CorpusKnowledgeRetriever:
             for pronoun in ("它", "他", "她", "前者", "后者")
             for join in ("和", "跟", "与")
         )
-        if not context or ((analysis.subjects or analysis.hints) and not comparison):
+        if not context or starts_new_topic(current) or ((analysis.subjects or analysis.hints) and not comparison):
             return analysis
         selector = current
         for previous in reversed(context.splitlines()):
