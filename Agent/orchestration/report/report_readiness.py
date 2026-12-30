@@ -44,13 +44,14 @@ def verify_provider_records(records, event_store):
     """把研究记录对到具体 ``tool_call_id``（来源核验的唯一实现）。
 
     报告保存与工作稿就绪预测共用：研究记录表本身不保存来源核验标记，
-    必须用同 run 的成功 TOOL_RESULT 事件按工具名/时间一对一配对后才能
-    计为 provider 核验；缺事件存储或无法唯一配对时保持未核实。
+    优先按同 run、同工具的落库回执匹配。旧事件没有记录编号时才按时间
+    配对。缓存、补偿事件及无法唯一配对的记录不计为 provider 核验。
     """
     records = list(records or ())
     if not records:
         return records
     successful: dict[str, list[tuple[datetime, str, str]]] = {}
+    receipts: dict[tuple[str, str], dict[str, list[str]]] = {}
     if event_store is not None:
         run_ids = {str(row.get("run_id")) for row in records if row.get("run_id")}
         for run_id in run_ids:
@@ -70,16 +71,34 @@ def verify_provider_records(records, event_store):
                 name = str(payload.get("name") or "")
                 event_at = _utc_time(event.timestamp)
                 if (payload.get("ok") is not True or not call_id or not name
-                        or payload.get("reconciled") is True or event_at is None):
+                        or payload.get("reconciled") is True or payload.get("cached") is True
+                        or event_at is None):
+                    continue
+                if "research_record_id" in payload:
+                    records_by_id = receipts.setdefault((run_id, name), {})
+                    record_id = payload["research_record_id"]
+                    if isinstance(record_id, str) and record_id:
+                        records_by_id.setdefault(record_id, []).append(call_id)
                     continue
                 successful.setdefault(run_id, []).append((event_at, call_id, name))
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in records:
+        row["provider_verified"] = False
+        row["provider_tool_call_id"] = None
         run_id = str(row.get("run_id") or "")
         source = str(row.get("source") or row.get("tool_name") or "")
         if run_id and source:
             groups.setdefault((run_id, source), []).append(row)
     for (run_id, source), rows in groups.items():
+        # 有明确回执时禁止用相邻事件补缺，否则会把别的地点的查询算作来源。
+        if (run_id, source) in receipts:
+            by_id = receipts[run_id, source]
+            for row in rows:
+                matches = by_id.get(str(row.get("record_id") or ""), ())
+                if len(matches) == 1:
+                    row["provider_verified"] = True
+                    row["provider_tool_call_id"] = matches[0]
+            continue
         candidates = [item for item in successful.get(run_id, ())
                       if item[2] == source]
         used: set[str] = set()
@@ -102,9 +121,6 @@ def verify_provider_records(records, event_store):
             used.add(choices[0][1])
             row["provider_verified"] = True
             row["provider_tool_call_id"] = choices[0][1]
-    for row in records:
-        row.setdefault("provider_verified", False)
-        row.setdefault("provider_tool_call_id", None)
     return records
 
 

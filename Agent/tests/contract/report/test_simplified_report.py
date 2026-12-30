@@ -1622,6 +1622,42 @@ def test_verification_uses_filtered_tool_result_reader_when_available():
     assert store.calls == ["run-1"]
 
 
+def test_provider_receipt_survives_parallel_completion_and_excludes_cache():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from Agent.orchestration.report.report_readiness import verify_provider_records
+    from Agent.runtime.loop.agent_kernel.execution import record_tool_result
+    from Agent.runtime.tooling.tools import ToolResult
+
+    base = datetime.now(timezone.utc)
+    events = []
+
+    def emit(**fields):
+        delay = 10 if fields["correlation_id"] == "slow" else 0
+        events.append(SimpleNamespace(**fields, timestamp=base + timedelta(seconds=delay)))
+
+    ctx = SimpleNamespace(run_id="run", thread_id="thread",
+                          rt=SimpleNamespace(projector=SimpleNamespace(emit=emit)))
+    emitted = set()
+    for call, key in [("fast", "b"), ("slow", "a"), ("cached", "c")]:
+        result = ToolResult(name="lookup_travel_route", tool_call_id=call, ok=True,
+                            content={"cache_hit": call == "cached",
+                                     "research_record_status": {"status": "persisted", "record_id": key}})
+        record_tool_result(ctx, result, round_index=1, emitted=emitted)
+    rows = [{"record_id": key, "queried_at": base.isoformat(), "tool_name": "lookup_travel_route",
+             "run_id": "run"} for key in "abcd"]
+    store = SimpleNamespace(list_tool_results=lambda _: events)
+    verify_provider_records(rows, store)
+    assert [row["provider_tool_call_id"] for row in rows] == ["slow", "fast", None, None]
+    events[:] = events[-1:]
+    missing = ToolResult(name="lookup_travel_route", tool_call_id="lost", ok=True,
+                         content={"research_record_status": {"status": "not_persisted"}})
+    record_tool_result(ctx, missing, round_index=1, emitted=emitted)
+    assert events[-1].payload["research_record_id"] is None
+    verify_provider_records(rows, store)
+    assert not any(row["provider_verified"] for row in rows)
+
+
 def test_readiness_prediction_verifies_provider_records_from_tool_events():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace

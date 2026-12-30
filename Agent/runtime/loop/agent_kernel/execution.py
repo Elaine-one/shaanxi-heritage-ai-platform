@@ -170,6 +170,13 @@ def record_tool_result(ctx, result: ToolResult, *, round_index: int, emitted: se
         # 缓存复用命中：事件仍保留（审计完整），但 UI 过程聚合不把它计入
         # 真实执行次数，避免重复读取看起来像反复执行。
         payload["cached"] = True
+    elif result.ok and not result.reconciled and isinstance(result.content, Mapping):
+        # 并行调用可能乱序结束，保留落库回执供报告核验，不投影研究正文。
+        status = result.content.get("research_record_status")
+        if isinstance(status, Mapping):
+            # 空值表示没有成功落库，区别于尚未记录该字段的历史事件。
+            record_id = status.get("record_id") if status.get("status") == "persisted" else None
+            payload["research_record_id"] = record_id if isinstance(record_id, str) else None
     if not result.ok:
         payload.update(retryable=bool(result.retryable))
         if result.error_code:
