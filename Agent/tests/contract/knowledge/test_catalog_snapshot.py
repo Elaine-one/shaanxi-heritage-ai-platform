@@ -107,7 +107,7 @@ def test_corpus_preserves_public_sources_and_keeps_document_types_separate():
 
 
 @pytest.mark.asyncio
-async def test_published_retrieval_checks_index_snapshot_and_pointer(tmp_path):
+async def test_published_retrieval_checks_index_snapshot_and_pointer(tmp_path, monkeypatch):
     from Agent.knowledge.indexes.embeddings import HashingEmbeddingProvider
     from Agent.knowledge.indexes.vector_index import InMemoryVectorIndex
     from Agent.knowledge.ingestion.ingestion import (
@@ -149,6 +149,9 @@ async def test_published_retrieval_checks_index_snapshot_and_pointer(tmp_path):
 
     old = await publish(snapshot("原资料"))
     previous = assemble()
+    # 模拟低分辨率时钟，同一版本撤回重发时连时间戳也相同。
+    monkeypatch.setattr("Agent.knowledge.ingestion.ingestion._utc_now_iso",
+                        lambda: "2026-11-01T00:00:00.000000+00:00")
     current = await publish(snapshot("新资料"))
     request = RetrievalRequest(query="样例")
     with pytest.raises(CorpusIngestionError, match="目录已更新"):
@@ -162,7 +165,7 @@ async def test_published_retrieval_checks_index_snapshot_and_pointer(tmp_path):
     with pytest.raises(CorpusIngestionError, match="撤回"):
         await reader.retrieve(request)
     # 重建后可能复用同一个 revision_id，原连接也必须失效。
-    service.publish_revision("test-catalog", current)
+    assert service.publish_revision("test-catalog", current).published_at == "2026-11-01T00:00:00.000000+00:00"
     with pytest.raises(CorpusIngestionError, match="切换"):
         await reader.retrieve(request)
 

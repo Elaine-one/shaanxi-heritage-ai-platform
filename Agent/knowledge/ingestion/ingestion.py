@@ -666,12 +666,16 @@ class CorpusIngestionService:
             if corpus_preview(source, corpus_id).manifest_hash != revision.source_manifest_hash:
                 raise CorpusIngestionError("目录与已发布知识库版本不符，须重新同步")
             catalog = entities(source)
+            withdrawn = False
 
             def check_catalog():
+                nonlocal withdrawn
                 if read_catalog(catalog_path)["digest"] != digest:
                     raise CorpusIngestionError("目录已更新，旧版检索暂停")
-                current = self._store.get_publication(corpus_id)
-                if current != publication:
+                # 同版本快速重发可能与旧指针共用时间戳。已观察到撤回的
+                # 连接必须重新装配，不能因新旧指针值相等而恢复旧索引。
+                if withdrawn or self._store.get_publication(corpus_id) != publication:
+                    withdrawn = True
                     raise CorpusIngestionError("语料已撤回或切换，须重新装配")
                 return digest
 
