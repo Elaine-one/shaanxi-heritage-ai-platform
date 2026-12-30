@@ -298,7 +298,16 @@ def _reduce_edit_fact(receipts: dict[str, Any], fact: EditRoundFact,
         entry = {"tool": fact.tool, "targets": targets, "error": error_text}
         if failure_version is not None:
             entry["requirements_version"] = failure_version
-        failures.append(entry)
+        # 同日联动修改整体回滚，按活动跟踪，避免仅修复或移动其中一项
+        # 就清掉其他失败。每次提交仍只计一次 edit_failures。
+        activities = [t for t in targets if t.startswith("activity:")]
+        if fact.tool == "update_activity" and len(activities) > 1:
+            days = [t for t in targets if t.startswith("day:")]
+            pending = [{**entry, "targets": [activity, *days]} for activity in activities]
+        else:
+            pending = [entry]
+        # 重试次数已由 edit_failures 记录，不重复堆积同一版本、目标与错误。
+        failures = [old for old in failures if old not in pending] + pending
         receipts["unresolved_edit_failures"] = failures
         return receipts
     receipts["edit_successes"] = int(receipts.get("edit_successes") or 0) + 1
@@ -349,6 +358,18 @@ def _resolve_failures_by_success(receipts: dict[str, Any], fact: EditRoundFact) 
                           if isinstance(failure, Mapping) else set())
         failed_tool = (str(failure.get("tool") or "")
                        if isinstance(failure, Mapping) else "")
+        if fact.tool == "move_activity" and failed_tool == "update_activity":
+            # 移动不等于修正。活动仍在稿中，整日替换的覆盖范围随它一起迁移。
+            change = fact.content.get("change_summary")
+            if isinstance(change, Mapping):
+                activity_id = change.get("activity_id")
+                destination = change.get("target_day_index")
+                if (activity_id and f"activity:{activity_id}" in failed_targets
+                        and type(destination) is int and destination > 0):
+                    targets = call_targets(failed_tool, {
+                        "activity_id": activity_id, "day_index": destination})
+                    remaining.append({**failure, "targets": list(targets)})
+                    continue
         failed_days = {target for target in failed_targets
                        if target.startswith("day:")}
         if failed_targets and all(

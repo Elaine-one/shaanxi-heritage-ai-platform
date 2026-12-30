@@ -3409,6 +3409,67 @@ def _settle_edit(receipts, result, **arguments):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("declared_day", [None, 2])
+async def test_replace_day_resolves_only_the_located_activity_failure(composition, declared_day):
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
+
+    day = {"day_index": 1, "items": [
+        {"kind": "rest", "title": "早餐", "start_time": "09:00", "duration_minutes": 60},
+        {"kind": "rest", "title": "茶歇", "start_time": "10:30", "duration_minutes": 30},
+    ]}
+    other = {"day_index": 2, "items": [{"kind": "rest", "title": "午休"}]}
+    initial = await submit(composition, "replace_days", days=[day, other])
+    revision = initial.content["working_revision_id"]
+    args = {"activity_id": initial.content["activity_ids"][1], "start_time": "09:30"}
+    if declared_day is not None:
+        args["day_index"] = declared_day
+    failed = await submit(composition, "update", revision=revision, **args)
+    assert not failed.ok and "活动时间重叠" in failed.error_message
+    receipts = _settle_edit({}, failed, **args)
+    unrelated = await submit(composition, "replace_days", revision=revision, days=[other])
+    assert unrelated.ok
+    receipts = _settle_edit(receipts, unrelated, days=[other])
+    with pytest.raises(HarnessRuntimeError):
+        ensure_no_unresolved_edits(receipts)
+    repaired = await submit(composition, "replace_days",
+                            revision=unrelated.content["working_revision_id"], days=[day])
+    assert repaired.ok
+    ensure_no_unresolved_edits(_settle_edit(receipts, repaired, days=[day]))
+    assert failed.details["operation"] == "update"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repair", ["update", "replace_days"])
+async def test_failed_update_follows_activity_to_its_new_day(composition, repair):
+    from Agent.orchestration.report.report_delivery import ensure_no_unresolved_edits
+
+    breakfast = {"kind": "rest", "title": "早餐", "start_time": "09:00", "duration_minutes": 60}
+    tea = {"kind": "rest", "title": "茶歇", "start_time": "10:30", "duration_minutes": 30}
+    lunch = {"kind": "rest", "title": "午休", "start_time": "12:00", "duration_minutes": 30}
+    initial = await submit(composition, "replace_days", days=[
+        {"day_index": 1, "items": [breakfast, tea]}, {"day_index": 2, "items": [lunch]}])
+    target = initial.content["activity_ids"][1]
+    revision = initial.content["working_revision_id"]
+    failed = await submit(composition, "update", revision=revision, activity_id=target, start_time="09:30")
+    assert not failed.ok
+    receipts = _settle_edit({}, failed)
+    moved = await submit(composition, "move", revision=revision, activity_id=target, target_day_index=2, position=0)
+    assert moved.ok
+    receipts = _settle_edit(receipts, moved)
+    old_day = await submit(composition, "replace_days", revision=moved.content["working_revision_id"],
+                           days=[{"day_index": 1, "items": [breakfast]}])
+    assert old_day.ok
+    receipts = _settle_edit(receipts, old_day)
+    with pytest.raises(HarnessRuntimeError):
+        ensure_no_unresolved_edits(receipts)
+    args = ({"activity_id": target, "start_time": "09:30"} if repair == "update" else
+            {"days": [{"day_index": 2, "items": [dict(tea, start_time="09:30"), lunch]}]})
+    repaired = await submit(composition, repair, revision=old_day.content["working_revision_id"], **args)
+    assert repaired.ok
+    ensure_no_unresolved_edits(_settle_edit(receipts, repaired))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["update", "remove"])
 async def test_incomplete_id_needs_the_same_full_activity_to_resolve(composition, operation):
     from Agent.core.contracts import HarnessRuntimeError
@@ -3497,3 +3558,60 @@ async def test_failed_edit_receipt_classifies_invalid_target(composition):
     assert receipt["error_code"] == "edit_rejected"
     # 非目标失效类拒绝按原始目标跟踪（day:1），不降级为工具级。
     assert receipt["failure_targets"] == ["day:1"]
+
+
+@pytest.mark.asyncio
+async def test_related_times_validate_final_day_and_rollback_as_one(composition):
+    initial = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [
+            {"kind": "rest", "title": title, "start_time": clock, "duration_minutes": 60}
+            for title, clock in [("早餐", "09:00"), ("散步", "10:00"), ("会合", "11:00")]]}])
+    revision = initial.content["working_revision_id"]
+    first, second, third = initial.content["activity_ids"]
+    base = dict(operation="update", revision=revision, activity_id=first, start_time="10:00")
+    assert not (await submit(composition, **base)).ok
+    shifts = [{"activity_id": second, "start_time": "11:00"},
+              {"activity_id": third, "start_time": "12:00"}]
+    for invalid in (shifts[:1], shifts * 2, [{"activity_id": first, "start_time": "08:00"}],
+                    [{"activity_id": str(uuid4()), "start_time": "12:00"}],
+                    [{**shifts[0], "title": "更名"}]):
+        result = await submit(composition, **base, related_times=invalid)
+        assert not result.ok
+    empty = await submit(composition, "update", revision=revision, activity_id=first,
+                         related_times=[shifts[1]])
+    assert not empty.ok
+    mixed = await submit(composition, **base, related_times=[
+        {"activity_id": str(uuid4()), "start_time": "12:00"}, shifts[0]])
+    assert not mixed.ok
+    assert set(mixed.details["edit_receipt"]["failure_targets"]) == {
+        "day:1", f"activity:{first}", f"activity:{second}"}
+    result = await submit(composition, **base, related_times=shifts)
+    assert result.ok, result.error_message
+    assert result.content["change_summary"]["rescheduled_activity_ids"] == [second, third]
+    assert set(result.content["edit_receipt"]["targets"]) == {
+        "day:1", f"activity:{first}", f"activity:{second}", f"activity:{third}"}
+    saved = composition.persistence.plan_store.get_revision(result.content["working_revision_id"], ACTOR)
+    assert saved.based_on_revision_id == revision
+    assert [item["start_time"] for item in saved.payload["days"][0]["items"]] == [
+        "10:00", "11:00", "12:00"]
+    plan = composition.persistence.plan_store.get_plan(initial.content["plan_id"], ACTOR)
+    assert plan.working_revision_id == result.content["working_revision_id"]
+    assert not (await submit(composition, **base, related_times=shifts)).ok
+
+
+def test_linked_time_failure_tracks_each_activity_until_repaired():
+    from Agent.domain.planning_draft.edit_outcome import build_round_fact, reduce_round
+
+    def apply(receipts, ids, ok):
+        fact = build_round_fact(
+            call_id="edit", tool="update_activity", ok=ok,
+            arguments={"activity_ids": ids, "day_index": 2},
+            content={"working_revision_id": "rev"} if ok else {})
+        return reduce_round(receipts, [fact], edit_tools=frozenset({"update_activity"}),
+                            planning_tools=frozenset(), read_tool="read_working_draft")
+
+    failed = apply({}, ["a", "b"], False)
+    partial = apply(failed, ["a"], True)
+    assert partial["unresolved_edit_failures"][0]["targets"] == ["activity:b", "day:2"]
+    assert "unresolved_edit_failures" not in apply(partial, ["b"], True)
+    assert "unresolved_edit_failures" not in apply(failed, ["a", "b"], True)

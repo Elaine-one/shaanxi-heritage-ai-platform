@@ -68,8 +68,7 @@ def _finalization_instruction(*, allowed_tools, local_edit: bool | None) -> str:
     # 工具 = 阶段禁改稿。
     can_edit = not (allowed_tools and not EDIT_TOOL_NAMES.intersection(allowed_tools))
     edit_step = (
-        "用 update_activity 逐项修正具体冲突（每次只改一处，失败按返回的 "
-        "next_step 修正一次，不重建整天、不重新研究）"
+        "按回执修正冲突，联动改时可通过 update_activity 一次提交"
         if can_edit else
         "本阶段不能修改工作稿：只修正报告正文表达，"
         "工作稿缺口如实标注并结束本次报告")

@@ -258,12 +258,19 @@ def edit_working_draft_descriptors():
         ToolDescriptor(name="update_activity", description=(
             "修改单个活动：用 activity_id 定位，只为该活动提供变化字段；不要为改一处重建整天。"
             "activity_id 必须是 read_working_draft 返回的完整 UUID，不要截断。"
-            "同一轮可并列提交多项互不冲突的编辑（如多个 update_activity、add_activities），"
-            "服务端按顺序串行应用并自动对齐版本；涉及同一活动的位置链前置条件时先改上游活动。"
+            "同日多项联动改时用 related_times 一次提交，按最终安排整体验证。"
+            "分开的调用逐条校验和保存，不能靠后续调用修复中间冲突。"
             + _EDIT_COMMON_RULES),
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props, **properties,
                 "activity_id": revision_id_prop,
+                "related_times": {
+                    "type": "array", "minItems": 1, "maxItems": 99,
+                    "description": "同一天其他活动的完整 ID 和新开始时刻。保留各自时长、顺序及证据。",
+                    "items": {"type": "object", "additionalProperties": False,
+                              "properties": {"activity_id": {"type": "string", "minLength": 1},
+                                             "start_time": {"type": "string"}},
+                              "required": ["activity_id", "start_time"]}},
                 "day_index": {"type": "integer", "minimum": 1},
             }, "required": ["activity_id"], "additionalProperties": False},
             **base),
@@ -1439,7 +1446,31 @@ def _edit_truncate(by_day, requested_days):
     return dropped_days
 
 
-def _edit_validate_days(by_day):
+def _same_day_updates(items, activity_id, fields, receipt_arguments):
+    """只展开模型明确指定的新时刻，后续共用单项证据校验和整日提交。"""
+    primary = dict(fields)
+    related = primary.pop("related_times", ())
+    changes = {activity_id: primary}
+    valid = {item["activity_id"] for item in items}
+    invalid = False
+    for row in related:
+        key = row["activity_id"]
+        if key not in valid or key in changes:
+            invalid = True
+            continue
+        changes[key] = {"start_time": row["start_time"]}
+    # 整批失败仍要记录每个实际受影响的目标，不能在首个无效 ID 处提前返回。
+    receipt_arguments["activity_ids"] = list(changes)
+    if invalid or (related and not primary):
+        raise _error(
+            ErrorCode.VALIDATION_ERROR,
+            "联动改时须同时填写主活动的修改，其他目标限同日完整 ID，每项一次。本次未保存任何内容。",
+            details={"kind": "related_time_target_invalid",
+                     "next_step": "核对 read_working_draft 返回的日序和活动 ID 后重新提交。"})
+    return changes
+
+
+def _edit_validate_days(by_day, operation):
     """逐日预校验并聚合错误；原子性仍由 ActivityPlan 整体校验保持。"""
     # 多天提案先逐日校验并聚合错误：一处时间重叠不应让模型只知道
     # 第一个错误、反复重发整份提案。原子性不变——这里只提前报告，
@@ -1460,16 +1491,15 @@ def _edit_validate_days(by_day):
                 f"第 {row['day_index']} 天：{row['reason']}"
                 for row in day_errors[:4]),
             details={
-                "kind": "activity_validation", "operation": "replace_days",
+                "kind": "activity_validation", "operation": operation,
                 "violations": [{"path": ["days", row["day_index"]],
                                 "reason": row["reason"]}
                                for row in day_errors[:8]],
                 "more_violations": len(day_errors) > 8,
                 "next_step": (
-                    "只修列出的日期/活动后重发；已通过校验的日期可先用 replace_itinerary_days "
-                    "单日提交，再补其余日期。时间重叠把 start_time 调到前一活动结束时刻"
-                    "或之后，或缩短前一活动时长。失败提案不会成为工作稿，"
-                    "本次未保存任何内容。")})
+                    "本次提案未保存任何内容，冲突时刻不代表当前工作稿。新增活动插入中间时用从 0 起的 position。"
+                    "逐项修改每次都要通过校验。联动改时用 update_activity 的 related_times；整日重排可用 replace_itinerary_days "
+                    "一次提交受影响日的完整安排，保留其余活动和证据。其他日期可分开提交。")})
 
 
 def _edit_validation_error(exc, days):
@@ -1693,7 +1723,7 @@ def _with_edit_receipt(exc, tool_name, arguments):
 
 def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_provider=None,
                                    report_readiness_provider=None):
-    async def edit(operation, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
+    async def edit(operation, receipt_arguments, expected_draft_version=_UNSET, expected_revision_id=_UNSET,
                    days=None, activities=None, day_index=None, activity_id=None, activity_ids=None,
                    position=None, target_day_index=None, round_trip_required=None, *, actor_user_id=None, thread_id=None,
                    run_id=None, is_cancelled=None, execution_context=None, **fields):
@@ -1789,6 +1819,10 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 current, activity_id, day_index, requested_title)
             if located_id:
                 day_index, activity_id = located_day, located_id
+                # 活动 ID 可单独定位，模型填的日序也可能已过时。整日替换
+                # 只能消解实际所属日的更新失败，不得误用调用时声明的日期。
+                if operation == "update":
+                    receipt_arguments.update(day_index=located_day, activity_id=located_id)
             elif candidates:
                 raise _error(
                     ErrorCode.VALIDATION_ERROR,
@@ -1851,11 +1885,15 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                             details={"kind": "activity_target_not_found",
                                      "next_step": "用 read_working_draft 核对所属日序和完整 activity_id 后重试。"})
                     if operation == "update":
-                        items[index] = _edit_proposal(fields, old=existing[activity_id],
-                                                      day_index=day_index, position=index + 1,
-                                                      persistence=persistence, draft=draft,
-                                                      actor_user_id=actor_user_id,
-                                                      evidence=evidence, added_ids=added_ids)
+                        changes = _same_day_updates(items, activity_id, fields, receipt_arguments)
+                        for pos, item in enumerate(items):
+                            key = item["activity_id"]
+                            if key in changes:
+                                items[pos] = _edit_proposal(
+                                    changes[key], old=existing[key], day_index=day_index,
+                                    position=pos + 1, persistence=persistence, draft=draft,
+                                    actor_user_id=actor_user_id, evidence=evidence,
+                                    added_ids=added_ids)
                     elif operation == "remove":
                         items.pop(index)
                     elif operation == "move":
@@ -1872,7 +1910,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             _poi = poi_provider() if callable(poi_provider) else poi_provider
             if _poi is not None:
                 await _enrich_opening_hours(by_day, current, _poi)
-            _edit_validate_days(by_day)
+            _edit_validate_days(by_day, operation)
             updated = ActivityPlan.from_payload(raw)
         except ValidationError as exc:
             _edit_validation_error(exc, days)
@@ -1936,6 +1974,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                              day_index=day_index, target_day_index=target_day_index,
                              position=position, removed_ids=removed_ids,
                              added_ids=added_ids)
+        if operation == "update" and len(changes) > 1:
+            change_summary["rescheduled_activity_ids"] = list(changes)[1:]
         _edit_append_run_baseline(change_summary, updated=updated,
                                   new_revision=new_revision,
                                   execution_context=execution_context, run_id=run_id,
@@ -1979,10 +2019,8 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                         activity_ids=None, position=None, target_day_index=None,
                         round_trip_required=None, *, actor_user_id=None, thread_id=None,
                         run_id=None, is_cancelled=None, execution_context=None, **fields):
-            # 结构化编辑回执：目标口径取模型原始调用参数
-            # （编辑内部的定位/改写不改模型声明过的目标），失败分类由领域
-            # classify_failure 给出错误码；中文文案保留在 message/details
-            # 原有字段里仅供展示，内核不再做文本判定。
+            # 定位前按请求记录目标。更新定位成功后回填真实活动与所属日，
+            # 成功和失败走同一口径，原始请求保留在调用记录中。
             receipt_arguments = {
                 "days": days, "activities": activities, "day_index": day_index,
                 "activity_id": activity_id, "activity_ids": activity_ids,
@@ -1990,7 +2028,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
             }
             try:
                 result = await edit(
-                    operation, expected_draft_version,
+                    operation, receipt_arguments, expected_draft_version,
                     expected_revision_id=expected_revision_id, days=days,
                     activities=activities, day_index=day_index, activity_id=activity_id,
                     activity_ids=activity_ids, position=position,
