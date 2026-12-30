@@ -8,7 +8,7 @@
     <link rel="shortcut icon" href="/static/common/favicon.ico">
     <!-- Font Awesome 图标库 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261230-ui6">
+    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261230-ui7">
     <link rel="stylesheet" href="/css/components/modal.css">
     <link rel="stylesheet" href="/css/components/notification.css">
     <!-- 农历日期转换库 -->
@@ -21,7 +21,7 @@
     <!-- API 客户端核心 -->
     <script src="/js/core/api.js" defer></script>
     <!-- 非遗领域 API（可能被 api-utils 等其他模块使用） -->
-    <script src="/js/api/heritage-api.js?v=20261230-map2" defer></script>
+    <script src="/js/api/heritage-api.js?v=20261230-map3" defer></script>
     <!-- API 工具模块（依赖 heritage-api，可能用到 api.js） -->
     <!-- 用户认证脚本 -->
     <script src="/js/core/auth.js" defer></script>
@@ -91,7 +91,7 @@
                         <label for="map-region-filter">文化地域</label>
                         <select data-unified-select id="map-region-filter"><option value="">全部</option></select>
                     </div>
-                    <label class="expand-points"><input type="checkbox" id="map-expand-points"> 展开多地分布</label>
+                    <label class="expand-points"><input type="checkbox" id="map-expand-points" disabled> 展开多地分布</label>
                 </div>
                 <div class="filtered-projects">
                     <div class="project-list" id="filtered-project-list" aria-busy="true">
@@ -114,6 +114,10 @@
             
             <div class="map-stage">
                 <div id="baidu-map" class="map-view"></div>
+                <div id="basemap-status" class="basemap-status is-loading">
+                    <span id="basemap-message" role="status">地图加载中…</span>
+                    <button id="basemap-retry" type="button" hidden>重新加载地图</button>
+                </div>
             </div>
         </div>
     </main>
@@ -155,7 +159,7 @@
     <script src="../js/pages/heritage/heritage-filters.js?v=20261230-region" defer></script>
     
     <!-- 地图核心功能 -->
-    <script src="/js/pages/heritage/heritage-map.js?v=20261230-region" defer></script>
+    <script src="/js/pages/heritage/heritage-map.js?v=20261230-loading" defer></script>
     
     <!-- 地图工具栏 -->
     <script src="/js/pages/heritage/heritage-map-toolbar.js?v=20261230-ui2" defer></script>

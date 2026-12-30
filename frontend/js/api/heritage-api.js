@@ -13,7 +13,10 @@
 
     // 配置可显式关闭在线底图。不要为旧配置响应或占位密钥加载 SDK。
     async function getMapConfig() {
-        const response = await fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/config/`, { cache: 'no-store' });
+        const response = await fetch(`${HERITAGE_SPECIFIC_API_BASE_URL}map/config/`, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000)
+        });
         if (!response.ok) throw new Error('地图配置暂不可用');
         return response.json();
     }

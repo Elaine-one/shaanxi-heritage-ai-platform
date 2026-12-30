@@ -280,10 +280,22 @@ test('map filter uses all recognition levels and region membership, not the main
     ]);
 });
 
-test('map does not inject SDK scripts for offline, blank or stale configuration', async () => {
-    const { context } = mapHarness();
+function pendingBasemap() {
+    const { context, moves } = mapHarness();
     vm.runInContext('map = null', context);
-    context.document.querySelector = () => null;
+    const status = element(), message = element(), retry = element(), expand = element();
+    const stage = element(), preview = element();
+    const fields = {
+        'basemap-status': status, 'basemap-message': message, 'basemap-retry': retry,
+        'map-expand-points': expand, 'baidu-map': stage, 'heritage-preview': preview
+    };
+    context.document.getElementById = id => fields[id];
+    context.getMapConfig = async () => ({ enabled: true, bmap_ak: 'test' });
+    return { context, moves, status, message, retry, expand, stage, preview };
+}
+
+test('map does not inject SDK scripts for offline, blank or stale configuration', async () => {
+    const { context, message, retry, status, expand } = pendingBasemap();
     let requests = 0;
     context.loadMapScript = async () => { requests++; throw new Error('unexpected script'); };
     for (const config of [{ enabled: false }, { enabled: true, bmap_ak: '  ' },
@@ -292,7 +304,11 @@ test('map does not inject SDK scripts for offline, blank or stale configuration'
         await context.loadBasemap();
     }
     assert.equal(requests, 0);
-    assert.equal(vm.runInContext('basemapFailed', context), false);
+    assert.equal(status.hidden, false);
+    assert.equal(message.textContent, '地图暂不可用');
+    assert.equal(status.classList.contains('is-loading'), false);
+    assert.equal(retry.hidden, true);
+    assert.equal(expand.disabled, true);
 });
 
 test('region filter scopes cross-city points and keeps a listed project with no local marker', () => {
@@ -331,25 +347,71 @@ test('region filter scopes cross-city points and keeps a listed project with no 
     assert.equal(projects[0].points.length, 2);
 });
 
-test('late basemap failure restores the selected offline point without reopening its preview', () => {
-    const { context } = mapHarness(true);
-    vm.runInContext('map = null', context);
+test('a failed SDK load keeps the preview usable and retry waits for tiles before locating it', async () => {
+    const { context, moves, status, message, retry, expand, stage, preview } = pendingBasemap();
     const projects = context.joinMapProjects({
         projects: [item], points: [point(item), point({ ...item, lng: 109 }, false)]
     });
-    const plot = { ...element(), style: {} };
-    const buttons = () => plot.children.filter(child => child.className === 'distribution-point');
-    const stage = { querySelector: selector => selector === '.distribution-plot' ? plot : null };
-    context.document.getElementById = id => id === 'baidu-map' ? stage : { checked: true };
-    context.document.createElement = () => ({ ...element(), style: {} });
-    context.document.querySelectorAll = buttons;
-    context.currentHeritageData = context.heritageData = projects;
+    context.currentHeritageData = projects;
     let previews = 0;
-    context.showHeritagePreview = () => previews++;
+    context.showHeritagePreview = () => { previews++; preview.hidden = false; };
+    context.loadMapScript = async () => { throw new Error('offline'); };
+    const loading = context.loadBasemap();
+    context.MapCore.addMarkers(projects);
     context.MapCore.preview(projects[0], 1);
-    context.showMapError();
-    assert.deepEqual(buttons().map(button => button.getAttribute('aria-pressed')), ['false', 'true']);
+    assert.equal(message.textContent, '地图加载中…');
+    assert.equal(status.classList.contains('is-loading'), true);
+    assert.equal(stage.innerHTML, '');
+    await loading;
+    assert.equal(message.textContent, '地图加载失败');
+    assert.equal(status.classList.contains('is-loading'), false);
+    assert.equal(retry.hidden, false);
+    assert.equal(stage.innerHTML, '');
     assert.equal(previews, 1);
+
+    const tiles = Promise.withResolvers();
+    context.BMap.Map = class { constructor() { return context.testMap; } };
+    context.testMap.addEventListener = (name, handler) => {
+        if (name === 'tilesloaded') tiles.resolve(handler);
+    };
+    context.testMap.removeEventListener = () => {};
+    context.loadMapScript = async () => {};
+    context.MapCore.addMapControls = context.MapCore.addShaanxiBoundary = () => {};
+    context.setTimeout = setTimeout;
+    context.clearTimeout = clearTimeout;
+    const retrying = context.loadBasemap();
+    const ready = await tiles.promise;
+    assert.equal(status.classList.contains('is-loading'), true);
+    assert.equal(retry.hidden, true);
+    assert.equal(context.MapCore.getMarkers().length, 0);
+    ready();
+    await retrying;
+    assert.equal(status.hidden, true);
+    assert.equal(expand.disabled, false);
+    assert.equal(moves.at(-1).lng, 109);
+    assert.equal(context.MapCore.getMarkers()[1].isHighlighted, true);
+    assert.equal(previews, 1);
+});
+
+test('tile timeout clears the incomplete map and exposes retry even without project data', async () => {
+    const { context, stage, retry, message } = pendingBasemap();
+    let replacement, removed;
+    stage.id = 'baidu-map';
+    stage.replaceWith = node => { replacement = node; };
+    context.loadMapScript = async () => {};
+    context.BMap.Map = class {
+        addEventListener() {}
+        removeEventListener(name) { removed = name; }
+        centerAndZoom() {}
+    };
+    context.setTimeout = callback => callback();
+    context.clearTimeout = () => {};
+    await context.loadBasemap();
+    assert.equal(removed, 'tilesloaded');
+    assert.equal(replacement.id, 'baidu-map');
+    assert.equal(message.textContent, '地图加载失败');
+    assert.equal(retry.hidden, false);
+    assert.equal(context.map, null);
 });
 
 test('changing only the location preserves project DOM and does not display GIS notes', () => {

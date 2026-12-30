@@ -206,7 +206,19 @@ details[open] > summary.neighbor-heading::after { transform: rotate(-45deg); }
 }
 .map-refresh-btn:hover { background: #f1ebe1; color: #7b6450; }
 .map-stage { flex: 1; position: relative; min-width: 0; min-height: 0; }
-.map-view { position: absolute; inset: 0; }
+.map-view { position: absolute; inset: 0; z-index: 0; }
+.basemap-status:not([hidden]) {
+    position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: #faf8f3; color: var(--map-muted); font-size: 14px;
+}
+.basemap-status.is-loading::before {
+    width: 30px; height: 30px; margin: 0;
+    border-width: 3px; border-top-color: var(--map-accent);
+}
+@media (max-width: 760px) {
+    .basemap-status { padding-bottom: 80px; }
+}
 .BMap_label { pointer-events: none; }
 .BMap_mask { background: transparent; }
 footer { display: none; }
@@ -314,7 +326,8 @@ body:has(.map-main) > knowledge-assistant:not([data-open]) {
     flex-shrink: 0;
 }
 .project-loading { color: #9a8f7d; padding: 8px 2px 12px; font-size: 12px; }
-.project-loading::before {
+.project-loading::before,
+.basemap-status.is-loading::before {
     content: '';
     display: inline-block;
     width: 13px;
@@ -328,7 +341,8 @@ body:has(.map-main) > knowledge-assistant:not([data-open]) {
 }
 @keyframes map-loading-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-    .project-loading::before { animation: none; }
+    .project-loading::before,
+    .basemap-status.is-loading::before { animation: none; }
     .preview-image { transition: none; }
 }
 .project-skeleton {
@@ -346,7 +360,7 @@ body:has(.map-main) > knowledge-assistant:not([data-open]) {
     background: #eeeae2;
 }
 .project-skeleton span + span { width: 78%; height: 9px; margin-top: 12px; background: #f3f0ea; }
-.project-retry { border: 1px solid #d9ccb4; border-radius: 5px; padding: 8px 14px; background: #fff; color: #8d6a43; cursor: pointer; }
+.project-retry, #basemap-retry { border: 1px solid #d9ccb4; border-radius: 5px; padding: 8px 14px; background: #fff; color: #8d6a43; cursor: pointer; }
 
 /* 保留原生选择与键盘语义，菜单使用与筛选区一致的外观。 */
 @supports (appearance: base-select) {
@@ -391,43 +405,3 @@ body:has(.map-main) > knowledge-assistant:not([data-open]) {
 
 .expand-points { align-self: end; padding-bottom: .5rem; cursor: pointer; font-size: 13px; color: var(--map-ink); }
 .expand-points input { accent-color: #ab3525; vertical-align: middle; }
-/* 底图缺失时，保留点位、同坐标聚合和侧栏联动。 */
-.distribution {
-    position: absolute; inset: 0; display: flex; flex-direction: column;
-    padding: clamp(18px, 4vw, 48px); color: #705c44;
-    background: linear-gradient(135deg, #fffdf8, #f7f0e1);
-}
-.distribution-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.distribution-heading h2 { margin: 0 0 6px; color: #772c21; font-size: clamp(18px, 2vw, 26px); }
-.distribution-heading p, .distribution-key { margin: 0; font-size: 13px; line-height: 1.6; }
-.distribution-heading button {
-    padding: 7px 12px; white-space: nowrap; background: #fffaf2; color: #79562a;
-    border: 1px solid #dac8a9; border-radius: 5px; cursor: pointer;
-}
-.distribution-plot {
-    position: relative; flex: 1; margin: 38px 20px 44px 40px;
-    background-image: linear-gradient(to right, #e6d9bf 1px, transparent 1px),
-        linear-gradient(to bottom, #e6d9bf 1px, transparent 1px);
-    border-right: 1px solid #e6d9bf; border-bottom: 1px solid #e6d9bf;
-    display: grid; place-items: center;
-}
-.distribution-plot span { position: absolute; font-size: 11px; font-variant-numeric: tabular-nums; }
-.distribution-lng { top: calc(100% + 8px); transform: translateX(-50%); }
-.distribution-lat { right: calc(100% + 8px); transform: translateY(-50%); }
-.distribution-point {
-    position: absolute; transform: translate(-50%, -50%); cursor: pointer;
-    background: #bb3b28; color: #fff; border: 2px solid #fff; border-radius: 50%;
-    padding: 0; min-width: 24px; height: 24px; font-size: 12px; font-weight: 600;
-    box-shadow: 0 1px 4px #7c362850, 0 0 0 4px #c6614218;
-}
-.distribution-point:empty { min-width: 15px; height: 15px; }
-.distribution-point:hover, .distribution-point:focus-visible, .distribution-point[aria-pressed="true"] {
-    background: #733125; outline: 3px solid #d2a854; z-index: 2;
-}
-.distribution-key { text-align: center; }
-@media (max-width: 760px) {
-    .distribution { bottom: 132px; }
-    .distribution-plot { margin-block: 22px 32px; }
-    .distribution-heading p, .distribution-key { font-size: 12px; }
-    .distribution-lng:nth-child(even) { display: none; }
-}

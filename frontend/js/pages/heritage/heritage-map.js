@@ -164,73 +164,34 @@ function zoomFor(point) {
     return 14;
 }
 
-// 无底图时保留原始经纬度的相对分布。坐标范围取自完整数据，筛选时不移动参考点。
-function showDistribution(grouped) {
-    const stage = document.getElementById('baidu-map');
-    const all = (window.heritageData || []).flatMap(item => item.points);
-    const extent = field => {
-        const values = all.map(point => point[field]);
-        return [Math.floor(Math.min(...values) - .15), Math.ceil(Math.max(...values) + .15)];
-    };
-    stage.innerHTML = `
-        <section class="distribution" aria-label="文化分布示意图">
-            <div class="distribution-heading">
-                <div><h2>陕西非遗分布</h2><p>选择地图上的标记，了解当地非遗</p></div>
-                ${basemapFailed ? '<button type="button">重试底图</button>' : ''}
-            </div>
-            <div class="distribution-plot"></div>
-            <p class="distribution-key">${grouped.size} 处地点 · 数字表示该处的项目数</p>
-        </section>`;
-    const retry = stage.querySelector('.distribution-heading button');
-    if (retry) retry.onclick = loadBasemap;
-    const plot = stage.querySelector('.distribution-plot');
-    if (!grouped.size) {
-        plot.textContent = '暂无可展示的地点';
-        return;
-    }
-    const [west, east] = extent('lng');
-    const [south, north] = extent('lat');
-    const x = lng => 100 * (lng - west) / (east - west) + '%';
-    const y = lat => 100 * (north - lat) / (north - south) + '%';
-    plot.style.backgroundSize = x(west + 1) + ' ' + y(north - 1);
-    for (let lng = west; lng <= east; lng++) {
-        const label = document.createElement('span');
-        label.className = 'distribution-lng';
-        label.style.left = x(lng);
-        label.textContent = lng + '°E';
-        plot.appendChild(label);
-    }
-    for (let lat = south; lat <= north; lat++) {
-        const label = document.createElement('span');
-        label.className = 'distribution-lat';
-        label.style.top = y(lat);
-        label.textContent = lat + '°N';
-        plot.appendChild(label);
-    }
-    for (const [key, entries] of grouped) {
-        const { item, index, position } = entries[0];
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'distribution-point';
-        button.dataset.key = key;
-        button.style.left = x(position.lng);
-        button.style.top = y(position.lat);
-        button.title = entries.map(entry => entry.item.name + ' · ' + entry.position.name).join('、');
-        button.setAttribute('aria-label', button.title);
-        // 底图异步失败时只恢复选中点，避免重新打开用户已收起的移动端预览。
-        const active = entries.some(entry => entry.item.id === selected?.id && key === selected.pointKey);
-        button.setAttribute('aria-pressed', String(active));
-        if (entries.length > 1) button.textContent = entries.length;
-        button.onclick = () => window.MapCore.preview(item, index);
-        plot.appendChild(button);
-    }
+function setBasemapState(state) {
+    const status = document.getElementById('basemap-status');
+    status.hidden = state === 'ready';
+    status.classList.toggle('is-loading', state === 'loading');
+    document.getElementById('basemap-message').textContent = {
+        loading: '地图加载中…',
+        disabled: '地图暂不可用',
+        error: '地图加载失败',
+        ready: ''
+    }[state];
+    document.getElementById('basemap-retry').hidden = state !== 'error';
+    document.getElementById('map-expand-points').disabled = state !== 'ready';
 }
 
-let basemapFailed = false;
-
-function showMapError() {
-    basemapFailed = true;
-    if (!map && window.currentHeritageData) window.MapCore.addMarkers(window.currentHeritageData);
+// SDK 就绪时首屏图块可能仍在请求中。首屏完成后再接入当前筛选结果和选中项目。
+async function loadFirstTiles(instance) {
+    let timer, onReady;
+    try {
+        await new Promise((resolve, reject) => {
+            onReady = () => resolve();
+            timer = setTimeout(() => reject(new Error('地图加载超时')), 15000);
+            instance.addEventListener('tilesloaded', onReady);
+            instance.centerAndZoom(new window.BMap.Point(108.948024, 34.263161), 8);
+        });
+    } finally {
+        clearTimeout(timer);
+        instance.removeEventListener('tilesloaded', onReady);
+    }
 }
 
 let selected = null;
@@ -239,15 +200,7 @@ window.MapCore = {
     getMarkers() { return markers; },
     selectProject(item, pointIndex = 0, recenter = true) {
         const key = item.points?.[pointIndex]?.key;
-        if (!map) {
-            let found = false;
-            document.querySelectorAll('.distribution-point').forEach(button => {
-                const match = button.dataset.key === key;
-                button.setAttribute('aria-pressed', String(match));
-                if (match) found = true;
-            });
-            return found;
-        }
+        if (!map) return false;
         const marker = markers.find(m => m.pointKey === key &&
             m.entries.some(entry => String(entry.item.id) === String(item.id)));
         if (!marker) {
@@ -293,11 +246,9 @@ window.MapCore = {
     async init() {
         if (map) return true;
         try {
-            const stage = document.getElementById('baidu-map');
-            stage.innerHTML = '';
-            map = new window.BMap.Map('baidu-map');
-            window.map = map;
-            map.centerAndZoom(new window.BMap.Point(108.948024, 34.263161), 8);
+            const instance = new window.BMap.Map('baidu-map');
+            await loadFirstTiles(instance);
+            map = window.map = instance;
             this.addMapControls();
             this.addShaanxiBoundary();
             if (window.BMapLib?.MarkerClusterer && window.BMapLib.TextIconOverlay) {
@@ -308,10 +259,17 @@ window.MapCore = {
             if (item && !document.getElementById('heritage-preview').hidden) this.selectProject(item, selected.pointIndex);
             return true;
         } catch (error) {
-            console.warn('底图暂不可用', error);
-            map = null;
-            showMapError();
-            return false;
+            map = window.map = null;
+            markerClusterer = mapTypeControl = mapScaleControl = null;
+            currentHighlightedMarker = markerLabel = null;
+            markers.length = 0;
+            // 重试使用独立容器，避免上一次请求迟到的图块写入新地图。
+            const stage = document.getElementById('baidu-map');
+            const fresh = document.createElement('div');
+            fresh.id = stage.id;
+            fresh.className = 'map-view';
+            stage.replaceWith(fresh);
+            throw error;
         }
     },
     async reloadData() {
@@ -336,7 +294,8 @@ window.MapCore = {
         }
     },
     addMarkers(data) {
-        if (map) this.clearMarkers();
+        if (!map) return;
+        this.clearMarkers();
         const grouped = new Map();
         for (const item of data) {
             item.points.forEach((position, index) => {
@@ -347,7 +306,6 @@ window.MapCore = {
                 grouped.get(position.key).push({ item, index, position });
             });
         }
-        if (!map) return showDistribution(grouped);
         for (const [key, entries] of grouped) {
             const { item, position, index } = entries[0];
             const point = new window.BMap.Point(position.bd.lng, position.bd.lat);
@@ -444,17 +402,15 @@ window.MapCore = {
 
 };
 
-// 项目列表和本地分布图独立加载。只有后端明确启用在线底图时才请求百度。
+// 项目列表和地图独立加载。只有后端明确启用在线底图时才请求百度。
 async function loadBasemap() {
     if (map) return;
-    const retry = document.querySelector('.distribution-heading button');
-    if (retry) retry.disabled = true;
+    setBasemapState('loading');
     try {
         const config = await window.getMapConfig();
         const ak = typeof config.bmap_ak === 'string' ? config.bmap_ak.trim() : '';
         if (config.enabled !== true || !ak) {
-            basemapFailed = false;
-            retry?.remove();
+            setBasemapState('disabled');
             return;
         }
         if (!window.BMap?.Map) {
@@ -468,8 +424,9 @@ async function loadBasemap() {
             console.warn('地图聚合暂不可用，使用普通标记');
         }
         await window.MapCore.init();
+        setBasemapState('ready');
     } catch {
-        showMapError();
+        setBasemapState('error');
     }
 }
 
@@ -492,6 +449,7 @@ function loadMapScript(path, useCallback = false) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('basemap-retry').addEventListener('click', loadBasemap);
     window.MapCore.reloadData();
     loadBasemap();
 });
