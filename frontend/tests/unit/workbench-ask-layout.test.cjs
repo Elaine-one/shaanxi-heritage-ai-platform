@@ -34,5 +34,5 @@ test('Ask card owns the input while pending and avoids nested scrolling', () => 
   // 版本串并更新此处断言，防止浏览器缓存旧脚本（B6a）。
   // (?=["']) 结尾边界：版本号后必须紧跟引号，带更长后缀的值不误匹配。
   assert.match(html, /agent-workbench\.css\?v=20261224(?=["'])/);
-  assert.match(html, /agent-workbench\.js\?v=20261224(?=["'])/);
+  assert.match(html, /agent-workbench\.js\?v=20261230(?=["'])/);
 });

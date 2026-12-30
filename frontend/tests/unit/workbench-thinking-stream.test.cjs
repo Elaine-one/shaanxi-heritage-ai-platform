@@ -35,11 +35,13 @@ test('两入口均接入共享思考行控制器，且不再各自复制实现',
 test('HTML 按序加载共享模块并同步版本参数', () => {
   // (?=["']) 结尾边界：版本号后必须紧跟引号，带更长后缀的值不误匹配。
   for (const [html, entry] of [
-    [awHtml, /agent-workbench\.js\?v=20261224(?=["'])/],
-    [profileHtml, /compact-planning\.js\?v=20261224(?=["'])/],
+    [awHtml, /agent-workbench\.js\?v=20261230(?=["'])/],
+    [profileHtml, /compact-planning\.js\?v=20261230a(?=["'])/],
   ]) {
     const sharedAt = html.search(/thinking-row\.js\?v=20261224(?=["'])/);
     assert.ok(sharedAt >= 0, 'thinking-row.js 已引入');
+    const mergeAt = html.search(/transcript-merge\.js\?v=20261230(?=["'])/);
+    assert.ok(mergeAt >= 0 && mergeAt < html.search(entry), '两入口均先加载转录合并模块');
     assert.ok(html.search(entry) > sharedAt, '入口脚本在共享模块之后加载');
   }
 });

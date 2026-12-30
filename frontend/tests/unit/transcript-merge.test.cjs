@@ -7,6 +7,27 @@ const test = require('node:test');
 const assert = require('node:assert');
 const merge = require('../../js/shared/transcript-merge.js');
 
+test('同轮终态正文替代流式副本，即使归档正文与增量拼接内容不同', () => {
+  for (const run_status of ['completed', 'failed', 'cancelled']) {
+    const messages = [{ role: 'assistant', content: '正式答复', run_id: 'r',
+      provenance: { kind: 'visible_output', run_status } }];
+    assert.equal(merge.streamPlacement(messages, 'r'), -1);
+    assert.equal(merge.streamPlacement(messages, 'other'), 1);
+  }
+});
+
+test('未落库的部分正文保留在原轮，挂起前言、问题和失败通知不替代正文', () => {
+  const messages = [
+    { role: 'assistant', run_id: 'r', provenance: { kind: 'visible_output', run_status: 'waiting_for_user' } },
+    { role: 'assistant', run_id: 'r', provenance: { kind: 'interaction_question' } },
+    { role: 'user', run_id: 'r', provenance: { kind: 'interaction_answer' } },
+    { role: 'system', run_id: 'r', provenance: { kind: 'run_failure', run_status: 'failed' } },
+    { role: 'user', run_id: 'next' },
+  ];
+  assert.equal(merge.streamPlacement(messages, 'r'), 4);
+  assert.equal(merge.streamPlacement([], 'r'), 0);
+});
+
 function answer(interactionId, text, extra) {
   return Object.assign({
     role: 'user',

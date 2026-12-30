@@ -396,6 +396,11 @@
                 : status === 'running' || status === 'queued' ? 'running'
                 : 'unknown');
         if (kind === 'completed' || kind === 'failed' || kind === 'cancelled') {
+            if (activeStreamBinding?.threadId === threadId && activeStreamBinding.runId === runId) {
+                activeStreamBinding.settle(kind);
+                return kind;
+            }
+            if (state.threadId === threadId && state.activeRunId !== runId) return kind;
             endRunFor(threadId, runId);
             if (state.threadId !== threadId) return kind;
             showCancel(false);
@@ -430,7 +435,12 @@
             $('planning-compact-status').textContent = '正在取消…';
         }
         try {
-            await request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+            const response = await request(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+            const snapshot = await response.json();
+            if (['completed', 'failed', 'cancelled'].includes(snapshot.status)) {
+                await applyAuthoritativeStatus(threadId, runId, snapshot.status);
+                return;
+            }
             // 取消收敛异步：终态帧到达后统一恢复按钮与提示。订阅已断时
             // 终态帧不会到，必须有界核对。
             if (state.executionState === 'unverified') {
@@ -465,6 +475,7 @@
             let { row, bubble } = buildRow('assistant');
             bubble.classList.add('is-streaming');
             row.id = 'planning-compact-streaming';
+            row.dataset.streamRunId = runId;
             row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
             // /思考折叠行——首个增量到达前整行隐藏（开关关闭时不投影
             // 思考，不留空行）；首个增量到达即展开并实时更新正文，与
@@ -546,6 +557,7 @@
             };
             const resolveOnce = (value) => {
                 if (settledRun) return;
+                if (!raw.trim()) row.remove();
                 settledRun = true; close(); resolve(value);
             };
             const rejectOnce = (error) => {
@@ -555,7 +567,11 @@
             const isCurrent = () => !closed && activeStreamBinding === binding
                 && state.threadId === ownerThreadId;
             es = new EventSource(`${api}/runs/${encodeURIComponent(runId)}/events`);
-            binding = { threadId: ownerThreadId, runId, detach: () => {
+            binding = { threadId: ownerThreadId, runId, settle: (status) => {
+                const code = status === 'completed' ? null
+                    : status === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED';
+                resolveOnce({ code, ...settled() });
+            }, detach: () => {
                 if (closed || settledRun) return;
                 const entry = entryFor(ownerThreadId);
                 if (entry && entry.activeRunId === runId
@@ -614,8 +630,9 @@
                 clearWaiting();
                 // 挂起间隔不计入思考时长：结转后恢复期首个思考帧重新起算。
                 thinkingState.lastSeenAt = 0;
-                // ask_user 前的可见正文本身就是助手消息，转为普通消息保留；
-                // 无正文但有思考留档时同样保留（挂起前的思考仍可展开查看）。
+                // 挂起期间仍能查看前言与思考。回读后只展示已归档的问答，
+                // 否则无终态正文时，流式前言会被重排到问题或答案之后。
+                row.dataset.liveOnly = '1';
                 if (bubble.textContent) {
                     row.classList.remove('is-streaming'); row.removeAttribute('id');
                     bubble.classList.remove('is-streaming');
@@ -668,6 +685,8 @@
                         add('user', answer, true, true);
                         ({ row, bubble } = buildRow('assistant'));
                         row.id = 'planning-compact-streaming';
+                        row.dataset.streamRunId = runId;
+                        raw = '';
                         row.dataset.transcriptRole = 'assistant'; row.dataset.transcriptContent = '';
                         bubble.classList.add('is-streaming'); box.append(row);
                         // 恢复后的思考/活动/等待行随之重建：已累计思考保持
@@ -834,6 +853,7 @@
         state.pendingQuestion?.destroy(); state.pendingQuestion = null; state.pendingQuestionKey = null;
         state.activeRunId = null; showCancel(false);
         const seen = await renderTranscript(threadId);
+        if (seen === null) return run?.code || null;
         // 乐观回声防护：服务端在 POST /runs 内同步落库用户
         // 消息后才返回（时序已核实），重读结果应必然含它；极端时序下若缺
         // 失，保留 pending 回声等下一轮校准，不让刚发的话从屏幕上消失。
@@ -855,7 +875,8 @@
                     node.querySelector('.thinking-row')?.remove();
                 }
             });
-            const rows = box.querySelectorAll('.planning-compact-row.is-assistant');
+            const rows = scope.filter(node => node.classList.contains('is-assistant')
+                && !node.classList.contains('is-notice'));
             const body = rows[rows.length - 1]?.querySelector('.planning-compact-body');
             if (body) {
                 const settledRow = window.C71ThinkingRow.buildSettled({
@@ -897,8 +918,10 @@
     // Transcript 回读渲染（请求成功才清空旧内容，失败保留原状）。
     // 返回渲染的消息数组，供调用方做乐观回声的缺失校验。
     async function renderTranscript(threadId) {
+        const epoch = selectionEpoch;
         const tr = await request(`/threads/${threadId}/transcript?after=0&limit=200`);
         const data = await tr.json();
+        if (epoch !== selectionEpoch || state.threadId !== threadId) return null;
         const box = $('planning-compact-messages');
         // 与工作台同源：展示合并防止批量答案刷新后散开。
         const rawMessages = data.items || data.messages || [];
@@ -914,6 +937,7 @@
         rememberTranscriptOutputEnds(messages, persistedOutputEnds);
         const queues = new Map();
         existing.forEach(node => {
+            if (node.dataset.streamRunId) return;
             const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;
             if (!queues.has(key)) queues.set(key, []);
             queues.get(key).push(node);
@@ -987,7 +1011,11 @@
         existing.filter(node => !ordered.includes(node) && node.isConnected)
             .forEach(node => {
                 if (node.dataset.liveOnly === '1') { node.remove(); return; }
-                ordered.push(node);
+                if (node.dataset.streamRunId) {
+                    const position = window.C71TranscriptMerge.streamPlacement(messages, node.dataset.streamRunId);
+                    if (position < 0) node.remove();
+                    else ordered.splice(position, 0, node);
+                } else ordered.push(node);
             });
         ordered.forEach((node, index) => {
             const current = box.children[index] || null;
@@ -1000,17 +1028,19 @@
     async function loadThread() {
         // 工作台回跳带 ?thread= 时优先该会话；无效/非本人（transcript 请求
         // 失败）回退新会话，不空白、不伪造。
+        const epoch = selectionEpoch;
         await loadThreads();
+        if (epoch !== selectionEpoch) return;
         let requested = null;
         try { requested = new URLSearchParams(window.location.search).get('thread'); } catch (_) { requested = null; }
         if (requested) {
             try {
                 state.threadId = requested;
-                await renderTranscript(requested);
-                state.threadId = requested; threads.activeId = requested;
+                if (await renderTranscript(requested) === null) return;
+                threads.activeId = requested;
                 renderThreads(); syncOpenFull();
                 return;
-            } catch (_) { requested = null; }
+            } catch (_) { if (epoch !== selectionEpoch) return; }
         }
         // 无指定会话：按产品约定默认开新会话（用户拍板）。
         // 旧对话不再自动恢复，需要时从左侧历史栏打开；历史列表已在

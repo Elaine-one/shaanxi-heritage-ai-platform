@@ -805,6 +805,8 @@
             // 气泡，原选项按需查看。
             const queues = new Map();
             existing.forEach((node) => {
+                // 流式节点暂时没有正式消息身份，不能被其他轮次的同文消息占用。
+                if (node.dataset.streamRunId) return;
                 const key = `${node.dataset.transcriptRole || ''}\u0000${node.dataset.transcriptContent || ''}`;
                 if (!queues.has(key)) queues.set(key, []);
                 queues.get(key).push(node);
@@ -870,7 +872,11 @@
                         node.remove();
                         return;
                     }
-                    ordered.push(node);
+                    if (node.dataset.streamRunId) {
+                        const position = window.C71TranscriptMerge.streamPlacement(messages, node.dataset.streamRunId);
+                        if (position < 0) node.remove();
+                        else ordered.splice(position, 0, node);
+                    } else ordered.push(node);
                 });
             ordered.forEach((node, index) => {
                 const current = elements.transcript.children[index] || null;
@@ -1555,6 +1561,14 @@
                     : status === 'running' || status === 'queued' ? 'running'
                     : 'unknown');
             if (kind === 'completed' || kind === 'failed' || kind === 'cancelled') {
+                // 取消响应可能先于终态事件或成为唯一回执。走同一收尾路径，
+                // 让正在等待事件流的发送队列也能释放。
+                const binding = state.streamBinding;
+                if (binding?.threadId === threadId && binding.runId === runId) {
+                    binding.settle(kind);
+                    return kind;
+                }
+                if (state.activeThreadId === threadId && state.activeRunId !== runId) return kind;
                 if (state.activeThreadId === threadId) state.cancelling = false;
                 endRunFor(threadId, runId);
                 if (state.activeThreadId !== threadId) return kind;
@@ -1866,11 +1880,16 @@
         }
 
         function setStreamingHint(hint, text) {
+            const label = ` ${text}`;
+            if (hint.firstElementChild?.classList.contains('streaming-status-spinner')) {
+                if (hint.lastChild.textContent !== label) hint.lastChild.textContent = label;
+                return;
+            }
             hint.replaceChildren();
             const icon = document.createElement('i');
             icon.className = 'streaming-status-spinner';
             icon.setAttribute('aria-hidden', 'true');
-            hint.append(icon, document.createTextNode(` ${text}`));
+            hint.append(icon, document.createTextNode(label));
         }
 
         // 打开单条 Run 的事件流。返回 close 函数供取消/终态外收尾。
@@ -2258,6 +2277,7 @@
                 // 行（重）建后绑定控制器；已有累计时整段回填并锚定最新，
                 // 恢复后的实时行携带挂起前全量思考。
                 const bindThinking = (target) => {
+                    target.content.closest('.message').dataset.streamRunId = runId;
                     thinkingStream = window.C71ThinkingRow.createStream(thinkingState, {
                         row: target.thinkingRow,
                         dot: target.thinkingDot,
@@ -2281,11 +2301,12 @@
                     return Math.max(0, now - startedAt - waitingPausedMs - waitingNow);
                 };
                 let currentHint = '正在回复…';
+                let milestone = '';
                 const hintWithElapsed = (text) => {
                     const elapsed = window.AgentProcess?.duration
                         ? window.AgentProcess.duration(elapsedMs())
                         : `${Math.max(0, Math.floor(elapsedMs() / 1000))} 秒`;
-                    return `${text} · 已用时 ${elapsed}`;
+                    return `${milestone}${text} · 已用时 ${elapsed}`;
                 };
                 const setActiveHint = (text) => {
                     currentHint = text;
@@ -2296,6 +2317,17 @@
                 };
                 setActiveHint(currentHint);
                 hintTimer = setInterval(() => setActiveHint(currentHint), 1000);
+                const settle = (status, payload) => {
+                    bubble?.process.finish(status);
+                    dismissInteractionCard();
+                    resolve({
+                        status: status === 'completed' ? 'completed' : 'error',
+                        payload: payload || { code: status === 'cancelled' ? 'RUN_CANCELLED' : 'RUN_FAILED' },
+                        thinkingText: thinkingState.text,
+                        thinkingDurationMs: thinkingState.activeMs,
+                        sources: lastSources,
+                    });
+                };
                 const closeStream = openRunStream(runId, {
                     onToolCall: (payload) => {
                         // 并行工具按 ID 记录，显示最后一项仍在进行的工作。
@@ -2312,12 +2344,16 @@
                         scrollMessagesToBottom();
                     },
                     onReportSaved: () => {
+                        milestone = '攻略已保存 · ';
+                        setActiveHint('正在继续处理…');
                         revealPlanningSurface('report');
                         refreshReportCard(threadId);
                         window.HeritagePlanningDraft?.sync(threadId).catch(showCanonicalError);
                         window.PlanningReports?.refresh();
                     },
                     onToolResult: (payload) => {
+                        const effect = window.C71Session.planningToolEffect(payload);
+                        if (effect === 'working') milestone = '工作稿已更新 · ';
                         // 完成一项后显示其余工作；全部完成仍沿用同一状态节点。
                         if (bubble) {
                             bubble.process.tool(payload, true);
@@ -2325,7 +2361,6 @@
                             const remaining = [...bubble.inflightCalls.values()];
                             setActiveHint(remaining.at(-1) || '正在整理回复…');
                         }
-                        const effect = window.C71Session.planningToolEffect(payload);
                         if (effect && state.activeThreadId === threadId) {
                             revealPlanningSurface(effect);
                             window.HeritagePlanningDraft?.sync(threadId).catch(showCanonicalError);
@@ -2505,31 +2540,16 @@
                                 : '连接中断，未能核实任务状态；请刷新会话查看。';
                         reject(new CanonicalRequestError(message, 0, code));
                     },
-                        onDone: (payload) => {
-                            bubble?.process.finish('completed');
-                            dismissInteractionCard();
-                            resolve({
-                                status: 'completed', payload,
-                                thinkingText: thinkingState.text,
-                                thinkingDurationMs: thinkingState.activeMs,
-                                sources: lastSources,
-                            });
-                        },
-                        onError: (payload) => {
-                            bubble?.process.finish('failed');
-                            dismissInteractionCard();
-                            resolve({
-                                status: 'error', payload: payload || {},
-                                thinkingText: thinkingState.text,
-                                thinkingDurationMs: thinkingState.activeMs,
-                                sources: lastSources,
-                            });
-                        },
+                    onDone: (payload) => settle('completed', payload),
+                    onError: (payload) => settle('failed', payload),
                 }, {
                     afterEventId: replayCursor,
                     onEventId: (id) => { replayCursor = id; },
                 });
-                binding = { threadId, runId, detach: () => {
+                binding = { threadId, runId, settle: (status) => {
+                    closeStream();
+                    settle(status);
+                }, detach: () => {
                     closeStream();
                     if (state.streamBinding === binding) state.streamBinding = null;
                     const entry = runEntry(threadId);
@@ -2561,9 +2581,12 @@
         }
 
         function lastAssistantBody() {
-            const assistantNodes = elements.transcript.querySelectorAll('.message.is-assistant');
-            const last = assistantNodes[assistantNodes.length - 1];
-            return last ? last.querySelector('.message-body') : null;
+            // 取消时本轮可能无正文，不能将过程和来源附到上一轮回答。
+            for (const node of Array.from(elements.transcript.children).reverse()) {
+                if (node.classList.contains('is-user')) break;
+                if (node.classList.contains('is-assistant')) return node.querySelector('.message-body');
+            }
+            return null;
         }
 
         // Run 结束后将过程行并入最后一条助手消息。必须在 loadTranscript
@@ -2627,6 +2650,7 @@
             window.HeritagePlanningDraft?.sync(threadId);
             if (outcome.status === 'error') {
                 const currentBubble = document.getElementById('streaming-message');
+                if (!currentBubble?.dataset.transcriptContent?.trim()) currentBubble?.remove();
                 const code = outcome.payload?.code;
                 setNotice(errorCopy(code), code !== 'RUN_CANCELLED');
                 // Never overwrite a draft the user typed while the Run was
@@ -2653,7 +2677,7 @@
                 return;
             }
             // 终态完成事件可能先于 Transcript 落库；有流式正文时不要先删气泡，
-            // 交给 renderTranscript 按 role+content 复用；若回读暂未包含本轮
+            // 交给 renderTranscript 按轮次替换；若回读暂未包含本轮
             // assistant，它会把该节点保留为已完成的助手消息，避免用户已经
             // 看到的回答被一次过期回读清空。没有正文的占位直接移除，
             // 并由有界规范读回等待本次提交。

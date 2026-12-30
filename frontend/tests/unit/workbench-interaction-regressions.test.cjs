@@ -57,6 +57,26 @@ test('pending Ask owns the composer input and deduplicates the transcript questi
   assert.ok(css.includes('.message-list > .interaction-card-box { flex: 0 0 auto; }'));
 });
 
+test('compact Ask preface retires before placement of unfinished streams', () => {
+  const question = compact.slice(compact.indexOf('const question = (payload)'), compact.indexOf('if (pendingInteraction) question('));
+  assert.match(question, /row\.dataset\.liveOnly = '1'[\s\S]*?if \(bubble\.textContent\)/);
+  const merge = compact.slice(compact.indexOf('async function renderTranscript('));
+  assert.match(merge, /node\.dataset\.liveOnly === '1'[\s\S]*?streamPlacement\(/);
+});
+
+test('compact transcript ignores a late response even after returning to the same thread', async () => {
+  const source = compact.slice(compact.indexOf('async function renderTranscript('), compact.indexOf('async function loadThread('));
+  const harness = new Function('state', 'request', `
+    let selectionEpoch = 1;
+    ${source}
+    const response = renderTranscript('thread-a');
+    selectionEpoch += 2;
+    return response;
+  `);
+  const result = await harness({ threadId: 'thread-a' }, async () => ({ json: async () => ({ messages: [] }) }));
+  assert.equal(result, null);
+});
+
 test('empty working-revision report blocker is suppressed until actionable', () => {
   assert.ok(js.includes("item.code === 'working_revision_missing'"));
   assert.ok(js.includes('onlyMissingRevision && !options.workingRevisionId && !latest'));

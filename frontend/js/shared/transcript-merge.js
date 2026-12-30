@@ -79,7 +79,25 @@
     return map;
   }
 
+  // 流中可能含临时回执，不能按文本判断它是否已归档。只有所属轮次
+  // 的终态正文能替代副本。读回较早时，保留在原轮末尾，不越过下一问。
+  function streamPlacement(messages, runId) {
+    let after = messages.length;
+    for (let i = 0; i < messages.length; i++) {
+      const message = messages[i];
+      if (!runId || message.run_id !== runId) continue;
+      const provenance = message.provenance;
+      if (message.role === 'assistant' && provenance?.kind === 'visible_output'
+          && ['completed', 'failed', 'cancelled'].includes(provenance.run_status)) {
+        return -1;
+      }
+      after = i + 1;
+    }
+    return after;
+  }
+
   return {
+    streamPlacement,
     mergeInteractionAnswers: mergeInteractionAnswers,
     collectAnswersByQuestion: collectAnswersByQuestion,
   };
