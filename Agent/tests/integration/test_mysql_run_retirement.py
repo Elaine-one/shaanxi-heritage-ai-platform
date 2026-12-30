@@ -322,7 +322,8 @@ def test_postdelete_retry_rejects_tampered_marker_counts(state, tmp_path):
 
 def test_open_report_outside_the_bounded_window_blocks_retirement(state, tmp_path):
     operations = [begin(state, f"request-{index}") for index in range(9)]
-    oldest = operations[0]["operation_id"]
+    # 快速创建时可能共用时间戳。按列表的第二排序键挑选窗口外的操作。
+    oldest = min(operations, key=lambda row: (row["created_at"], row["operation_id"]))["operation_id"]
     with state.persistence.pool.transaction() as cursor:
         cursor.execute("UPDATE report_operations SET status='failed' "
                        "WHERE run_id=%s AND operation_id<>%s",
