@@ -57,9 +57,13 @@ WARN_ONLY_TOOLS = frozenset({
 _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
     # 起终点相同时，公交和自驾仍是不同查询。
     "lookup_travel_route": ("origin", "destination", "transport_mode"),
-    # 图谱查询：模式/主体/起点/关系/条数
-    "query_heritage_graph": ("mode", "subject", "heritage_id",
-                             "relation", "name", "category", "region", "max_distance_km", "limit"),
+    # 换条件和翻页都可能是新的证据请求。
+    "query_heritage_graph": (
+        "mode", "subject", "heritage_id", "relation", "name", "category", "region",
+        "region_scope", "region_match", "person", "organization", "role", "place",
+        "applicant", "protection_unit", "has_protection_unit", "level", "batch", "year", "max_distance_km",
+        "offset", "limit",
+    ),
     # 工作稿编辑：工具名本身区分操作类型 + 期望版本/修订 + 日序
     **{name: ("expected_draft_version", "expected_revision_id", "day_index")
        for name in EDIT_TOOL_NAMES},
@@ -256,8 +260,13 @@ def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
                   if arguments.get(key) is not None}
     if not picked:
         picked = dict(arguments)
-    picked = {key: _normalize_argument(key, value)
-              for key, value in picked.items()}
+    if tool_name in {"query_heritage_graph", "search_heritage_knowledge"}:
+        # 图谱按原文筛选，语料检索按换行区分前文和当前问题。
+        # 去掉空白可能把不同主体的请求判成同一次查询。
+        picked = {key: arguments[key] for key in salient if key in arguments}
+    else:
+        picked = {key: _normalize_argument(key, value)
+                  for key, value in picked.items()}
     try:
         rendered = json.dumps(picked, ensure_ascii=False, sort_keys=True, default=str)
     except (TypeError, ValueError):

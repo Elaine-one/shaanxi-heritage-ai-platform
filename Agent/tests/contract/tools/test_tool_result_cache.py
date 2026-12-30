@@ -57,6 +57,37 @@ ACTOR_RUN = {**RUN, "actor_user_id": "actor-1"}
 
 
 @pytest.mark.asyncio
+async def test_graph_cache_preserves_every_field_before_tool_validation():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    base = {"mode": "projects", "region": "西安市", "region_scope": "display"}
+    variants = [{}, {"region": "陕西省西安市"}, {"offset": 10}, {"name": None},
+                {"lookahead": True}, {"include_delisted": True}]
+    for index, extra in enumerate(variants):
+        await executor.execute_one(_Call("query_heritage_graph", {**base, **extra}, str(index)), **RUN)
+    assert len(inner.calls) == len(variants)
+    again = await executor.execute_one(_Call("query_heritage_graph", base, "again"), **RUN)
+    assert again.content["cache_hit"] is True
+    assert executor.cache_hits == 1
+
+
+@pytest.mark.asyncio
+async def test_knowledge_cache_distinguishes_context_and_invalid_arguments():
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    name = "search_heritage_knowledge"
+    comparison = {"query": "甲项目 乙项目"}
+    variants = [{"query": "甲项目\n乙项目"}, comparison,
+                {**comparison, "top_k": None}, {**comparison, "unexpected": True}]
+    for index, args in enumerate(variants):
+        result = await executor.execute_one(_Call(name, args, str(index)), **RUN)
+        assert result.content["query"] == args
+    assert len(inner.calls) == len(variants)
+    again = await executor.execute_one(_Call(name, comparison, "again"), **RUN)
+    assert again.content["cache_hit"] is True
+
+
+@pytest.mark.asyncio
 async def test_same_query_different_wording_reuses_result():
     inner = _Inner()
     executor = CachingToolExecutor(inner)

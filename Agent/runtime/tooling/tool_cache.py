@@ -19,7 +19,7 @@
 
 - 只缓存**只读幂等**工具白名单；写工具永不缓存；
 - 只缓存成功结果；失败结果下次照常重试；
-- 键 = (run_id|thread_id, 工具名, 归一化指纹)，与循环检测同源；
+- 键 = (run_id|thread_id, 工具名, 参数指纹)。知识工具按完整请求缓存，其余与循环检测同源。
 - record/replay 模式不启用（回放要求每次命中录制序列）；
 - 同批并行里重复的调用会**等首批执行完再取缓存**（否则并发全 miss）；
 - 白名单之外、但描述符声明为无副作用只读（幂等 + 无 mutation_scope +
@@ -130,7 +130,12 @@ class CachingToolExecutor:
             return None
         arguments = getattr(call, "arguments", None) or {}
         try:
-            fingerprint = extract_fingerprint(name, arguments)
+            if name in {"query_heritage_graph", "search_heritage_knowledge"}:
+                # 缓存先于参数校验。保留知识查询的原文、额外字段和空值，
+                # 避免复用其他主体的证据或绕过校验。
+                fingerprint = json.dumps(arguments, sort_keys=True, ensure_ascii=False, allow_nan=False)
+            else:
+                fingerprint = extract_fingerprint(name, arguments)
         except Exception:  # noqa: BLE001 — 指纹异常退化为"不缓存"，不影响执行
             return None
         if name == "search_tools":

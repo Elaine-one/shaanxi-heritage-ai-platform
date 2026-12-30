@@ -48,6 +48,12 @@ class TestFingerprint:
                                    "transport_mode": "train"})
         assert fp1 != fp4
 
+    def test_knowledge_query_keeps_context_boundary(self):
+        name = "search_heritage_knowledge"
+        follow_up = extract_fingerprint(name, {"query": "甲项目\n乙项目"})
+        comparison = extract_fingerprint(name, {"query": "甲项目 乙项目"})
+        assert follow_up != comparison
+
     def test_graph_project_filter_fields(self):
         fp1 = extract_fingerprint("query_heritage_graph", {
             "name": "皮影", "region": "西安", "limit": 5,
