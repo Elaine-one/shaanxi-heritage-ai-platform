@@ -6,11 +6,11 @@
 
 ## 对象与归属
 
-- **Thread**　一段用户会话，包含转录、研究记录与规划草稿。保存在 MySQL `threads`、`transcript_messages`。
+- **Thread**　一段用户会话。MySQL 的 `threads` 保存归属与状态，`transcript_messages` 保存有序对话。研究记录和需求草稿也归属该会话。
 
 - **Run**　一次用户提交触发的执行，也是状态机和预算边界。保存在 MySQL `runs`。
 
-- **Interaction**　模型通过 `ask_user` 向用户提出的问题批次。保存在 挂起时写入 `runs.pending_interaction`，答案落转录。
+- **Interaction**　模型通过 `ask_user` 向用户提出的问题批次。挂起时写入 `runs.pending_interaction`，用户提交的答案保存在对话记录中。
 
 - **Event**　Run 内单调编号的事件，用于 SSE 与回放。保存在 MySQL `runtime_events`。
 
@@ -46,12 +46,12 @@
 
 ![Run 生命周期状态图](../assets/diagrams/runtime/run-states.svg)
 
-状态迁移全部走带期望状态的持久化更新。终态不可再迁移。关键约束：
+更新 Run 状态时会核对当前状态是否符合预期，以免并发操作覆盖彼此。已完成、失败和已取消都是终态。
 
 - **同一 Thread 同时只允许一个活动 Run**。创建 Run 时在 `runs` 表事务内检查“存在非终态 Run 或仍持有执行租约的 Run”，占用时返回 `THREAD_BUSY` 并附带活动 Run 标识。该约束跨进程有效。
-- **执行租约**。创建 Run 时 `execution_token` 随 `queued` 记录一并写入，同一 Thread 的占用判定同时检查非终态状态或仍存租约。租约由持有执行任务的 `finally` 释放（终态结算本身不改租约）。`resume` 在 `waiting_for_user → running` 原子切换时换取新租约，`recover` 保持 `running` 状态不变、仅在文件锁内校验执行现场后换取新租约。取消或孤儿回收仅在能证明执行站点已废弃或归属明确后回收旧租约。旧令牌无法提交状态变更。
-- **用户消息先于执行**。`start_run` 先把用户消息追加到转录，再启动后台执行任务。任一步失败都会把 Run 落为安全终态。
-- **报告任务可前置激活**。带 `report_action` 的 Run 在首个模型步之前由 TaskPolicy 建立报告操作。恢复时会重新绑定未完成操作。
+- **执行租约**　创建 Run 时，服务将 `execution_token` 与 `queued` 状态一同写入。终态结算后，持有令牌的执行任务在 `finally` 中释放租约。`resume` 在状态切换时换发令牌，`recover` 在文件锁内核验执行现场后换发令牌并保持 `running`。旧令牌无法再推进状态。
+- **用户消息先于执行**　`start_run` 先把用户消息追加到转录，再启动后台任务。写入失败时终止本次执行并释放租约。
+- **报告任务可前置激活**　带 `report_action` 的 Run 在首个模型步之前由 TaskPolicy 建立报告操作。恢复时会重新绑定未完成操作。
 
 ![Harness 运行机制图](../assets/diagrams/runtime/harness.svg)
 
@@ -63,20 +63,29 @@
 
 1. **模型调用**　`AgentStepsMiddleware` 在调用前合并上一批工具结果与用户回答，检查步数、时限和预算。调用后检查输出是否截断，决定进入工具调用、暂停等待还是结束任务。
 2. **等待回答**　`AskInterceptMiddleware` 拦截 `ask_user`，通过 `interrupt` 保存当前位置。用户回答后，执行从同一位置返回 `ToolMessage`。
-3. **工具结果**　`ToolDelegateMiddleware` 将已经执行的批次结果写回消息。恢复时仍需调度的批次只并行执行一次。若此时仍收到 `ask_user`，说明前面的拦截未生效，服务会拒绝执行。
+3. **工具结果**　`ToolDelegateMiddleware` 将已经执行的批次结果写回消息。恢复时先核对批次计划和已保存的回执，再调度剩余调用。若此时仍收到 `ask_user`，说明前面的拦截未生效，服务会拒绝执行。
 
 ![推理与工具执行循环图](../assets/diagrams/runtime/execution-loop.svg)
 
 ### 工具执行与限制
 
-- **批次校验**　执行前检查权限、任务阶段、参数及工具是否已发现。同一批次中作用范围互斥的写入会被拒绝。`begin_report_task` 等切换任务的操作先单独执行，成功后按新任务重新确定允许使用的工具。
-- **循环检测**。重复工具指纹和失败签名在滑动窗口内累计，达到阈值先警告，再次触发时拒绝该批调用。
-- **截断与收尾**。模型输出因长度截断时按任务类型有限续写。步数超限会导致失败。规划时向模型提示剩余时间、额度和已保存版本。预算不足以继续一轮时可关闭工具。报告任务按 TaskContract 限定可用工具和收尾预留，同轮规划与报告共享总额度。
-- **执行检查点**。每步的图状态、待执行工具批次与阶段执行记录都会在 `AGENT_CHECKPOINT_DB` 留下记录，见[持久化与状态](persistence.md)。
+- **批次校验**　执行前检查权限、任务阶段、参数及工具是否已发现。工作稿编辑按顺序执行，后一次编辑基于前一次的成功回执。其他写操作若在同一批次争用互斥范围则会被拒绝。`begin_report_task` 等切换任务的操作先单独执行，成功后按新任务重新确定允许使用的工具。
+- **循环检测**　服务在滑动窗口内统计重复的工具调用和失败签名。达到警告阈值时提示模型调整，达到拒绝阈值时拦截调用。
+- **执行检查点**　每步的图状态、待执行工具批次与阶段回执保存在 `AGENT_CHECKPOINT_DB`，详见[持久化与状态](persistence.md)。
+
+### 执行预算与终止条件
+
+一次 Run 可以包含多个执行段。普通对话使用 `AGENT_RUN_TOKEN_BUDGET`，进入规划后使用 `AGENT_RUN_PLANNING_TOKEN_BUDGET`，已用额度继续累计。用户回答追问后，以此时 Run 的累计用量作为新段的起点。显式接管中断任务沿用原执行现场。
+
+同一规划段转入报告时，新增的 token 用量受两个上限约束，取规划剩余额度和报告任务额度中的较小值。上限在任务激活时固定，重试不会重复分配。直接启动报告且未激活规划预算时，使用报告任务额度。报告的 `TaskContract` 另行限制工具、模型步数、工具轮数和执行时间，并为保存预留资源。
+
+- **接近上限**　普通对话若预计不足以再完成一轮工具调用和回答，可关闭工具直接作答。规划中会提示剩余时间、额度和已保存版本。报告进入收尾阶段后暂停新的外部研究。
+- **截断或超限**　输出被截断时，按任务类型和剩余资源决定是否续写或重试。超过模型步数上限会导致失败。时间或 token 不足时，服务可提前结束并保留已提交的成果。
+- **报告已保存**　工具批次结算完毕且保存回执完整时，服务直接返回对应版本的摘要，无需再调用模型。任务结束后还需查看[报告的保存与评估状态](../features/planning.md#如何判断交付结果)。
 
 ## 等待用户回答与恢复
 
-`ask_user` 是模型向用户提问的唯一入口，支持单题与 1–4 题批量。参数由请求模型约束，服务端再做批量上限与选项校验。
+模型通过 `ask_user` 提交单题或一批问题。默认每批最多 4 题、每个 Run 最多 16 题，分别由 `AGENT_INTERACTION_MAX_QUESTIONS_PER_BATCH`、`AGENT_INTERACTION_MAX_QUESTIONS_PER_RUN` 控制。单个 Run 最多发起 8 轮交互。
 
 ![人机协同与澄清问答时序图](../assets/diagrams/tools/interaction.svg)
 
@@ -84,14 +93,15 @@
 
 首次成功提交答案时，`resume` 返回 HTTP 200 和当前 Run 状态，恢复任务在后台继续。显式接管使用 `recover`，成功受理返回 HTTP 202。
 
-- HTTP 层在进入 harness 前校验答案结构（题号配对、选项合法、单选与多选约束）。校验失败返回 422 且 Run 保持 `WAITING_FOR_USER`，可重新提交。面向规划草稿的答案还会经规划侧校验并尝试同步草稿字段，草稿同步失败不阻断恢复。
-- harness 在 `acquire_resume` 的同一事务内完成 `waiting_for_user → running`、清除挂起交互、换发新租约。准入后先把用户答案追加到 MySQL Transcript，再在启动恢复循环之前调用准入后回调（仅此时才允许把答案落规划草稿。回调失败降级记录、不阻断恢复也不留下租约占用），最后启动恢复循环。同一 `interaction_id` 的重复提交若答案相同返回幂等结果。已被消费后再次提交不同答案返回 `INTERACTION_NOT_FOUND`。
-- 恢复后的第一个模型步（`before_model`）必须从服务传入的恢复答案读取回答，写入 `user_evidence` 与 `interaction_history`（内核不写 Transcript）。缺失时报 `CHECKPOINT_FAILURE`，不会用渲染文本猜测。答案按题目的字段作用域隔离，供后续需求校验使用。
-- Ask 恢复会把挂起期间经过的时间加回 deadline（`_extend_deadline_over_pause`），暂停时间不计入墙钟预算，也不重置原时间预算。
+- HTTP 层与 Harness 在恢复前校验题号、选项及单选或多选约束。答案结构不合法时返回 422，Run 保持 `waiting_for_user`，用户可以修改后重新提交。
+- `acquire_resume` 在同一事务中将 `waiting_for_user` 切换为 `running`，清除待答问题并换发租约。服务随后把答案写入 MySQL 对话记录，尝试同步关联的草稿字段，再启动恢复循环。草稿同步失败不阻断恢复。
+- 同一 Run 和 `interaction_id` 已有相同答案记录时，重复提交只返回当前状态。交互已消费后再提交不同答案，返回 `INTERACTION_NOT_FOUND`。
+- 恢复后的首个 `before_model` 从服务传入的结构化答案更新 `user_evidence` 和 `interaction_history`。缺失答案时报 `CHECKPOINT_FAILURE`。答案按题目绑定的字段隔离，供后续需求校验使用。
+- 回答后，服务把挂起时间加回执行截止时间。等待用户期间不消耗执行时间，已消耗的时间仍计入预算。
 
 ### 无法恢复的情况
 
-以下情况返回 `CHECKPOINT_FAILURE` 或 `INVALID_RESUME`：检查点缺失、已终结或无存活中断。执行归属（`execution_scope`）与当前 Run 不匹配。阶段协议版本不支持。恢复交互与工具轮恢复混用。Run 已不是 `WAITING_FOR_USER` 或已被并发恢复/取消。恢复答案缺失。内存 Harness 的 `recover_run`（仅测试替身使用，恒不支持）。工具轮/阶段恢复时若原执行时限已过，另行返回 `RUN_LIMIT_EXCEEDED`（不能通过恢复重置时间预算）。
+恢复回答要求 Run 仍在等待这次交互。并发取消、交互与 Run 不匹配或混用两类恢复入口时，服务会拒绝恢复。检查点缺失、归属不符、阶段协议不兼容或找不到对应中断时，执行循环会停止，并报告 `CHECKPOINT_FAILURE` 或 `INVALID_RESUME`。显式接管时，若原执行时限已过，则返回 `RUN_LIMIT_EXCEEDED`。
 
 ## 取消、接管、资源释放与启动扫描
 
@@ -107,7 +117,7 @@
 
 `POST /api/v1/runs/{run_id}/recover`
 
-仅 `running`、无特殊 `run_kind`、工具执行结果已持久化且本进程无活动任务时可用。在文件锁内检查执行现场、换发令牌并从检查点重入。原执行者仍持锁时返回 `THREAD_BUSY`。
+仅适用于 `running`、无特殊 `run_kind`、启用持久化工具日志且本进程无活动任务的 Run。在文件锁内检查执行现场、换发令牌并从检查点继续。原执行者仍持锁时返回 `THREAD_BUSY`。
 
 ### 执行现场清理
 
@@ -117,21 +127,20 @@
 
 ### 启动扫描
 
-启动期执行
-
-默认 `AGENT_STARTUP_RECONCILE=report`：只生成报告文件、不改状态。`enforce` 时按孤儿策略把 `queued` 落 `cancelled`、`running` 落 `failed` 并清理残留租约。
+默认 `AGENT_STARTUP_RECONCILE=report` 只生成扫描报告，保留任务状态。设为 `enforce` 后，服务对确认失去执行者的任务进行清理，将排队任务标为 `cancelled`、执行中任务标为 `failed`，并回收残留租约。
 
 自动执行现场清理任务默认关闭（`AGENT_AUTO_RETIREMENT_ENABLED=0`），仅在异步启动入口启用。Thread 删除的撤销与清理顺序见[持久化与状态](persistence.md)。
 
 ## SSE 事件流
 
-Harness 按游标回放并轮询事件表，API 层负责 SSE 编码和推送。成功结束时，完成事件按唯一键去重。若终态已保存但缺少完成事件，回放或轮询时可补投。
+Harness 按游标回放并轮询事件表，API 层负责编码和推送。成功时，`done` 事件按唯一键去重。终态已提交但事件缺失时，回放或轮询可补发完成事件或安全的错误提示。跨实例取消后如仍有执行租约，事件流继续接收收尾结果，待释放租约后结束。
 
 服务推送的事件包括 `content_delta`、`thinking_delta`、`status`、`progress`、`tool_call`、`tool_result`、`interaction_request`、`plan_preview`、`plan_committed`、`report_saved`、`model_usage`、`context_status`、`sources`、`error`、`done`。
 
 ![事件流推送与断线重连时序图](../assets/diagrams/tools/event-stream.svg)
 
-- 游标优先取请求头 `Last-Event-ID`，其次取查询参数 `after_event_id`。两者冲突或非法返回 422。`event_id` 在 Run 内从 1 递增，由持久化存储分配。
+- `event_id` 在 Run 内从 1 递增。服务优先解析 `Last-Event-ID` 请求头，缺少该头时才读取 `after_event_id` 查询参数。两者都未提供时从 0 开始，只有实际采用的游标非法才返回 422。有效范围为 0 到 `2³¹ − 1` 的整数。
+- 例如，浏览器重连时请求头为 `8`，原 URL 仍带 `after_event_id=3`，服务只补发编号大于 8 的事件。
 - 断开事件流不等于取消执行。用户取消走独立接口。重连后按游标续传，前端再与转录接口对齐（[frontend/README.md](../../../frontend/README.md)）。
 - 每条事件发送前都会复核 Thread 是否处于活动状态，Thread 删除的访问撤销优先于已排队的帧。
 - `thinking_delta` 仅在服务启用思考投影（`AGENT_STREAM_THINKING`）时出现，与模型是否计算思考（`LLM_ENABLE_THINKING`）独立。

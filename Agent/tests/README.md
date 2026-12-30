@@ -29,10 +29,10 @@ Agent/tests/
 ```bash
 uv sync --project Agent --locked \
   --group dev --group vector-tests
-uv run --project Agent --no-sync\
-  python -m pytest\
-  Agent/tests/unit Agent/tests/api\
-  Agent/tests/contract -q --tb=short\
+uv run --project Agent --no-sync \
+  python -m pytest \
+  Agent/tests/unit Agent/tests/api \
+  Agent/tests/contract -q --tb=short \
   -o log_cli=false -p no:cacheprovider
 ```
 
@@ -51,39 +51,38 @@ python -m pytest Agent/tests/contract/knowledge -q
 python -m pytest Agent/tests --collect-only -q
 ```
 
-[回放样本](fixtures/replay/README.md)可复现固定模型响应。[场景验收](acceptance/README.md)用于检查跨步骤的用户行为。
+[回放样本](fixtures/replay/README.md)可复现固定模型响应，行程写入仍会实际执行。[场景验收](acceptance/README.md)涉及业务库、报告对象或外部模型，运行前先核对隔离范围。
 
 ## MySQL 集成
 
-1. 运行 `python scripts/harness_test_mysql.py start --help` 查看创建方式，为测试准备独立目录。
+1. 本机需有 MySQL 8 的 `mysqld`。运行 `python scripts/harness_test_mysql.py start --help` 查看选项。`start` 需要 `--mysqld` 指向可执行文件，`--root` 指向尚不存在的独立目录。
 2. 创建隔离实例后，检查生成的 `test.env`。检查点文件应位于测试实例目录，用户记忆使用该实例的 MySQL 测试库。
-3. 在 PowerShell 中将 `AGENT_DB_ENV_FILE` 设为该文件的绝对路径，再执行以下命令。
+3. 在独立 PowerShell 会话中将 `AGENT_DB_ENV_FILE` 设为 `test.env` 的绝对路径。确保进程未继承其他 `AGENT_DB_*` 连接参数或 `AGENT_CHECKPOINT_DB`，测试加载器不会覆盖已有非空值。
 
 ```powershell
-python -m pytest Agent/tests/integration`
-  --db-env-file "$env:AGENT_DB_ENV_FILE"`
-  -q -o log_cli=false
+python -m pytest Agent/tests/integration --db-env-file "$env:AGENT_DB_ENV_FILE" -q -o log_cli=false
 ```
 
-测试在写入前核对 MySQL 实例编号、专用标记和库名。不要把开发库配置用于测试。手工配置时还需指定 `AGENT_CHECKPOINT_DB`，用户记忆存放在 `user_memory_facts` 表中。
+测试在写入前核对 MySQL 实例编号、专用标记和库名。完成后可用同一脚本的 `stop --root` 指定原实例目录关停，数据与凭据文件会保留。
 
 ## 本地知识质量
 
-[检索题集](fixtures/knowledge/retrieval_cases.json)覆盖项目名、术语、别名、改写与域外负例。先用维护命令 `status` 核对发布版本，再选择已有集合。
+[检索题集](fixtures/knowledge/retrieval_cases.json)覆盖项目名、术语、别名、改写与域外负例。先按[知识服务说明](../docs/features/knowledge.md#核对发布结果)核对发布版本，确认题集中的项目编号与目标目录一致。语料探针还需 `knowledge` 依赖、本地 BGE 模型和已有 Chroma 集合。
 
 ```powershell
 $env:AGENT_TEST_KNOWLEDGE_COLLECTION = 'kb-<已发布revision_id>'
-$env:AGENT_TEST_LOCAL_GRAPH = '1'
 python -m pytest Agent/tests/integration/test_local_knowledge_quality.py `
-  -q -o log_cli=true --log-cli-level=INFO
+  -k test_local_retrieval_quality -q -o log_cli=true --log-cli-level=INFO
 ```
 
-语料探针从在线配置读取本地 BGE 与索引路径，不创建集合、不导入或发布。记录分组 Recall@5 和域外空召回。图谱探针读取维护配置，在必定回滚的事务中使用合成节点，验证清理范围、人工/历史关系保留及关联师承关系时保留人物简介。
+探针检查前五条结果中是否命中目标项目及所需术语，并检查域外问题能否得到空结果。它不会导入或发布语料。小样本回归结果不能代表整体问答准确率。
 
-这是本地小样本回归基准，不代表广泛问答准确率。更换嵌入模型、语料或切块策略后须重评阈值。发布元数据与索引对账另用 `sync_heritage_corpus evaluate`。
+同一文件还包含旧图谱关系清理的回归测试。仅在独立图谱环境显式设置 `AGENT_TEST_LOCAL_GRAPH=1` 并单独选择 `test_graph_reconciliation_preserves_manual_and_history_links`。该测试先用在线配置查询图谱，再用维护连接在回滚事务中写入合成节点，需同时核对两套连接和目录快照。当前目录图谱的整体发布需另行验证。
 
 ## 网站与真实模型
 
-前端离线测试见 [frontend/tests](../../frontend/tests/README.md)。运行浏览器旅程前，按 [MySQL 集成](#mysql-集成)的步骤生成隔离实例的 `test.env`。将 `AGENT_E2E_DB_ENV_FILE` 设为该文件的绝对路径，并设置 `HERITAGE_E2E_BROWSER=1`。收费模型探针按 evaluation 模块的帮助及许可执行，默认不启动。
+前端离线测试见 [frontend/tests](../../frontend/tests/README.md)。`Agent/tests/e2e` 下的浏览器测试需要 Playwright 和可用的浏览器，默认使用 Edge。设置 `HERITAGE_E2E_BROWSER=1` 后，可单独选择模拟接口的页面测试或受控规划旅程。
+
+受控规划旅程还需要 Django 环境，并将 `AGENT_E2E_DB_ENV_FILE` 指向[隔离实例](#mysql-集成)的 `test.env`。旅程会启动临时服务，需空出 `8977` 和 `8011` 端口。Compose 开发环境已占用 `8011` 时，可用 `AGENT_E2E_CANONICAL_PORT` 指定其他空闲端口。默认模型替身只验证交互流程。受控旅程使用内存报告存储，不能同时启用 MinIO 连接配置。真实模型验证另见[场景验收](acceptance/README.md#真实服务与数据隔离)。
 
 身份接口的隔离测试见 [Django 测试](../../backend/README.md#测试)。
