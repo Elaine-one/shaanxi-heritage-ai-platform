@@ -84,3 +84,38 @@ def test_report_generation_auto_saves_without_manual_save_flow():
             assert not errors, errors
         finally:
             browser.close()
+
+
+def test_handbook_long_link_and_preformatted_text_fit_screen_and_print_columns():
+    from Agent.orchestration.report.professional_report import render_professional_report_html
+    from Agent.orchestration.report.simplified_report import ReportSections
+
+    url = "https://example.org/notices/" + "a" * 72
+    schedule = "09:00 集合\n10:00 参观 " + "B" * 130
+    sections = ReportSections(overview=f"~~~\n{schedule}\n~~~", day_notes={}, checklist="- 备好证件",
+                              uncertain=f"- 核对演出公告 {url}")
+    html = render_professional_report_html(
+        [], sections, title="旅行手册", meta="", assessment="partial")
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as driver:
+        browser = driver.chromium.launch(
+            channel=os.environ.get("HERITAGE_E2E_BROWSER_CHANNEL", "msedge"), headless=True)
+        try:
+            page = browser.new_page(offline=True)
+            page.set_content(html)
+            link = page.locator(".prepare-list.confirm a")
+            assert link.get_attribute("href") == link.text_content() == url
+            block = page.locator(".overview-main pre")
+            assert block.text_content().strip() == schedule
+            for media, width in (("screen", 390), ("screen", 1440), ("print", 695)):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.emulate_media(media=media)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert block.evaluate("el => el.scrollWidth <= el.clientWidth")
+                # 页面整体未溢出时，长链接仍可能侵入相邻栏。
+                assert link.evaluate("""a => {
+                    const box = a.closest('li').getBoundingClientRect();
+                    return [...a.getClientRects()].every(r => r.right <= box.right + 1);
+                }""")
+        finally:
+            browser.close()

@@ -24,7 +24,7 @@ from Agent.orchestration.report.simplified_report import (
     route_coverage_summary,
 )
 
-PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-2"
+PROFESSIONAL_TEMPLATE_VERSION = "professional-handbook-6"
 
 
 def _public_markdown(text: str) -> str:

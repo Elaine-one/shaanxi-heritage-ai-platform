@@ -2006,10 +2006,11 @@ def test_professional_template_keeps_alternative_and_schedule_status():
 
 def test_professional_template_is_self_contained_and_retired_template_is_gone():
     assert PROFESSIONAL_TEMPLATE_PATH.exists()
-    assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-2"
+    assert PROFESSIONAL_TEMPLATE_VERSION == "professional-handbook-6"
     template = PROFESSIONAL_TEMPLATE_PATH.read_text(encoding="utf-8")
     assert "http://" not in template and "https://" not in template
     assert "{{script}}" in template
+    assert "a{color:inherit;text-decoration:none;overflow-wrap:anywhere}" in template
     assert "</script" not in PROFESSIONAL_REPORT_SCRIPT
     assert professional_report_script_csp_source().startswith("'sha256-")
     assert not (PROFESSIONAL_TEMPLATE_PATH.parent / "simplified_report.html").exists()
