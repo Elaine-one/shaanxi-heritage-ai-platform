@@ -159,7 +159,7 @@ def test_open_hours_with_monday_closed_does_not_mark_sunday_closed():
     payload = {
         "schema_version": 10, "requested_days": 1, "departure": {"name": "西安市"},
         "days": [{"day_index": 1, "plan_date": "2026-12-27", "items": [{
-            "activity_id": "h1", "kind": "heritage", "title": "陕北信天游（陕北民歌博物馆）",
+            "activity_id": "h1", "kind": "heritage", "title": "陕北信天游演出（陕北民歌博物馆）",
             "place": {"place_id": "p1", "name": "陕北民歌博物馆"},
             "start_time": "09:00", "duration_minutes": 90,
             "heritage_id": "h1", "observation_ids": ["rg1"],
@@ -225,7 +225,8 @@ def test_prepare_priority_does_not_include_unrelated_charter_copy():
     html = render_professional_report_html(
         days, sections, title="标题", meta="", assessment="complete")
     assert "包车或接送" not in html
-    assert "往返车票/班次" in html
+    assert "所列路段的班次和票务" in html
+    assert "往返车票" not in html
 
 
 def test_save_tool_receipt_does_not_expose_report_version():
@@ -388,7 +389,8 @@ def test_prepare_priority_omits_lodging_when_itinerary_has_no_lodging():
     html = render_professional_report_html(
         days, sections, title="标题", meta="", assessment="complete")
     priority = html.split('class="prepare-priority">', 1)[1].split("</p>", 1)[0]
-    assert "往返车票/班次" in priority
+    assert "所列路段的班次和票务" in priority
+    assert "往返" not in priority
     assert "住宿" not in priority
 
 

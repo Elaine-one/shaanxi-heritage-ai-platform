@@ -69,7 +69,7 @@ _WORKSHOP_TIME = re.compile(
     rf"|{_CLOCK}(?:开始)?(?:开课|体验课|手作课)")
 #: 走强演出线索（区别于展馆叙述里的“听戏/腰鼓展陈”）。
 _STRONG_PERFORMANCE_HINT = re.compile(
-    r"(剧场|剧院|演出|戏楼|戏台|表演|展演|说书|民歌|秧歌)")
+    r"(剧场|剧院|演出|戏楼|戏台|表演|展演)")
 #: 闭馆/停演必须有明确措辞且与计划日期或场馆名同段，不得凭猜测推断。
 _CLOSED_OR_STOPPED_HINT = re.compile(r"(停演|无演出|闭馆|不开放|暂停(?:演出|开放|营业|接待)|休馆)")
 #: 周期性闭馆表述（“每周一闭馆”“周一、周二闭馆/法定节假日除外”）只有与
@@ -947,34 +947,43 @@ def _route_of(item: dict, records: dict) -> str:
     return "路线估算：" + " · ".join(parts)
 
 
-def _hours_text_from_records(place: str, records: dict) -> str:
-    """从研究记录详情中取该地点的营业时间原文（优先 opentime2）。"""
+def _hours_text_from_records(place: dict, records: dict) -> str:
+    """优先核对地点编号，无可比编号时只接受同名地点，避免误用附近设施的时段。"""
+    name, place_id = place.get("name"), place.get("place_id")
     for record in records.values():
-        if _record_source(record) not in {"amap_maps_search_detail", "amap_maps_text_search"}:
+        source = _record_source(record)
+        if source not in {"amap_maps_search_detail", "amap_maps_text_search"}:
             continue
-        result = record.get("result") or {}
-        if place not in json.dumps(result, ensure_ascii=False):
+        result = record.get("result")
+        if not isinstance(result, Mapping):
             continue
-        payloads = result.get("pois") if isinstance(result, dict) else None
-        if payloads:
-            payloads = [row for row in payloads if place in str(row.get("name") or "")]
-        else:
-            payloads = [result] if place in str(result.get("name") or "") else []
-        for payload in payloads:
-            for key in ("opentime2", "open_time"):
-                value = str(payload.get(key) or "").strip()
-                if value:
-                    return value
+        detail_id = _record_query(record).get("id") if source == "amap_maps_search_detail" else None
+        candidates = [row for row in result.get("pois") or [result] if isinstance(row, Mapping)]
+        matches = []
+        for payload in candidates:
+            poi_id = payload.get("id") or detail_id
+            if poi_id and place_id and place_id != name:
+                if poi_id != place_id:
+                    continue
+            elif name != payload.get("name"):
+                continue
+            matches.append(payload)
+        if len(matches) != 1:
+            continue
+        for key in ("opentime2", "open_time"):
+            value = str(matches[0].get(key) or "").strip()
+            if value:
+                return value
     return ""
 
 
 def _opening_warning(item: dict, next_item: dict | None, records: dict,
-                     plan_date: str | None = None) -> str:
+                     plan_date: str | None = None, *, supplementary=None) -> str:
     """标记工作稿时间与资料开放时段不符，以及改到开放时段是否撞下一项。
 
     冲突判断与工作稿 findings 共用领域解析器（opening_conflict）：
-    营业时间原文优先取落稿时存入的 place.opening_hours，其次研究记录
-    详情。只描述冲突和需要用户决定的取舍，绝不改写工作稿时间。
+    补查视图先看新资料。冻结视图优先取落稿时存入的 place.opening_hours，
+    其次研究记录详情。只描述冲突，不改写工作稿时间。
     """
     place = item.get("place") or {}
     start = _minutes(item.get("start_time"))
@@ -982,8 +991,9 @@ def _opening_warning(item: dict, next_item: dict | None, records: dict,
         return ""
     duration = int(item.get("duration_minutes") or 0)
     end = start + duration if duration else None
-    hours_text = str(place.get("opening_hours") or "") \
-        or _hours_text_from_records(str(place.get("name") or ""), records)
+    hours_text = (_hours_text_from_records(place, supplementary or {})
+                  or str(place.get("opening_hours") or "")
+                  or _hours_text_from_records(place, records))
     if not hours_text:
         return ""
     conflict = opening_conflict(hours_text, plan_date, str(item.get("start_time")), duration)
@@ -1621,13 +1631,15 @@ def _performance_schedule_state(item: dict, records: Mapping,
     return _PERFORMANCE_STATE_NOTES.get(kind, ""), confirmed
 
 
-def build_report_days(plan_payload: dict, research_records, facts: dict | None = None) -> list[dict]:
+def build_report_days(plan_payload: dict, research_records, facts: dict | None = None,
+                      *, supplementary_hours=()) -> list[dict]:
     """从不可变工作稿生成页面事实；不读也不改任何用户编辑状态。
 
     ``items`` 只放正式时间线；不可执行的可选活动进入 ``inactive_items``，
     由模板渲染到单独备选区，不再以删除线混在正式时间里。
     """
     records = _record_map(research_records)
+    supplementary = _record_map(supplementary_hours)
     route_rows = {row["activity_id"]: row for row in
                   ((facts or {}).get("route") or {}).get("rows", [])}
     unverified = {row["activity_id"]: row for row in
@@ -1742,7 +1754,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                             )
                 else:
                     route_text = _route_of(item, records)
-            opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"))
+            opening_warning = _opening_warning(item, next_item, records, day.get("plan_date"),
+                                               supplementary=supplementary)
             schedule_kind, performance_confirmed = _performance_schedule_kind(
                 item, records, day.get("plan_date"))
             schedule_note = _PERFORMANCE_STATE_NOTES.get(schedule_kind, "")
@@ -2105,9 +2118,8 @@ def supplementary_conflicts(plan_payload: dict, frozen_records,
         return []
     frozen = list(frozen_records or ())
     frozen_days = build_report_days(plan_payload, frozen, facts=facts)
-    # 补查记录在前：同一地点的最新详情优先于冻结前旧详情（不改变冻结行程事实）。
-    merged_days = build_report_days(
-        plan_payload, list(supplementary) + frozen, facts=facts)
+    merged_days = build_report_days(plan_payload, frozen, facts=facts,
+                                    supplementary_hours=supplementary)
     existing: set[tuple] = set()
     for day in frozen_days:
         for row in _conflict_rows(day, list(day.get("items") or ())

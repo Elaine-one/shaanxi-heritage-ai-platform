@@ -979,32 +979,12 @@ def _prepare_html(sections: ReportSections, days: list[dict] | None = None) -> s
     if not columns:
         columns.append('<div class="prepare-col"><h3>行前准备</h3>'
                        '<p>当前行程没有额外固定动作；出发前请核对预约、票价与天气。</p></div>')
-    modes = {
-        str(item.get("mode") or "")
-        for day in (days or ())
-        for item in day.get("items") or ()
-        if item.get("kind") == "transport" and item.get("mode")
-    }
-    has_lodging = any(
-        item.get("kind") == "lodging"
-        for day in (days or ())
-        for item in (*day.get("items", ()), *day.get("inactive_items", ())))
-    has_experience = any(
-        item.get("kind") in {"heritage", "poi", "optional"}
-        for day in (days or ())
-        for item in (*day.get("items", ()), *day.get("inactive_items", ())))
-    confirm = []
-    if has_experience:
-        confirm.append("演出/开放场次与预约")
-    if modes & {"public_transit", "rail", "flight"}:
-        confirm.append("往返车票/班次")
-    elif "driving" in modes:
-        confirm.append("自驾路况与停车")
-    if has_lodging:
-        confirm.append("住宿")
-    priority = ('<p class="prepare-priority">优先确认：' + "、".join(confirm)
-                + '；其余按出发时间补齐。</p>'
-                if confirm and (uncertain.strip() or checklist.strip()) else "")
+    # POI、行车路线和住宿记录本身不能证明需要订演出、停车或订房。
+    scheduled = any(item.get("kind") == "transport"
+                    and item.get("mode") in {"public_transit", "rail", "flight"}
+                    for day in days or () for item in day.get("items", ()))
+    priority = ('<p class="prepare-priority">出发前核对所列路段的班次和票务。</p>'
+                if scheduled else "")
     return f'{priority}<div class="prepare-grid">{"".join(columns)}</div>'
 
 

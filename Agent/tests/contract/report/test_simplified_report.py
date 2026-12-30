@@ -294,11 +294,12 @@ def test_museum_with_listening_wording_is_not_treated_as_performance():
     assert "演出场次未确认" not in days[0]["items"][0]["schedule_note"]
 
 
-def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
+@pytest.mark.parametrize("subject", ["腰鼓", "民歌", "秧歌", "说书"])
+def test_exhibition_wording_with_performance_keyword_is_not_showtime_note(subject):
     from Agent.orchestration.report.simplified_report import build_report_days
     payload = _payload(start="09:30", duration=90, heritage=False)
     item = payload["days"][0]["items"][0]
-    item["title"] = "安塞区文化文物馆（腰鼓展陈）"
+    item["title"] = f"安塞区文化文物馆（{subject}展陈）"
     item["place"] = {"name": "安塞区文化文物馆", "place_id": "p5"}
     days = build_report_days(payload, [])
     entry = days[0]["items"][0]
@@ -306,7 +307,7 @@ def test_exhibition_wording_with_performance_keyword_is_not_showtime_note():
     assert "演出场次未确认" not in entry["schedule_note"]
     assert entry["time_label"] == "建议"
     # 同样是场馆名称，明确写“表演/演出”时不能被展陈豁免吞掉场次提示。
-    item["title"] = "安塞区文化文物馆（腰鼓表演）"
+    item["title"] = f"安塞区文化文物馆（{subject}表演）"
     days = build_report_days(payload, [])
     entry = days[0]["items"][0]
     assert "场次未确认" in entry["schedule_note"]
@@ -2508,6 +2509,37 @@ def _supplementary_record():
             "queried_at": "2026-12-19T09:30:00+00:00", "run_id": "run-1",
             "query": {"id": "p1"},
             "result": {"name": "社火博物馆", "open_time": "09:00-12:00"}}
+
+
+@pytest.mark.parametrize("poi_id,name,expected", [
+    ("p1", "社火博物馆", True), ("p2", "社火博物馆", False),
+    (None, "社火博物馆停车场", False), (None, "社火博物馆", True),
+])
+def test_supplementary_hours_check_same_venue_with_saved_hours(poi_id, name, expected):
+    from Agent.orchestration.report.simplified_report import supplementary_conflicts
+
+    payload = _payload()
+    place = payload["days"][0]["items"][0]["place"]
+    place["opening_hours"] = "08:30-18:00"
+    update = _supplementary_record()
+    update["query"]["id"] = poi_id
+    update["result"]["name"] = name
+    conflicts = supplementary_conflicts(payload, [_frozen_record()], [update])
+    assert bool(conflicts) is expected
+    assert place["opening_hours"] == "08:30-18:00"
+
+
+def test_opening_hours_do_not_choose_between_same_name_branches():
+    payload = _payload()
+    place = payload["days"][0]["items"][0]["place"]
+    place["place_id"] = place["name"]
+    record = {"record_id": "r", "source": "amap_maps_text_search", "result": {"pois": [
+        {"name": place["name"], "id": "east", "open_time": "09:00-12:00"},
+        {"name": place["name"], "id": "west", "open_time": "13:00-18:00"},
+    ]}}
+    assert not build_report_days(payload, [record])[0]["items"][0]["warning"]
+    place["place_id"] = "east"
+    assert "开放时间冲突" in build_report_days(payload, [record])[0]["items"][0]["warning"]
 
 
 def test_supplementary_research_conflict_is_traceable_and_keeps_frozen_facts():
