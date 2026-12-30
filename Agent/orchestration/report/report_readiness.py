@@ -245,7 +245,8 @@ def _coordinate_evidence_names(plan_payload, records) -> list[str]:
                 recorded_name = recorded.strip() if isinstance(recorded, str) else ""
                 recorded_is_coord = normalize_coordinate_text(recorded_name) is not None
                 plan_is_coord = normalize_coordinate_text(plan_name) is not None
-                if recorded_is_coord and not plan_is_coord:
+                if (not plan_is_coord and (recorded_is_coord or
+                        (recorded_name != plan_name and any(c.isdecimal() for c in recorded_name)))):
                     candidate = plan_name
                 elif not recorded_is_coord and plan_is_coord and recorded_name:
                     candidate = recorded_name

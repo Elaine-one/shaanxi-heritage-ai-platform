@@ -222,3 +222,51 @@ def test_place_coordinate_index_uses_detail_name_for_id_query():
                 "result": {"id": "B0MRZX5G4M", "name": "社火博物馆",
                            "location": "107.386532,34.355989"}}]
     assert place_coordinate_index(records) == {"社火博物馆": "107.386532,34.355989"}
+
+
+def _exact_location(name="戏楼", longitude="107.1", query="宝鸡市金台区戏楼"):
+    return {"source": "lookup_travel_location", "query": {"place": query},
+            "result": {"result": {"location": {
+                "name": "陕西省宝鸡市金台区" + name, "admin_region": "陕西省宝鸡市金台区",
+                "precision": "exact", "source": "provider", "longitude": longitude,
+                "latitude": "34.3"}, "capability": {"state": "available"}}}}
+
+
+def test_compact_city_name_requires_exact_provider_identity():
+    row = _exact_location()
+    assert coordinate_for_name(_PagedLister([row]), "宝鸡戏楼") == "107.100000,34.300000"
+    for name in ("汉中戏楼", "宝鸡戏楼南门", "戏楼广场", "宝鸡", "汉中市宝鸡戏楼",
+                 "宝鸡市渭滨区宝鸡戏楼"):
+        assert coordinate_for_name(_PagedLister([row]), name) is None
+    # 即便查询原文一致，也不能把地铁站、分店或异地查询借给主体。
+    for candidate in (_exact_location("戏楼(地铁站)", query="宝鸡戏楼"),
+                      _exact_location("戏楼南门", query="宝鸡戏楼"),
+                      _exact_location(query="汉中戏楼")):
+        expected = candidate["query"]["place"]
+        assert coordinate_for_name(_PagedLister([candidate]), expected) is None
+    row["provider_verified"] = False
+    assert coordinate_for_name(_PagedLister([row]), "宝鸡戏楼") is None
+
+
+def test_compact_city_name_cannot_bypass_conflict_or_truncation():
+    rows = [_exact_location()] * 20
+    assert coordinate_for_name(_PagedLister(rows), "宝鸡戏楼", max_records=20) is None
+    for conflict in (_exact_location(longitude="107.2"),
+                     _detail("宝鸡戏楼", "107.2,34.3"), _detail("戏楼", "107.2,34.3")):
+        assert coordinate_for_name(_PagedLister([*rows, conflict]), "宝鸡戏楼") is None
+
+def test_route_address_requires_unique_detail_and_exact_city_and_number():
+    name = "民艺展馆"
+    address = "陕西省西安市碑林区文艺路25号"
+    row = _detail(name, "108.951,34.25")
+    row["result"].update(id="A", city="西安市", address="文艺路25号")
+    assert route_endpoint_compatible(address, name, [row])
+    assert not route_endpoint_compatible(address, name, [])
+    assert not route_endpoint_compatible(address, address.replace("25号", "26号"), [row])
+    assert route_endpoint_compatible("108.9510,34.2500", "108.951,34.25")
+    assert not route_endpoint_compatible(address, name, [dict(row, provider_verified=False)])
+    for key, value in (("id", "B"), ("address", "文艺路2号"), ("city", "宝鸡市")):
+        other = dict(row, result={**row["result"], key: value})
+        assert not route_endpoint_compatible(address, name, [row, other])
+    assert not route_endpoint_compatible(address, "陕西省西安市碑林区华山公园", [row])
+    assert not route_endpoint_compatible("陕西省宝鸡市渭滨区陈仓老街", "旅馆(宝鸡陈仓老街店)")

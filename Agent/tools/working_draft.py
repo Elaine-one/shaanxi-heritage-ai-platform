@@ -20,8 +20,9 @@ from Agent.domain.itinerary.activity_plan import (
 )
 from Agent.domain.itinerary.route_timing import route_schedule_issues, schedule_evidence_issues
 from Agent.domain.itinerary.place_identity import normalize_coordinate_text
-from Agent.domain.research.usability import (coordinate_for_name, record_evidence_text,
-    normalize_route_transport_mode,
+from Agent.domain.research.freshness import record_freshness, record_is_stale
+from Agent.domain.research.usability import (coordinate_evidence_rows, coordinates_for_name, record_evidence_text,
+    normalize_route_transport_mode, route_endpoint_coordinates,
     route_endpoint_compatible, route_endpoint_raw_text, route_evidence_purpose,
     route_observation_usable, route_precision_issue, route_query_endpoints)
 from Agent.domain.itinerary.working_plan import working_snapshot, working_view
@@ -343,8 +344,8 @@ def _heritage_query_record_ids(persistence, draft, actor, heritage_id):
 _MAX_EVIDENCE_SCAN = 200
 
 
-class _CoordinateEvidence:
-    """一次编辑内共享的坐标证据缓存（按地名只查一次，避免逐活动重复查询）。
+class _RouteEvidence:
+    """一次编辑内共享的路线和坐标证据缓存，避免逐活动重复查询。
 
     每个地名按工具分页读取研究记录（:func:`coordinate_evidence_rows`）：
     读尽才采信；出现多个坐标或达到读取上限时保守返回 ``None``，不凭已读
@@ -355,28 +356,59 @@ class _CoordinateEvidence:
         self._store = getattr(persistence, "research_store", None)
         self._thread_id = draft.thread_id
         self._actor = actor
+        self._rows: dict[str, list] = {}
         self._coords: dict[str, str | None] = {}
+        self._routes = None
+
+    def routes(self):
+        if self._routes is None:
+            self._routes = self._read_routes()
+        return self._routes
+
+    def _read_routes(self):
+        rows = []
+        try:
+            for offset in range(0, _MAX_EVIDENCE_SCAN, 20):
+                batch = self._store.list_for_thread(
+                    thread_id=self._thread_id, actor_user_id=self._actor,
+                    tool_name="lookup_travel_route", limit=20, offset=offset) or ()
+                rows.extend(batch)
+                if len(batch) < 20:
+                    return rows
+        except Exception:  # noqa: BLE001 — 无法读尽时不推断唯一性，仍可显式引用。
+            return []
+        return []
 
     def coordinate(self, name):
         if not isinstance(name, str) or not name.strip():
             return None
         name = name.strip()
         if name not in self._coords:
-            self._coords[name] = self._resolve(name)
+            coords = coordinates_for_name(self.details(name), name)
+            self._coords[name] = next(iter(coords)) if len(coords) == 1 else None
         return self._coords[name]
+
+    def matches(self, recorded, expected):
+        return route_endpoint_compatible(recorded, expected, lookup=self.coordinate, details=self.details)
+
+    def details(self, name):
+        if name not in self._rows:
+            self._rows[name] = self._resolve(name)
+        return self._rows[name]
 
     def _resolve(self, name):
         lister = getattr(self._store, "list_for_thread", None)
         if lister is None:
-            return None
+            return []
 
         def bound(**filters):
             return lister(thread_id=self._thread_id, actor_user_id=self._actor, **filters)
 
         try:
-            return coordinate_for_name(bound, name)
+            rows, complete = coordinate_evidence_rows(bound, name)
+            return rows if complete else []
         except Exception:  # noqa: BLE001 — 证据读取失败按缺失处理（保守不绑定）
-            return None
+            return []
 
 
 #: 能绑定 lookup_travel_route 测量的活动方式 → provider 查询方式。
@@ -387,15 +419,12 @@ _ROUTE_QUERY_MODE = {"driving": "self_driving",
                      "public_transit": "public_transport"}
 
 
-def _auto_route_record_id(persistence, draft, actor, data, evidence):
+def _auto_route_record_id(data, evidence):
     """Find one unambiguous in-thread route measurement matching this transport.
 
     Returns None when no record matches or when multiple distinct queries
     disagree (ambiguity must never bind an unproven record).
     """
-    lister = getattr(getattr(persistence, "research_store", None), "list_for_thread", None)
-    if lister is None:
-        return None
     if isinstance(data.get("schedule"), Mapping):
         return None
     expected_mode = _ROUTE_QUERY_MODE.get(data.get("mode"))
@@ -406,21 +435,10 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
     expected_origin, expected_dest = origin.get("name"), dest.get("name")
     if not expected_origin or not expected_dest:
         return None
-    rows = []
-    try:
-        offset = 0
-        while offset < _MAX_EVIDENCE_SCAN:
-            batch = lister(thread_id=draft.thread_id, actor_user_id=actor,
-                           tool_name="lookup_travel_route", limit=20, offset=offset)
-            rows.extend(batch or ())
-            if not batch or len(batch) < 20:
-                break
-            offset += 20
-    except Exception:  # noqa: BLE001 — 自动绑定读取失败时保持缺省（不阻断编辑）
-        return None
-    candidates = []
-    for row in rows:
-        if not isinstance(row, Mapping):
+    matches, signatures = [], set()
+    for row in evidence.routes():
+        if (not isinstance(row, Mapping) or not route_observation_usable(row)
+                or (record_freshness(row) or {}).get("state") != "fresh"):
             continue
         query = row.get("query")
         if not isinstance(query, Mapping):
@@ -428,27 +446,17 @@ def _auto_route_record_id(persistence, draft, actor, data, evidence):
         if normalize_route_transport_mode(query.get("transport_mode"),
                                           default="self_driving") != expected_mode:
             continue
-        if not route_precision_issue(row, expected_origin, expected_dest):
-            candidates.append((row, route_query_endpoints(row)))
-    matches, signatures = [], set()
-    for row, endpoints in candidates:
+        if route_precision_issue(row, expected_origin, expected_dest):
+            continue
+        endpoints = route_query_endpoints(row)
         # 端点以 provider 实际解析结果为准：查询原文微调不算新查询，但
         # 同名地点被解析到别的城市时不能被当成同一段路线。
-        if not (route_endpoint_compatible(endpoints.get("origin"), expected_origin,
-                                          lookup=evidence.coordinate)
-                and route_endpoint_compatible(endpoints.get("destination"), expected_dest,
-                                              lookup=evidence.coordinate)):
-            continue
-        # 只绑定执行成功且事实有效的记录：无 capability（needs_clarification
-        # 的歧义查询）或能力不可用的记录跳过——查失败不得毒化后续编辑；
-        # 无任何可用匹配时返回 None，交通合法保持未测量状态。
-        if not route_observation_usable(row):
+        if not (evidence.matches(endpoints.get("origin"), expected_origin)
+                and evidence.matches(endpoints.get("destination"), expected_dest)):
             continue
         matches.append(row)
-        query = row.get("query") if isinstance(row.get("query"), Mapping) else {}
-        signatures.add(json.dumps({**endpoints, "transport_mode": normalize_route_transport_mode(
-            query.get("transport_mode"), default="self_driving")},
-                                  sort_keys=True, ensure_ascii=False, default=str))
+        signatures.add((endpoints["origin"], endpoints["destination"],
+                        route_endpoint_coordinates(row)))
     if not matches or len(signatures) != 1:
         return None
     return matches[0].get("record_id")
@@ -469,7 +477,7 @@ def _auto_bind_observations(persistence, draft, actor, data, evidence,
             data["observation_ids"] = [ids[0]]
     if (include_route and data.get("kind") == "transport"
             and not data.get("route_record_id") and not data.get("schedule")):
-        route_id = _auto_route_record_id(persistence, draft, actor, data, evidence)
+        route_id = _auto_route_record_id(data, evidence)
         if route_id:
             data["route_record_id"] = route_id
             observations = list(data.get("observation_ids") or ())
@@ -520,7 +528,7 @@ def _heritage_source_error(item, *, day_index, position, available, provided):
 def _route_endpoint_mismatch_detail(record, side, expected, evidence):
     """定位具体失败的路线端点并给出原因；不改变端点身份判定的严格性。"""
     resolved = route_query_endpoints(record).get(side)
-    if route_endpoint_compatible(resolved, expected, lookup=evidence.coordinate):
+    if evidence.matches(resolved, expected):
         return None
     raw_text = route_endpoint_raw_text(record, side)
     reason = "endpoint_mismatch"
@@ -553,7 +561,7 @@ def _route_endpoint_mismatch_detail(record, side, expected, evidence):
 
 
 def _validate_observations(persistence, draft, actor, item, *, evidence,
-                           day_index=None, position=None):
+                           day_index=None, position=None, previous_route_id=None):
     store = persistence.research_store
     try:
         store.validate_ids(thread_id=draft.thread_id, actor_user_id=actor,
@@ -580,6 +588,15 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                 provided=item.observation_ids)
     if item.route_record_id:
         record = store.get_owned_record(thread_id=draft.thread_id, actor_user_id=actor, record_id=item.route_record_id)
+        freshness = (record_freshness(record) or {}).get("state")
+        if (item.route_record_id != previous_route_id and record
+                and record.get("tool_name") == "lookup_travel_route" and freshness != "fresh"):
+            stale = freshness == "stale"
+            reason = "路线测量已过期" if stale else "路线测量时间无法核实"
+            raise _error(ErrorCode.VALIDATION_ERROR, reason + "，请重新查询。",
+                         details={"kind": "route_record_stale" if stale else "route_time_unknown",
+                                  "route_record_id": item.route_record_id,
+                                  "next_step": "重新调用 lookup_travel_route，或暂不绑定测量。"})
         query = record["query"] if record else {}
         # 只有 driving/public_transit 有对应 provider 测量方式；步行/骑行/
         # 铁路/航班没有可绑定的路线测量，不得借用自驾/公交记录（铁路车次
@@ -600,13 +617,12 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                 details={"kind": "route_endpoint_too_coarse", "endpoint": side,
                          "expected": expected, "recorded": recorded,
                          "next_step": "用完整地点名或已核实的自驾 POI 坐标重查；也可不绑定路线，保留原地点和待核实状态。"})
-        not_applicable = (record is not None and record["tool_name"] == "lookup_travel_route"
-                          and expected_mode is None)
+        not_applicable = expected_mode is None
         is_route = record is not None and record["tool_name"] == "lookup_travel_route"
-        origin_ok = (is_route and route_endpoint_compatible(
-            recorded["origin"], expected["origin"], lookup=evidence.coordinate))
-        destination_ok = (is_route and route_endpoint_compatible(
-            recorded["destination"], expected["destination"], lookup=evidence.coordinate))
+        origin_ok = (is_route and evidence.matches(
+            recorded["origin"], expected["origin"]))
+        destination_ok = (is_route and evidence.matches(
+            recorded["destination"], expected["destination"]))
         if (not is_route or not origin_ok or not destination_ok
                 or not_applicable or recorded["transport_mode"] != expected_mode):
             mismatched = []
@@ -628,11 +644,12 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                     for row in mismatched))
             if not_applicable:
                 reasons.append(f"当前方式 {item.mode} 不适用 lookup_travel_route 测量")
-            elif recorded["transport_mode"] != expected_mode:
+            elif is_route and recorded["transport_mode"] != expected_mode:
                 reasons.append(
                     f"交通方式不一致：记录 {recorded['transport_mode']}，"
                     f"当前 {expected_mode or item.mode}")
             if not is_route:
+                recorded["transport_mode"] = None
                 reasons.append("路线记录不存在或类型不是 lookup_travel_route")
             raise _error(
                 ErrorCode.VALIDATION_ERROR,
@@ -645,17 +662,11 @@ def _validate_observations(persistence, draft, actor, item, *, evidence,
                     "recorded": recorded,
                     "mismatched_endpoints": mismatched,
                     "next_step": (
-                        "用与当前 origin/destination/transport_mode 语义一致的 "
-                        "lookup_travel_route 记录（provider 的省市前缀与活动自然名"
-                        "视为同一地点）；若路线端点是活动端点的正式全名/同 place_id "
-                        "的简称差异（如「榆林站」与「榆林」），先统一活动端点名称再绑定，"
-                        "并保留接驳/交通活动，不要删除绕开。把同一条 record_id 同时写入 "
-                        "route_record_id 与 observation_ids；不要提交测量数字。"
-                        "若当前移动是步行/骑行/铁路/航班，不必绑定路线测量，"
-                        "但必须显式写交通活动的两端与方式；铁路车次与时长请用 "
-                        "12306 或权威公开资料核实并写入结构化 schedule 班次证据，"
-                        "不得绑定综合公交估算。"
-                        "端点不一致时按 mismatched_endpoints 中对应端点的 next_step 修正。"),
+                        "保留两端与方式，清除 route_record_id。步行测量由报告按地点详情和方向核对，铁路用 12306 "
+                        "或权威班次资料核实 schedule。" if not_applicable else
+                        "按实际前一落点和目的地查同向同方式的 lookup_travel_route；打车可直接用"
+                        "两端 POI 详情坐标，活动名照抄详情。省略 duration_minutes，等车余量留在"
+                        "日程间隔。保留交通段，未绑定不要引用测量数字。"),
                 })
         if not route_observation_usable(record):
             record_result = record.get("result") if isinstance(record, Mapping) else {}
@@ -704,11 +715,10 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
                 not record
                 or record.get("tool_name") != "lookup_travel_route"
                 or recorded["transport_mode"] != expected_mode
-                or not route_endpoint_compatible(
-                    recorded["origin"], item.origin.name, lookup=evidence.coordinate)
-                or not route_endpoint_compatible(
-                    recorded["destination"], item.destination.name,
-                    lookup=evidence.coordinate)
+                or not evidence.matches(
+                    recorded["origin"], item.origin.name)
+                or not evidence.matches(
+                    recorded["destination"], item.destination.name)
             )
             if mismatch:
                 issues.append({
@@ -746,8 +756,8 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
             result = record.get("result") if isinstance(record, Mapping) else {}
             payload = (result.get("result", result)
                        if isinstance(result, Mapping) else {})
-            if route_precision_issue(record, item.origin.name, item.destination.name):
-                # 旧稿可继续编辑，但旧的区域估算不能参与接驳时间校验。
+            if record_is_stale(record) or route_precision_issue(record, item.origin.name, item.destination.name):
+                # 旧稿可继续编辑，但过期测量和区域估算不能参与接驳时间校验。
                 continue
             if isinstance(payload, Mapping) and payload.get("duration_minutes") is not None:
                 durations[item.route_record_id] = payload.get("duration_minutes")
@@ -1198,6 +1208,7 @@ def _edit_proposal_payload(data, *, old, day_index, position, persistence,
                                     for error in exc.errors()[:8]],
                      "next_step": next_step}) from None
     _validate_observations(persistence, draft, actor_user_id, parsed,
+                           previous_route_id=old.route_record_id if old else None,
                            evidence=evidence, day_index=day_index, position=position)
     if old is None:
         added_ids.append(parsed.activity_id)
@@ -1318,6 +1329,9 @@ def _edit_proposal(value, *, old=None, day_index=None, position=None,
         data["heritage_id"] = None
         data["observation_ids"] = []
     route_id = data.get("route_record_id")
+    if old_route and old_route != route_id:
+        data["observation_ids"] = [
+            key for key in data.get("observation_ids") or () if key != old_route]
     if route_id:
         # route_record_id 就是该交通引用的真实路线记录；
         # 要求模型再手工抄进 observation_ids 是重复劳动。自动并入，
@@ -1326,8 +1340,9 @@ def _edit_proposal(value, *, old=None, day_index=None, position=None,
         if route_id not in observation_ids:
             observation_ids.append(route_id)
         data["observation_ids"] = observation_ids
-    include_route=not (old_schedule_record and data.get("schedule") is None
-                       and not data.get("route_record_id"))
+    # 未指定路线可尝试匹配，主动解绑或移除班次时不能把旧测量又绑回来。
+    include_route = not (("route_record_id" in value and value["route_record_id"] is None)
+                         or (old_schedule_record and data.get("schedule") is None and not route_id))
     _auto_bind_observations(persistence, draft, actor_user_id, data, evidence,
                             include_route=include_route)
     return _edit_proposal_payload(data, old=old, day_index=day_index,
@@ -1758,7 +1773,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
         persistence = resolver().persistence
         draft, plan, revision, current = working_snapshot(persistence.planning_store, persistence.plan_store, thread_id, actor_user_id)
         # 一次编辑内共享坐标证据缓存：同一地名只查一次，不随活动数放大。
-        evidence = _CoordinateEvidence(persistence, draft, actor_user_id)
+        evidence = _RouteEvidence(persistence, draft, actor_user_id)
         # 版本对齐：省略 expected_* 时使用本 Run 实际读取/保存过的快照
         # （服务端回执），显式传入时仍按 CAS 校验；绝不自动取最新版本覆盖。
         receipts = context.get("_working_receipts")

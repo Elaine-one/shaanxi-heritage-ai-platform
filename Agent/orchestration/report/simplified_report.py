@@ -34,6 +34,7 @@ from Agent.domain.itinerary.route_timing import (
     date_in_evidence, route_schedule_issues, schedule_evidence_issues,
 )
 from Agent.domain.itinerary.place_identity import parse_coordinate_pair, parse_place_name
+from Agent.domain.research.freshness import record_freshness, record_is_stale
 from Agent.domain.research.usability import (
     coarse_route_endpoint, normalize_route_transport_mode, record_evidence_text,
     route_endpoint_compatible, route_evidence_purpose, route_query_endpoints,
@@ -129,6 +130,7 @@ _ROUTE_WARNING_TEXT = {
     "route_record_direction_mismatch": "路线记录的起终点与行程不一致，未计入路线统计；出发前用导航确认即可。",
     "route_record_mode_mismatch": "路线记录的交通方式与当前安排不一致，未计入路线统计；出发前用导航确认即可。",
     "route_record_unavailable": "路线查询当时没有可用结果，未计入路线统计；出发前用导航确认即可。",
+    "route_record_stale": "路线测量已过期，未计入路线统计，请重新查询路程和耗时。",
     "route_measurement_missing": "路线记录缺少距离和耗时，未计入路线统计；出发前用导航确认即可。",
     "route_distance_missing": "路线记录缺少距离和耗时，未计入路线统计；出发前用导航确认即可。",
 }
@@ -702,6 +704,8 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
     source = _record_source(record)
     if source != "lookup_travel_route":
         return None, "route_record_wrong_tool"
+    if record_is_stale(record):
+        return None, "route_record_stale"
     query = _record_query(record)
     # 与工作稿编辑层同源：端点以 provider 实际解析结果为准，查询原文
     # 同名巧合不能把别处的测量安到这段上。只有 driving/public_transit
@@ -717,7 +721,7 @@ def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict 
     destination = (item.get("destination") or {}).get("name")
     if coarse_route_endpoint(_record_payload(record).get("endpoints"), origin, destination):
         return None, "route_endpoint_too_coarse"
-    if not all(route_endpoint_compatible(recorded, expected, index=coordinate_index)
+    if not all(route_endpoint_compatible(recorded, expected, records.values(), index=coordinate_index)
                for recorded, expected in ((endpoints_query.get("origin"), origin),
                                           (endpoints_query.get("destination"), destination))):
         return None, "route_record_direction_mismatch"

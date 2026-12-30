@@ -1658,6 +1658,17 @@ def test_provider_receipt_survives_parallel_completion_and_excludes_cache():
     assert not any(row["provider_verified"] for row in rows)
 
 
+def test_expired_measurement_is_excluded_from_facts_even_with_provider_receipt():
+    from datetime import datetime, timedelta, timezone
+
+    payload, records = _trip_payload()
+    records[0]["queried_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    route = build_trip_facts(payload, records)["route"]
+    assert route["status"] == "partial"
+    assert route["provider_verified_count"] == route["verified_count"] == len(records) - 1
+    assert route["unverified"][0]["reason"] == "route_record_stale"
+
+
 def test_readiness_prediction_verifies_provider_records_from_tool_events():
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
@@ -1667,7 +1678,7 @@ def test_readiness_prediction_verifies_provider_records_from_tool_events():
     )
     payload, records = _trip_payload()
     _complete_area_lodging(payload)
-    base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    base = datetime.now(timezone.utc) - timedelta(hours=1)
     raw = []
     events = []
     for index, record in enumerate(records):
@@ -2776,6 +2787,10 @@ class _WindowStore:
 
 
 def _window_payload():
+    from datetime import datetime, timedelta, timezone
+
+    # 窗口和冻结时点的对照使用同一天的新鲜测量。
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
     payload, records = _trip_payload()
     payload["days"] = payload["days"][:1]
     payload["requested_days"] = 1
@@ -2783,7 +2798,7 @@ def _window_payload():
     item["route_record_id"] = "r1"
     item["observation_ids"] = ["r1"]
     route = records[0]
-    route["queried_at"] = "2026-12-18T08:00:00+00:00"
+    route["queried_at"] = f"{day}T08:00:00+00:00"
     route["query"].update({"origin": "108.939645,34.343207",
                            "destination": "107.195212,34.347405"})
     route["result"]["result"]["endpoints"] = {
@@ -2791,13 +2806,13 @@ def _window_payload():
         "destination": {"name": "107.195212,34.347405", "admin_region": ""}}
     evidence = [
         {"record_id": "d1", "source": "amap_maps_search_detail",
-         "queried_at": "2026-12-18T07:00:00+00:00", "query": {"id": "XY"},
+         "queried_at": f"{day}T07:00:00+00:00", "query": {"id": "XY"},
          "result": {"name": "咸阳市", "location": "108.939645,34.343207"}},
         {"record_id": "d2", "source": "amap_maps_search_detail",
-         "queried_at": "2026-12-18T07:01:00+00:00", "query": {"id": "FX"},
+         "queried_at": f"{day}T07:01:00+00:00", "query": {"id": "FX"},
          "result": {"name": "宝鸡市凤翔区", "location": "107.195212,34.347405"}},
     ]
-    return payload, route, evidence
+    return payload, route, evidence, day
 
 
 def test_report_records_keep_referenced_evidence_beyond_window():
@@ -2805,9 +2820,9 @@ def test_report_records_keep_referenced_evidence_beyond_window():
     from Agent.orchestration.report.report_readiness import (
         load_report_research_records, load_thread_research_records)
 
-    payload, route, evidence = _window_payload()
+    payload, route, evidence, day = _window_payload()
     decoys = [{"record_id": f"x{index}", "source": "amap_maps_text_search",
-               "queried_at": f"2026-12-18T09:{index // 60:02d}:{index % 60:02d}+00:00",
+               "queried_at": f"{day}T09:{index // 60:02d}:{index % 60:02d}+00:00",
                "query": {"keywords": f"无关{index}"}, "result": {"pois": []}}
               for index in range(220)]
     store = _WindowStore([route, *evidence, *decoys])
@@ -2824,13 +2839,13 @@ def test_report_records_exclude_post_freeze_research():
     """冻结之后新增的同名异地记录不得改变已冻结报告的事实依据。"""
     from Agent.orchestration.report.report_readiness import load_report_research_records
 
-    payload, route, evidence = _window_payload()
+    payload, route, evidence, day = _window_payload()
     conflict = {"record_id": "d3", "source": "amap_maps_search_detail",
-                "queried_at": "2026-12-18T09:00:00+00:00", "query": {"id": "LY"},
+                "queried_at": f"{day}T09:00:00+00:00", "query": {"id": "LY"},
                 "result": {"name": "咸阳市", "location": "112.454000,34.619000"}}
     store = _WindowStore([route, *evidence, conflict])
     frozen = load_report_research_records(
-        store, "thread-1", "actor-1", payload, cutoff="2026-12-18T08:30:00+00:00")
+        store, "thread-1", "actor-1", payload, cutoff=f"{day}T08:30:00+00:00")
     assert "d3" not in {row["record_id"] for row in frozen}
     assert build_trip_facts(payload, frozen)["route"]["rows"][0]["distance_km"] == 100
     unfrozen = load_report_research_records(store, "thread-1", "actor-1", payload)

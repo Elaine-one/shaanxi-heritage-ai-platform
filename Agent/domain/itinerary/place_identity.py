@@ -395,6 +395,17 @@ def same_route_endpoint(recorded, expected) -> bool:
     """
     relation = place_relation(recorded, expected)
     if relation == "same":
+        if normalize_coordinate_text(recorded) is not None:
+            return True
+        # 测量比位置链更严格。同区或仅分店括号中包含的街区不代表同一个上车点。
+        first, second = parse_place_name(recorded), parse_place_name(expected)
+        if first.core and second.core:
+            left = _BRACKET_SEGMENT.sub("", first.core).strip()
+            right = _BRACKET_SEGMENT.sub("", second.core).strip()
+            # 有数字限定的门牌或场馆编号不能按公共路名或主体名近似匹配。
+            if any(c.isdecimal() for c in first.core + second.core):
+                return first.core == second.core
+            return _core_relation(left, right) == "same"
         return True
     if relation != "contains":
         return False

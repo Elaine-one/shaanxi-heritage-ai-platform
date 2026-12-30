@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
 from uuid import uuid4
@@ -654,6 +654,68 @@ async def test_bound_route_duration_conflicts_with_next_activity_are_rejected(co
         ],
     }])
     assert accepted.ok, accepted.error_message
+
+
+@pytest.mark.asyncio
+async def test_unknown_route_time_cannot_create_binding_or_block_old_draft_edit(composition):
+    key = _record_route(composition, "西安", "华阴")
+    original = await submit(composition, "replace_days",
+                            days=[{"day_index": 1, "items": [transport()]}])
+    revision = saved(composition, original)
+    item = revision.payload["days"][0]["items"][0]
+    assert item["route_record_id"] == key
+    _set_record_time(composition, key, None)
+    edited = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=item["activity_id"], title="上午出发")
+    assert edited.ok, edited.error_message
+    current = saved(composition, edited).revision_id
+    explicit = await submit(composition, "replace_days", revision=current,
+                            days=[{"day_index": 1, "items": [transport(route_record_id=key)]}])
+    assert not explicit.ok and explicit.details["kind"] == "route_time_unknown"
+    auto = await submit(composition, "replace_days", revision=current,
+                        days=[{"day_index": 1, "items": [transport()]}])
+    assert auto.ok and not saved(composition, auto).payload["days"][0]["items"][0]["route_record_id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side", ["origin", "destination"])
+async def test_identical_route_names_require_consistent_endpoint_coordinates(composition, side):
+    keys = [_record_route(composition, "西安", "华阴") for _ in range(2)]
+    records = composition.persistence.research_store.rows
+    for key, lng in zip(keys, ("108.10", "108.11")):
+        records[key]["result"]["result"]["endpoints"][side].update(
+            longitude=lng, latitude="34.1", precision="exact")
+    ambiguous = await submit(composition, "replace_days",
+                             days=[{"day_index": 1, "items": [transport()]}])
+    revision = saved(composition, ambiguous)
+    assert revision.payload["days"][0]["items"][0]["route_record_id"] is None
+    records[keys[1]]["result"]["result"]["endpoints"][side]["longitude"] = "108.100000"
+    equal = await submit(composition, "replace_days", revision=revision.revision_id,
+                         days=[{"day_index": 1, "items": [transport()]}])
+    assert saved(composition, equal).payload["days"][0]["items"][0]["route_record_id"] in keys
+
+
+@pytest.mark.asyncio
+async def test_expired_route_requires_new_measurement_but_allows_old_title_edit(composition):
+    key = _record_route(composition, "西安", "华阴")
+    row = composition.persistence.research_store.rows[key]
+    row["queried_at"] = datetime.now(timezone.utc).isoformat()
+    initial = await submit(composition, "replace_days",
+                           days=[{"day_index": 1, "items": [transport()]}])
+    revision = saved(composition, initial)
+    item = revision.payload["days"][0]["items"][0]
+    assert item["route_record_id"] == key
+    row["queried_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    edited = await submit(composition, "update", revision=revision.revision_id,
+                          day_index=1, activity_id=item["activity_id"], title="上午出发")
+    assert edited.ok, edited.error_message
+    current = saved(composition, edited).revision_id
+    explicit = await submit(composition, "replace_days", revision=current,
+                            days=[{"day_index": 1, "items": [transport(route_record_id=key)]}])
+    assert not explicit.ok and explicit.details["kind"] == "route_record_stale"
+    auto = await submit(composition, "replace_days", revision=current,
+                        days=[{"day_index": 1, "items": [transport()]}])
+    assert auto.ok and not saved(composition, auto).payload["days"][0]["items"][0]["route_record_id"]
 
 
 @pytest.mark.asyncio
@@ -3029,6 +3091,31 @@ async def test_coordinate_evidence_queries_cached_across_activities(composition)
                     if call.get("tool_name") == "amap_maps_search_detail"
                     and call.get("query_text") == "西安"]
     assert [call.get("offset") for call in detail_calls] == [0, 20]
+    assert sum(call.get("tool_name") == "lookup_travel_route" for call in calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_compact_city_endpoint_reaches_report_without_borrowing_return_route(composition):
+    from Agent.orchestration.report.report_readiness import load_report_research_records
+    from Agent.orchestration.report.simplified_report import build_trip_facts
+
+    store = composition.persistence.research_store
+    location = store.record(thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN,
+        tool_name="lookup_travel_location", query={"place": "西安市碑林区戏楼"},
+        result={"result": {"location": {
+            "name": "陕西省西安市碑林区戏楼", "admin_region": "陕西省西安市碑林区",
+            "precision": "exact", "longitude": "108.9", "latitude": "34.3",
+            "source": "provider"}, "capability": {"state": "available"}}})
+    _record_detail(composition, "展览馆", "108.91,34.32")
+    key = _record_route(composition, "108.9,34.3", "108.91,34.32")
+    result = await submit(composition, operation="replace_days", days=[{
+        "day_index": 1, "items": [transport("西安戏楼", "展览馆"), transport("展览馆", "西安戏楼")]}])
+    assert result.ok, result.error_message
+    payload = saved(composition, result).payload
+    assert [item["route_record_id"] for item in payload["days"][0]["items"]] == [key, None]
+    frozen = load_report_research_records(store, THREAD, ACTOR, payload, limit=0)
+    assert location in {row["record_id"] for row in frozen}
+    assert build_trip_facts(payload, frozen)["route"]["rows"][0]["distance_km"] == 12.3
 
 
 @pytest.mark.asyncio
@@ -3615,3 +3702,22 @@ def test_linked_time_failure_tracks_each_activity_until_repaired():
     assert partial["unresolved_edit_failures"][0]["targets"] == ["activity:b", "day:2"]
     assert "unresolved_edit_failures" not in apply(partial, ["b"], True)
     assert "unresolved_edit_failures" not in apply(failed, ["a", "b"], True)
+
+@pytest.mark.asyncio
+async def test_route_address_can_bind_and_explicit_clear_does_not_rebind(composition):
+    composition.persistence.research_store.record(
+        thread_id=THREAD, actor_user_id=ACTOR, run_id=RUN, tool_name="amap_maps_search_detail",
+        query={"id": "A"}, result={"id": "A", "name": "民艺展馆", "city": "西安市",
+                                  "address": "文艺路25号", "location": "108.951,34.25"})
+    key = _record_route(composition, "西安", "陕西省西安市碑林区文艺路25号")
+    first = await submit(composition, operation="replace_days", days=[
+        {"day_index": 1, "items": [transport("西安", "民艺展馆")]}])
+    assert first.ok, first.error_message
+    revision = saved(composition, first)
+    item = revision.payload["days"][0]["items"][0]
+    assert item["route_record_id"] == key and key in item["observation_ids"]
+    updated = await submit(composition, operation="update", revision=revision.revision_id,
+                           activity_id=item["activity_id"], route_record_id=None)
+    assert updated.ok, updated.error_message
+    after = saved(composition, updated).payload["days"][0]["items"][0]
+    assert after["route_record_id"] is None and key not in after["observation_ids"]

@@ -17,7 +17,7 @@ from Agent.domain.itinerary.place_identity import (
 __all__ = ["route_observation_usable", "route_capability_state", "route_query_endpoints",
             "normalize_route_transport_mode",
             "place_coordinate_index", "route_endpoint_compatible", "coarse_route_endpoint",
-            "route_precision_issue", "route_endpoint_raw_text",
+            "route_precision_issue", "route_endpoint_raw_text", "route_endpoint_coordinates",
             "coordinate_evidence_rows", "coordinate_for_name", "coordinates_for_name",
             "record_evidence_texts", "record_evidence_text", "route_evidence_purpose",
             "COORDINATE_EVIDENCE_TOOLS"]
@@ -227,6 +227,32 @@ def _coord_text_from_location(value) -> str | None:
     return normalize_coordinate_text(value)
 
 
+def route_endpoint_coordinates(record) -> tuple[str | None, str | None]:
+    """区分同名但坐标不同的测量。旧记录缺少坐标时保留缺失状态。"""
+    nodes = _route_payload(record).get("endpoints")
+    if not isinstance(nodes, Mapping):
+        return None, None
+    return (_coord_text_from_location(nodes.get("origin")),
+            _coord_text_from_location(nodes.get("destination")))
+
+
+def _compact_city_key(location, result) -> str | None:
+    """为「城市简称 + 原名」建立带完整行政区的索引键，不能跨市区复用。"""
+    name, region = location.get("name"), location.get("admin_region")
+    capability = result.get("capability")
+    if (location.get("precision") != "exact" or location.get("source") != "provider"
+            or not isinstance(capability, Mapping) or capability.get("state") != "available"
+            or not isinstance(name, str) or not isinstance(region, str) or not region
+            or not name.startswith(region)):
+        return None
+    city = parse_place_name(region).city
+    core = name[len(region):].strip()
+    if (city.endswith("市") and len(core) >= 2 and not core.startswith(city[:-1])
+            and parse_place_name(name).core == core):
+        return region + city[:-1] + core
+    return None
+
+
 def place_coordinate_index(records) -> dict:
     """从线程研究记录中提取“地点名 → 坐标”索引。
 
@@ -236,8 +262,9 @@ def place_coordinate_index(records) -> dict:
     不得凭名称猜一个坐标）。
     """
     collected: dict[str, set[str]] = {}
+    aliases: dict[str, set[str]] = {}
     for row in records or ():
-        if not isinstance(row, Mapping):
+        if not isinstance(row, Mapping) or row.get("provider_verified") is False:
             continue
         tool_name = row.get("tool_name") or row.get("source")
         result = _unwrap_record_result(row)
@@ -255,7 +282,14 @@ def place_coordinate_index(records) -> dict:
                 continue
             coord = _coord_text_from_location(location)
             resolved_name = location.get("name") if isinstance(location, Mapping) else None
-            for name in (place, resolved_name):
+            alias = _compact_city_key(location, result)
+            if alias and coord:
+                aliases.setdefault(alias, set()).add(resolved_name.strip())
+            # 查询原文不能覆盖精确定位到的另一处分支或城市。
+            if (location.get("precision") == "exact" and resolved_name
+                    and not _same_coordinate_identity(place, resolved_name)):
+                place = None
+            for name in (place, resolved_name, alias):
                 if isinstance(name, str) and name.strip() and coord:
                     collected.setdefault(name.strip(), set()).add(coord)
     # 别名一致性：同一身份的其他名称（包括自身已多坐标的歧义名）若给出
@@ -271,6 +305,9 @@ def place_coordinate_index(records) -> dict:
                 matches.update(coords)
         if len(matches) == 1:
             consistent[name] = next(iter(matches))
+    for alias, originals in aliases.items():
+        if not originals.issubset(consistent):
+            consistent.pop(alias, None)
     return consistent
 
 
@@ -335,10 +372,13 @@ def coordinate_evidence_rows(lister, name, *, tool_names=COORDINATE_EVIDENCE_TOO
     页长度推进，不会把“整页都被过滤”误当成已读尽。
     """
     rows: list[dict] = []
+    # SQL 按连续文本检索，城市简称与 POI 之间可能隔有区县。用末尾两字召回
+    # 可能的同名记录；仍由完整的行政区、名称和唯一坐标判定，不能按尾字绑定。
+    search_term = name[-2:] if isinstance(name, str) else name
     for tool_name in tool_names:
         offset = 0
         while offset < max_records:
-            batch = lister(tool_name=tool_name, query_text=name,
+            batch = lister(tool_name=tool_name, query_text=search_term,
                            limit=page_size, offset=offset) or ()
             rows.extend(row for row in batch if keep is None or keep(row))
             if len(batch) < page_size:
@@ -360,7 +400,30 @@ def coordinate_for_name(lister, name, **options) -> str | None:
     return coords.pop() if len(coords) == 1 else None
 
 
-def route_endpoint_compatible(recorded, expected, records=None, *, index=None, lookup=None):
+def _matches_poi_address(recorded, expected, records):
+    """地图把场馆解析为门牌时，仅接受同城、同名且身份唯一的详情证据。"""
+    address = parse_place_name(recorded)
+    if not address.city or not any(c.isdecimal() for c in address.core):
+        return False
+    identities = set()
+    for row in records or ():
+        if (not isinstance(row, Mapping) or row.get("tool_name") != "amap_maps_search_detail"
+                or row.get("provider_verified") is False):
+            continue
+        detail = _unwrap_record_result(row)
+        if detail.get("name") != expected:
+            continue
+        identities.add(tuple(str(detail.get(key) or "").strip()
+                             for key in ("id", "city", "address", "location")))
+    if len(identities) != 1:
+        return False
+    poi_id, city, street, location = identities.pop()
+    return bool(poi_id and normalize_coordinate_text(location) and city == address.city
+                and street == address.core)
+
+
+def route_endpoint_compatible(recorded, expected, records=None, *, index=None, lookup=None,
+                              details=None):
     """路线端点兼容判定，允许坐标与 POI 详情核实过的地点名关联。
 
     优先使用 :func:`same_route_endpoint` 的名称语义；当一侧是坐标、另一侧
@@ -374,7 +437,9 @@ def route_endpoint_compatible(recorded, expected, records=None, *, index=None, l
     recorded_coord = normalize_coordinate_text(recorded)
     expected_coord = normalize_coordinate_text(expected)
     if recorded_coord is None and expected_coord is None:
-        return False
+        if not isinstance(recorded, str) or not expected or not any(c.isdecimal() for c in recorded):
+            return False
+        return _matches_poi_address(recorded, expected, details(expected) if details else records)
     if index is None and lookup is None:
         index = place_coordinate_index(records) if records is not None else {}
 

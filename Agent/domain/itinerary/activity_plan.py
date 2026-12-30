@@ -237,7 +237,8 @@ class Activity(Value):
             "public_transit|rail|flight。自驾写 driving（勿写 self_driving）、"
             "公共交通写 public_transit；兼容别名 self_driving/public_transport，"
             "服务端自动归一。"))
-    route_record_id: str | None = None
+    route_record_id: str | None = Field(default=None, description=(
+        "驾车或公交的 lookup_travel_route 记录。省略可自动匹配，显式 null 不绑定。"))
     schedule: TransportSchedule | None = Field(default=None, description=(
         "固定班次结构化时刻证据 {service, origin, destination, departure_time, "
         "arrival_time, basis, service_date, record_id}。origin/destination 为班次"

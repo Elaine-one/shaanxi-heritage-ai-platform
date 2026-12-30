@@ -187,7 +187,7 @@ def build_travel_read_tools(bundle):
                  ["place"], lookup_weather, "weather")
 
     for attr, name, description in (
-        ("route", "lookup_travel_route", "查询两地点实际路线距离与耗时估算；不是完整行程生成。起终点写地点名，自驾也可直接写 POI 详情返回的「经度,纬度」。"),
+        ("route", "lookup_travel_route", "查询实际上下车点间的路线耗时与距离估算。打车/自驾优先用两端 POI 详情的「经度,纬度」；活动名照抄详情，省略 duration_minutes，等车余量留在日程间隔。"),
         ("transit", "lookup_travel_transit", "查询两地点交通可达性与交通候选；不承诺票价、余票或预订。起终点需为城市或具体地点名称（公共交通需要城市信息）。"),
     ):
         provider = getattr(bundle, attr, None)
@@ -247,7 +247,7 @@ def build_travel_read_tools(bundle):
             properties["transport_mode"] = {
                 "type": "string",
                 "enum": ["driving", "public_transit", "self_driving", "public_transport"],
-                "description": "交通方式：driving（即 self_driving）=自驾（默认），public_transit（即 public_transport）=公共交通（起终点需城市或地点名，不能只给坐标）"}
+                "description": "交通方式：driving（即 self_driving）=打车/自驾（默认），public_transit（即 public_transport）=公共交通（起终点需城市或地点名，不能只给坐标）"}
         register(name, description, properties, ["origin", "destination"], handler, attr)
 
     # 模型面 POI 检索由薄注册的 amap_maps_around_search /
