@@ -120,6 +120,15 @@ def test_injected_now_keeps_judgement_deterministic():
                          "note": freshness["note"]}
 
 
+def test_display_rounding_does_not_extend_route_lifetime():
+    now = _utc_now()
+    cutoff = now - timedelta(days=7)
+    exact = _row("lookup_travel_route", _iso(cutoff))
+    older = _row("lookup_travel_route", _iso(cutoff - timedelta(seconds=1)))
+    assert record_freshness(exact, now=now)["state"] == "fresh"
+    assert record_freshness(older, now=now)["state"] == "stale"
+
+
 def test_non_mapping_row_is_ignored():
     assert record_freshness(None) is None
     assert record_freshness("not-a-row") is None

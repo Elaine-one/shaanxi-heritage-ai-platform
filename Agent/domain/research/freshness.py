@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Mapping
 
-__all__ = ["record_freshness", "FRESHNESS_TTL_HOURS"]
+__all__ = ["record_freshness", "record_is_stale", "FRESHNESS_TTL_HOURS"]
 
 #: 易变记录的默认新鲜窗口（小时），按工具类别：
 #: - 天气预报变化最快（provider 每日多次更新）→ 24h；
@@ -49,6 +49,11 @@ def _parse_queried_at(raw) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def record_is_stale(row) -> bool:
+    """仅排除已知超期的测量，旧资料缺少时间戳时沿用原核验流程。"""
+    return (record_freshness(row) or {}).get("state") == "stale"
+
+
 def record_freshness(row, *, now: datetime | None = None) -> dict | None:
     """单条研究记录的新鲜度元数据；不适用 TTL 类别时返回 None。
 
@@ -69,13 +74,13 @@ def record_freshness(row, *, now: datetime | None = None) -> dict | None:
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
-    age_hours = round((current - queried).total_seconds() / 3600.0, 1)
-    if age_hours < -1.0:
+    elapsed = (current - queried).total_seconds() / 3600.0
+    if elapsed < -1.0:
         # 时间戳明显晚于当前时间（时钟偏移/脏数据）：不武断判定新鲜与否。
         return {"state": "unknown", "ttl_hours": ttl_hours,
                 "note": "查询时间异常（晚于当前时间），无法判断新鲜度；涉及时效的结论需重新查询核实。"}
-    age_hours = max(age_hours, 0.0)
-    if age_hours <= ttl_hours:
+    age_hours = max(round(elapsed, 1), 0.0)
+    if elapsed <= ttl_hours:
         return {"state": "fresh", "age_hours": age_hours, "ttl_hours": ttl_hours,
                 "note": f"记录仍在 {ttl_hours} 小时新鲜窗口内。"}
     return {"state": "stale", "age_hours": age_hours, "ttl_hours": ttl_hours,

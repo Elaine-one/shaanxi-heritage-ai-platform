@@ -41,7 +41,7 @@ import copy
 import hashlib
 import json
 from dataclasses import replace
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any
 
 from Agent.runtime.middlewares.loop_detection import extract_fingerprint
@@ -90,8 +90,10 @@ class CachingToolExecutor:
     """包装 ``ToolExecutor``：同 Run 内同一归一化查询复用结果。"""
 
     def __init__(self, inner: Any, *, max_entries: int = _MAX_ENTRIES,
-                 catalog: Any = None) -> None:
+                 catalog: Any = None,
+                 is_stale: Callable[[Mapping[str, Any]], bool] | None = None) -> None:
         self._inner = inner
+        self._is_stale = is_stale
         self._max_entries = max_entries
         self._catalog = catalog
         self._cache: dict[tuple[str, str, str], Any] = {}
@@ -432,6 +434,11 @@ class CachingToolExecutor:
             self._invalidate_after_success(name, result)
             return result
         cached = self._cache.get(key)
+        if cached is not None and self._is_stale is not None and self._is_stale({
+                "tool_name": name, "queried_at": self._content_status(cached).get("queried_at")}):
+            # 澄清等待可以跨天，恢复后允许模型用相同参数重新测量。
+            self._cache.pop(key)
+            cached = None
         if cached is not None:
             self.cache_hits += 1
             return self._mark_hit(cached, call)

@@ -88,6 +88,41 @@ async def test_knowledge_cache_distinguishes_context_and_invalid_arguments():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool,first,corrected", [
+    ("lookup_travel_location", {"place": "历史博物馆"}, {"place": "陕西历史博物馆"}),
+    ("lookup_travel_route", {"origin": "西安站", "destination": "图书馆"},
+     {"origin": "西安站", "destination": "陕西省图书馆"}),
+    ("internet_search", {"query": "site:gov.cn 皮影"}, {"query": "site:gov.cn皮影"}),
+])
+async def test_corrected_search_executes_again(tool, first, corrected):
+    inner = _Inner()
+    executor = CachingToolExecutor(inner)
+    await executor.execute_one(_Call(tool, first, "first"), **RUN)
+    result = await executor.execute_one(_Call(tool, corrected, "second"), **RUN)
+    assert inner.calls == ["first", "second"]
+    assert result.content["query"] == corrected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["lookup_travel_weather", "lookup_travel_route"])
+async def test_resumed_run_rechecks_expired_measurements(tool):
+    from Agent.domain.research.freshness import record_is_stale
+
+    class OldMeasurement(_Inner):
+        async def execute_one(self, call, **kwargs):
+            result = await super().execute_one(call, **kwargs)
+            result.content["queried_at"] = "2000-01-01T00:00:00Z"
+            return result
+
+    inner = OldMeasurement()
+    executor = CachingToolExecutor(inner, is_stale=record_is_stale)
+    args = {"place": "西安"} if tool == "lookup_travel_weather" else {"origin": "西安", "destination": "华阴"}
+    for call_id in ("before", "resumed"):
+        await executor.execute_one(_Call(tool, args, call_id), **RUN)
+    assert inner.calls == ["before", "resumed"]
+
+
+@pytest.mark.asyncio
 async def test_same_query_different_wording_reuses_result():
     inner = _Inner()
     executor = CachingToolExecutor(inner)
@@ -481,6 +516,11 @@ async def test_search_tools_cache_separates_allowed_tools_and_catalog_revision()
                                        **RUN, **first_ctx)
     assert after.content.get("cache_hit") is None
     assert inner.calls == ["s1", "s3", "s4"]
+    await executor.execute_one(_Call("search_tools", {"query": "ab"}, "s5"),
+                               **RUN, **first_ctx)
+    split = await executor.execute_one(_Call("search_tools", {"query": "a b"}, "s6"),
+                                       **RUN, **first_ctx)
+    assert split.content.get("cache_hit") is None
 
 
 # ── 同批相同只读调用的安全合并（描述符判据；白名单外补充覆盖） ───────────

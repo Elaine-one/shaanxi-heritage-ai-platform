@@ -579,8 +579,10 @@ def build_canonical_persistent_composition(
         # Run 内结果复用：同一地图查询换三种写法查了 3 次、共 48 次工具
         # 调用耗尽 409,600 token 预算的真实案例。record/replay 模式不启用：
         # 回放要求每次都命中录制序列，缓存会打乱。
+        from Agent.domain.research.freshness import record_is_stale
         from Agent.runtime.tooling.tool_cache import CachingToolExecutor
-        executor = CachingToolExecutor(executor, catalog=resolved_tool_catalog)
+        executor = CachingToolExecutor(executor, catalog=resolved_tool_catalog,
+                                       is_stale=record_is_stale)
     config = load_persistence_config(env)
     persistence = build_persistence_components(
         config, apply_migrations=apply_migrations,

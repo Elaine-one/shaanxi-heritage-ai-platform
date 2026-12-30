@@ -88,7 +88,7 @@ _SALIENT_FIELDS: dict[str, tuple[str, ...]] = {
 _GENERIC_SALIENT = ("query", "keyword", "keywords", "q", "city", "name",
                     "day_index", "url", "path", "pattern")
 
-#: 地名允许省名和末尾「市」的常见写法差异。
+#: 仅完整的省市区县层级可以省略省级前缀。
 _PLACE_FIELDS = frozenset({"city", "origin", "destination", "location",
                            "place", "address", "district", "region"})
 #: 需要去空白的查询词字段（中文关键词里的空格是分词习惯，不是不同查询）。
@@ -101,16 +101,10 @@ def _normalize_argument(key: str, value: Any) -> Any:
         return value
     text = unicodedata.normalize("NFKC", value).strip()
     if key in _PLACE_FIELDS:
-        # 保留区县和地点前缀，以区分不同城市的同名地点。省级前缀可以安全
-        # 剥离（"陕西省西安市" 与 "西安市" 仍指同一城市级地点）；但**不得**
-        # 剥离末尾的 "市"： "西安" 与 "西安市" 在 provider 侧可能对应不同
-        # 候选（城市 vs 同名区县），折叠后补充行政区的纠正查询会被缓存/
-        # 循环检测误判为重复，导致无法纠错。
-        for prefix in ("陕西省", "陕西"):
-            if text.startswith(prefix) and len(text) > len(prefix):
-                text = text[len(prefix):]
-                break
-        text = text.strip()
+        # 场馆名中的省名是检索条件，纠正地点时必须允许重新查询。
+        area = text.removeprefix("陕西省")
+        if "市" in area and area.endswith(("市", "区", "县")):
+            text = area
     if key in _QUERY_FIELDS:
         text = re.sub(r"\s+", "", text)
     return text
@@ -260,9 +254,8 @@ def extract_fingerprint(tool_name: str, arguments: Mapping[str, Any]) -> str:
                   if arguments.get(key) is not None}
     if not picked:
         picked = dict(arguments)
-    if tool_name in {"query_heritage_graph", "search_heritage_knowledge"}:
-        # 图谱按原文筛选，语料检索按换行区分前文和当前问题。
-        # 去掉空白可能把不同主体的请求判成同一次查询。
+    if tool_name in {"query_heritage_graph", "search_heritage_knowledge", "internet_search", "search_tools"}:
+        # 图谱原文、语料换行、工具名之间和搜索运算符后的空格都可能改变查询语义。
         picked = {key: arguments[key] for key in salient if key in arguments}
     else:
         picked = {key: _normalize_argument(key, value)
