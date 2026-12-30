@@ -33,7 +33,9 @@ from Agent.domain.itinerary.opening_hours import opening_conflict, parse_opening
 from Agent.domain.itinerary.route_timing import (
     date_in_evidence, route_schedule_issues, schedule_evidence_issues,
 )
-from Agent.domain.itinerary.place_identity import parse_coordinate_pair, parse_place_name
+from Agent.domain.itinerary.place_identity import (
+    normalize_coordinate_text, parse_coordinate_pair, parse_place_name,
+)
 from Agent.domain.research.freshness import record_freshness, record_is_stale
 from Agent.domain.research.usability import (
     coarse_route_endpoint, normalize_route_transport_mode, record_evidence_text,
@@ -692,6 +694,122 @@ def point_route_durations(rows):
     return point_route_durations_domain(rows)
 
 
+def _walking_coordinate(value) -> str | None:
+    coord = normalize_coordinate_text(value)
+    return coord if coord and parse_coordinate_pair(*coord.split(",")) else None
+
+
+def _walking_index(records) -> tuple[dict, dict]:
+    """按地图 POI 编号和有向坐标对分别建索引。重复的相同证据只计一次，分歧留给匹配层拒用。"""
+    places, paths = {}, {}
+    for key, record in records.items():
+        source = _record_source(record)
+        if source not in {"amap_maps_search_detail", "amap_maps_direction_walking"}:
+            continue
+        if _record_provenance(record) != "provider":
+            continue
+        query, payload = _record_query(record), _record_payload(record)
+        if source == "amap_maps_search_detail":
+            pid, name = payload.get("id"), payload.get("name")
+            location = _walking_coordinate(payload.get("location"))
+            if (isinstance(pid, str) and pid and pid == query.get("id")
+                    and isinstance(name, str) and name and location):
+                places.setdefault(pid, {})[name, location] = key
+            continue
+        if (record_freshness(record) or {}).get("state") != "fresh":
+            continue
+        route = payload.get("route")
+        if not isinstance(route, Mapping):
+            continue
+        sides = ("origin", "destination")
+        pair = tuple(_walking_coordinate(query.get(side)) for side in sides)
+        if (not all(pair) or pair[0] == pair[1]
+                or pair != tuple(_walking_coordinate(route.get(side)) for side in sides)):
+            continue
+        choices = route.get("paths")
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], Mapping):
+            continue
+        values = (choices[0].get("distance"), choices[0].get("duration"))
+        if all(type(value) is int and 0 < value <= 2**63 - 1 for value in values):
+            paths.setdefault(pair, {})[values] = key
+    return places, paths
+
+
+def _walking_interval(seconds: int) -> str:
+    minutes, rest = divmod(seconds, 60)
+    if not minutes:
+        return f"{rest} 秒"
+    return f"{minutes} 分 {rest} 秒" if rest else f"{minutes} 分钟"
+
+
+def _walking_facts(plan, records) -> tuple[dict, list]:
+    """步行没有绑定的路线 ID。只接纳两端 POI 详情和同向步行测量均可追溯的单一路径。"""
+    if not any(item.mode == "walking" for day in plan.days for item in day.items):
+        return {}, []
+    places, paths = _walking_index(records)
+
+    def endpoint(place):
+        options = places.get(place.place_id, {}) if place else {}
+        if len(options) == 1:
+            (name, location), record_id = next(iter(options.items()))
+            if name == place.name:
+                return location, record_id
+        return None, None
+
+    rows, conflicts = {}, []
+    for day in plan.days:
+        for index, item in enumerate(day.items):
+            if (item.kind != "transport" or item.mode != "walking"
+                    or item.schedule or item.route_record_id):
+                continue
+            start, start_id = endpoint(item.origin)
+            end, end_id = endpoint(item.destination)
+            matches = paths.get((start, end), {})
+            if len(matches) != 1:
+                continue
+            (meters, seconds), record_id = next(iter(matches.items()))
+            # 统计和间隔对比保留原始秒数，分钟级时间线只向上取整到达时间。
+            row = rows[item.activity_id] = {
+                "distance_km": meters / 1000, "duration_minutes": (seconds + 59) // 60,
+                "information_status": "estimated", "evidence_purpose": "walking_estimate",
+                "endpoint_precision": {"origin": "exact", "destination": "exact"},
+                "provider": "amap", "provenance": "provider",
+                "walking": {"meters": meters, "seconds": seconds,
+                            "record_ids": [start_id, end_id, record_id]},
+            }
+            issue = _walking_schedule_issue(day.items, index, row["walking"])
+            if issue:
+                conflicts.append({"day_index": day.day_index, "day": day.day_index,
+                                  "activity_id": item.activity_id, "title": item.title,
+                                  "route_record_id": record_id,
+                                  "route_duration_minutes": row["duration_minutes"], **issue})
+    return rows, conflicts
+
+
+def _walking_schedule_issue(items, index, walk):
+    """保留工作稿预留的步行时间。仅在地图估算已超过可用间隔时报告冲突。"""
+    item, seconds = items[index], walk["seconds"]
+    if item.start_minute is not None:
+        if item.start_minute * 60 + seconds >= 86400:
+            return {"kind": "route_time_overflow",
+                    "message": "按步行估算，到达时间已到或超过午夜，请调整出发时间。"}
+        following = next((other for other in items[index + 1:]
+                          if other.start_minute is not None), None)
+        if following is not None:
+            slack = (following.start_minute - item.start_minute) * 60 - seconds
+            if slack < 0:
+                return {"kind": "route_time_conflict", "next_activity_id": following.activity_id,
+                        "message": (f"按步行估算，到「{following.title}」开始时还差"
+                                    f" {_walking_interval(-slack)}，请提前出发或推迟下一项。")}
+            # 中间还有未排时活动时，不能把整个间隔视为步行可用的余量。
+            if following is items[index + 1]:
+                walk["slack_seconds"] = slack
+    if item.duration_minutes is not None and item.duration_minutes * 60 < seconds:
+        return {"kind": "route_duration_mismatch", "activity_duration_minutes": item.duration_minutes,
+                "message": f"步行估算需 {_walking_interval(seconds)}，超过计划预留时间，请调整。"}
+    return None
+
+
 def _route_fact(item: dict, records: dict, coordinate_index=None) -> tuple[dict | None, str | None]:
     """验证一条交通路线记录；只有起终点/方式一致才返回距离。
 
@@ -1117,6 +1235,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     provider_km = unknown_km = 0.0
     provider_count = unknown_count = 0
     transport_count = 0
+    walking, walking_conflicts = _walking_facts(plan, records)
     # 坐标关联索引整篇只建一次（记录多时也不逐活动重复扫描）。
     from Agent.domain.research.usability import place_coordinate_index
     coordinate_index = place_coordinate_index(records.values())
@@ -1164,9 +1283,17 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                     "reason": "rail_schedule_unverified",
                 })
                 continue
-            # 步行/骑行/航班没有可绑定的路线测量：无论是否残留旧绑定都按
-            # 未测量提示处理，不引用自驾/公交数字，也不因此判报告不完整。
-            if item.mode not in {"driving", "public_transit"}:
+            # 步行仅可使用专属步行测量。骑行、航班或缺证据的步行保留提示。
+            if item.activity_id in walking:
+                route = walking[item.activity_id]
+            elif item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES:
+                route, reason = _route_fact({
+                    "route_record_id": item.route_record_id,
+                    "mode": item.mode,
+                    "origin": item.origin.model_dump() if item.origin else None,
+                    "destination": item.destination.model_dump() if item.destination else None,
+                }, records, coordinate_index)
+            else:
                 advisory.append({
                     "day": day.day_index, "activity_id": item.activity_id,
                     "title": item.title,
@@ -1175,12 +1302,6 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                     "reason": "route_record_missing",
                 })
                 continue
-            route, reason = _route_fact({
-                "route_record_id": item.route_record_id,
-                "mode": item.mode,
-                "origin": item.origin.model_dump() if item.origin else None,
-                "destination": item.destination.model_dump() if item.destination else None,
-            }, records, coordinate_index)
             if route is None:
                 unverified.append({"day": day.day_index, "activity_id": item.activity_id,
                                    "title": item.title, "mode": item.mode,
@@ -1194,7 +1315,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                 verified_km += distance_km
                 distance_count += 1
             if route.get("duration_minutes") is not None:
-                verified_minutes += float(route["duration_minutes"])
+                verified_minutes += (route["walking"]["seconds"] / 60 if "walking" in route
+                                     else float(route["duration_minutes"]))
                 duration_count += 1
             provenance = route.get("provenance") or "unknown"
             if provenance == "provider":
@@ -1207,17 +1329,12 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
                                "title": item.title,
                                "origin": item.origin.name if item.origin else None,
                                "destination": item.destination.name if item.destination else None,
-                               "distance_km": route["distance_km"],
-                               "duration_minutes": route.get("duration_minutes"),
-                               "information_status": route.get("information_status"),
-                               "evidence_purpose": route.get("evidence_purpose"),
-                               "endpoint_precision": route.get("endpoint_precision"),
-                               "provider": route.get("provider"),
-                               "provenance": provenance})
+                               **route, "provenance": provenance})
             if (item.route_record_id and route.get("duration_minutes") is not None
                     and item.mode in REQUIRED_ROUTE_MEASUREMENT_MODES):
                 route_durations[item.route_record_id] = route["duration_minutes"]
     route_time_conflicts = route_schedule_issues(plan, route_durations)
+    route_time_conflicts.extend(walking_conflicts)
     if transport_count == 0:
         route_status = "not_applicable"
     elif unverified:
@@ -1236,6 +1353,8 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     optional_dependencies = list(plan.optional_dependencies())
     heritage_facts, referenced_observations, verified_route_records = (
         _collect_heritage_and_route_refs(plan, records, route_rows))
+    for row in walking.values():
+        referenced_observations.update(row["walking"]["record_ids"])
     place_coordinates = _place_coordinates(plan, records, verified_route_records)
     dining_days = [day.day_index for day in plan.days
                    if any(item.kind == "dining" for item in day.items)]
@@ -1569,6 +1688,8 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                 end = None
             elif is_rail:
                 end = None
+            elif start is not None and route_row and "walking" in route_row and duration:
+                end = start + int(duration)
             elif start is not None and route_duration is not None:
                 # 绑定路线有效时以路线证据耗时为有效时长，不只看活动字段。
                 end = start + int(round(float(route_duration)))
@@ -1588,7 +1709,15 @@ def build_report_days(plan_payload: dict, research_records, facts: dict | None =
                     route_text = _schedule_route_text(schedule_row)
                 elif facts is not None:
                     row = route_rows.get(activity_id)
-                    if row is not None:
+                    if row is not None and "walking" in row:
+                        walk = row["walking"]
+                        route_text = (f"高德步行估算：{walk['meters']} 米 · "
+                                      f"{_walking_interval(walk['seconds'])}")
+                        slack = walk.get("slack_seconds")
+                        if slack is not None:
+                            route_text += (f"，距下一项开始余 {_walking_interval(slack)}，"
+                                           "请预留等候时间")
+                    elif row is not None:
                         prefix = ("路线估算（来源未核实）"
                                   if row.get("provenance") == "unverified_source"
                                   else "路线估算")
