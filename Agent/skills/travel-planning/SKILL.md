@@ -5,11 +5,6 @@ allowed-tools:
   - start_planning
   - update_draft
   - replace_itinerary_days
-  - add_activities
-  - update_activity
-  - remove_activities
-  - reorder_activities
-  - move_activity
   - read_working_draft
   - read_thread_research
   - query_heritage_graph
@@ -30,7 +25,7 @@ allowed-tools:
   - amap_maps_direction_bicycling
   - ask_user
 metadata:
-  version: 4.4.0
+  version: 4.6.0
 ---
 
 # 行程规划
@@ -66,8 +61,7 @@ metadata:
 
 ## 工作稿协作
 
-- **尽早落稿**：需求足以形成有用安排时，先保存已有把握的行程——哪怕只有日期框架、交通与待核实项——再随研究结果逐步完善；查不到的细节保留待核实，不为等资料而推迟保存，也不保存空白占位稿。确认关键条件后，先围绕路线骨架与核心锚点查必要事实（项目身份、关键地点、城际/主干交通、日期天气、核心场馆开放），就用 `replace_itinerary_days` 保存可用框架并逐项补齐；不要等所有细节和所有路线都查全才首次保存。支线细节、备选与次要 POI 可在落稿后再补。
-- **首次保存后继续补齐，不以粗糙框架收尾**：首次保存只是起点，按编辑回执 `delivery.arrangement_gaps` 继续补齐核心活动的地点与建议时间；核心活动没有具体时刻时用 `start_time`（HH:MM 建议时刻）或 `time_note`（建议时段/待核实原因），不得虚构已确认班次、场次或开放时间。只有在证据不足或需要用户决定时才收尾，并如实说明剩余缺口与下一步；不要把“框架已保存”说成行程已完成。
+- 有可用安排即可保存，按回执中的 delivery.arrangement_gaps 补齐影响出行的缺口。核心活动时刻未定时用 time_note 说明建议时段或待核原因。优先完成用户所需的交付，不把框架说成完整行程。
 - 先看当前工作稿确认已保存内容与待核实项；已有工作稿时只修改受影响的日期或活动，不重写未受影响的日期。
 - 首次形成行程或整日重排用 `replace_itinerary_days`；补活动用 `add_activities`；改单条用 `update_activity`；移动/删除/排序用 `move_activity` / `remove_activities` / `reorder_activities`。版本参数可省略（服务端按本 Run 最近读取/保存的版本自动对齐，CAS 仍生效）；显式传入时用最新读取或回执中的版本。
 - 分开提交的编辑逐条校验和保存。相邻时间、地点或交通联动时，用 `replace_itinerary_days` 一次提交受影响日全部活动，保留用户决定、其余活动和可用证据。局部编辑工具可按名称搜索或用 plan-revision，已排好的同日活动只需联动改时，可用一次 `update_activity` 的 `related_times`，逐项写其他活动的完整 activity_id 和新 start_time。
@@ -75,7 +69,7 @@ metadata:
 - 编辑成功回执已含保存状态、`change_summary` 与交付信息，不必立刻重读工作稿；确需逐字核对时再调用 `read_working_draft`。
 - 检索：项目身份/关系优先 `query_heritage_graph`，已发布语料原文用 `search_heritage_knowledge`，地图/路线/天气用对应查询工具，近期公开信息用 `internet_search` + `fetch_webpage`；本地图谱/知识库未覆盖或 no_match 时，不要编造或反复换词重查，改用权威公开来源（优先 ihchina.cn、政府/文旅官方）补充核实一次并记录来源与查询日期；检索按已发布语料的词面/语义命中，未命中＝未检索到可靠资料，如实说明；同名多项目或资料只覆盖部分项目时，直接说明不确定或请用户澄清（如有发布目录的主体反馈，结合原文核实），不要默认选定一个；先复用本会话已查记录（`read_thread_research`），同一资料不重复查询，互不依赖的只读查询可并行。
 - 地图工具按需组合：关键词/周边搜索先找 POI（带 city 时用 citylimit 严格限定城市，否则只是排序偏好），详情取坐标与营业时间；周边搜索、步行/骑行、逆地理编码需要「经度,纬度」（来自详情 location 或地点解析），自驾路线也可直接传坐标；公共交通用城市或具体地点名（需要城市信息）。结果里的行政区与坐标要用来核对同名异地，不要只看名称。
-- 工作稿允许保留待核实项；缺口如实标记，不为“补齐”而编造。回复用 2-4 句说明已保存什么、哪些待核实、下一步可做什么；完整逐日安排由界面呈现，不在聊天重复整份表格。
+- 用户已要求下载时，预留写作和保存的时间。在确认必要修改已落稿后，通过 export-preview 或按名搜索 begin_report_task、save_travel_report 完成交付，聊天只概述文件实际内容。工作稿允许保留待核实项；缺口如实标记，不为“补齐”而编造。回复用 2-4 句说明已保存什么、哪些待核实、下一步可做什么；完整逐日安排由界面呈现，不在聊天重复整份表格。
 - 阶段边界：报告任务进行中不能改稿；需要先修改时结束本次报告，回到对话修改后再重新生成。
 
 ## 呈现

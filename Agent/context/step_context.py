@@ -184,7 +184,14 @@ def _bound_live_observations(entries):
         calls = {call["tool_call_id"]: call for call in entry["calls"]}
         results = []
         for result in entry["results"]:
-            view = _observation_view(calls[result["tool_call_id"]], result)
+            call = calls[result["tool_call_id"]]
+            # 当前轮与旧轮固定稿同样省略缺省空字段。保留 False、0、空列表，
+            # 顶层的版本和保存状态仍须完整，供首次写入与恢复判断。
+            content = result.get("content")
+            if (call["name"] == _WORKING_DRAFT_READER and result.get("ok")
+                    and isinstance(content, dict) and isinstance(content.get("days"), list)):
+                result = {**result, "content": {**content, "days": _without_nulls(content["days"])}}
+            view = _observation_view(call, result)
             results.append({**result, "content": view} if view is not None
                            and len(encoded(result.get("content"))) > 2000 else result)
         bounded.append({**entry, "results": results})

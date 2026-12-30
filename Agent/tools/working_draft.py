@@ -186,9 +186,22 @@ def _edit_item_schema(properties, *, require_day: bool = False):
     return item
 
 
+def _activity_input_schema():
+    """只精简生成器注解，保留字段名、描述、引用和所有校验条件。"""
+    schema = Activity.model_json_schema()
+    schema["$defs"].pop("Provenance", None)
+    for model in (schema, *schema["$defs"].values()):
+        model.pop("title", None)
+        for prop in model.get("properties", {}).values():
+            prop.pop("title", None)
+            if prop.get("default") is None:
+                prop.pop("default", None)
+    return schema
+
+
 def edit_working_draft_descriptors():
     """六个编辑工具的描述符（内部分别绑定 replace_days/add/update/remove/reorder/move）。"""
-    schema = Activity.model_json_schema()
+    schema = _activity_input_schema()
     properties = {key: value for key, value in schema["properties"].items()
                   if key not in {"provenance", "activity_id"}}
     # mode 枚举在 wire 层同时接受研究查询词汇别名（self_driving/public_

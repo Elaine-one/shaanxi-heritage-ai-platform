@@ -257,3 +257,27 @@ def test_travel_discovery_zero_match_returns_bounded_catalog_floor():
     assert result["matches"] == []
     assert "lookup_travel_weather" in result["available_tools"]
     assert result["available_truncated"] is False
+
+
+def test_explicit_catalog_names_do_not_promote_incidental_description_matches():
+    names = ("driving_route", "walking_route", "touring")
+    tools = StaticToolCatalog([descriptor(n) for n in names], deferred=names)
+    result = asyncio.run(build_search_tools_tool(tools).func(
+        query="driving_route walking_route 测试能力"))
+    assert {m["name"] for m in result["matches"]} == set(names[:2])
+
+
+def test_spilled_tool_preview_elided_only_for_fully_supplied_matches():
+    import json
+    from Agent.runtime.loop.model_history import decode_history_messages
+
+    payload = {"spilled": True, "preview": "schema text", "matches": [
+        {"name": "a"}, {"name": "b"}]}
+    history = [exchange("search_tools", payload)]
+    def view(*names):
+        return json.loads(decode_history_messages(
+            history, supplied_tools=frozenset(names))[-1]["content"])
+    assert "preview" not in view("a", "b")
+    assert view("a") == view() == payload
+    history = [exchange("search_tools", {**payload, "matches": [{"name": []}]})]
+    assert view("a")["preview"] == "schema text"

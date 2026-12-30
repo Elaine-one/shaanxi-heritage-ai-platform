@@ -190,6 +190,12 @@ def decode_history_messages(entries: Sequence[Mapping[str, Any]], *,
                     if isinstance(row, Mapping) and isinstance(row.get("name"), str)
                     and row["name"] in supplied_tools else row
                     for row in value["matches"]]}
+                if (value.get("spilled") and value["matches"]
+                        and all(isinstance(row, Mapping) and isinstance(row.get("name"), str)
+                                and row["name"] in supplied_tools
+                                for row in value["matches"])):
+                    # 预览是被截断的同一组 schema；只省略本次已完整披露的副本。
+                    value.pop("preview", None)
             rendered = (
                 json.dumps(value, ensure_ascii=False, default=str)
                 if result["ok"]

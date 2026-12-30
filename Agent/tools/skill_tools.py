@@ -236,6 +236,11 @@ def build_search_tools_tool(catalog: Any) -> AsyncTool:
                 scored.append((score, name, descriptor))
         # 名称/领域元数据/描述命中越多越靠前；同分按名称稳定排序，结果有界。
         scored.sort(key=lambda item: (-item[0], item[1]))
+        # 精确点名优先。宽泛描述里的偶然命中不应让无关工具的整套
+        # 参数在后续每次请求中常驻。没有点名时仍按能力和参数检索。
+        named = [row for row in scored if row[1].lower() in terms]
+        if named:
+            scored = named
         matches = [{
             "name": descriptor.name,
             "description": descriptor.description,
