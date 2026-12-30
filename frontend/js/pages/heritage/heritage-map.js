@@ -198,6 +198,17 @@ let selected = null;
 let requestVersion = 0;
 window.MapCore = {
     getMarkers() { return markers; },
+    revealRegion() {
+        // 保留手动缩放和项目定位，仅在新地区所有点都在视野外时调整。
+        if (!map || !markers.length || currentHighlightedMarker) return;
+        const bounds = map.getBounds();
+        const points = markers.map(marker => marker.getPosition());
+        if (points.some(point => bounds.containsPoint(point))) return;
+        const view = points.length === 1
+            ? { center: points[0], zoom: zoomFor(markers[0].entries[0].position) }
+            : map.getViewport(points);
+        map.centerAndZoom(view.center, Math.min(map.getZoom(), view.zoom));
+    },
     selectProject(item, pointIndex = 0, recenter = true) {
         const key = item.points?.[pointIndex]?.key;
         if (!map) return false;

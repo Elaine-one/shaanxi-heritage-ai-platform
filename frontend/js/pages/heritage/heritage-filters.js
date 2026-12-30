@@ -14,7 +14,10 @@ window.HeritageFilters = {
             select.replaceChildren(new Option('全部', ''));
             for (const [key, label] of choices) select.add(new Option(label, key));
             select.value = choices.some(([key]) => key === previous) ? previous : '';
-            select.onchange = () => this.applyFilters(data);
+            select.onchange = () => {
+                this.applyFilters(data);
+                if (name === 'region' && select.value) window.MapCore.revealRegion();
+            };
         }
         document.getElementById('map-expand-points').onchange = () => {
             window.MapCore.addMarkers(window.currentHeritageData);

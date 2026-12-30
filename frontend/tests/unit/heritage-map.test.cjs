@@ -347,6 +347,48 @@ test('region filter scopes cross-city points and keeps a listed project with no 
     assert.equal(projects[0].points.length, 2);
 });
 
+test('changing region reveals offscreen results without disturbing a visible region or category change', () => {
+    const { context, moves } = mapHarness(true);
+    const fields = { 'heritage-preview': { hidden: true, dataset: {} }, 'map-expand-points': { checked: true } };
+    for (const name of ['level', 'category', 'region']) {
+        fields[`map-${name}-filter`] = { value: '', replaceChildren() {}, add() {} };
+    }
+    context.document.getElementById = id => fields[id];
+    context.Option = class {};
+    context.updateFilteredProjectList = () => {};
+    let visible = false;
+    context.testMap.getBounds = () => ({ containsPoint: point => visible && point.lng === 109 });
+    context.testMap.getZoom = () => 11;
+    context.testMap.getViewport = points => {
+        assert.deepEqual(Array.from(points, p => p.lng), [109, 110]);
+        return { center: { lng: 109.5, lat: item.lat }, zoom: 9 };
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js/pages/heritage/heritage-filters.js'), 'utf8'), context);
+    const data = context.joinMapProjects({
+        projects: [{ ...item, levels: [item.level], region_ids: ['a', 'b', 'c'], category_id: 'art' }],
+        points: [item.lng, 109, 110].map((lng, i) => ({
+            ...point({ ...item, lng }, !i), region_ids: [i ? 'b' : 'a']
+        }))
+    });
+    context.HeritageFilters.initFilters(data, ['a', 'b', 'c'].map(id => ({ id, name: id })));
+    const region = fields['map-region-filter'];
+    const change = value => { region.value = value; region.onchange(); };
+    const category = fields['map-category-filter'];
+    category.value = 'art';
+    category.onchange();
+    change('c');
+    assert.equal(moves.length, 0);
+    change('b');
+    assert.deepEqual(moves, [{ lng: 109.5, lat: item.lat, zoom: 9 }]);
+    change('a');
+    assert.deepEqual(moves[1], { lng: item.lng, lat: item.lat, zoom: 11 });
+    visible = true;
+    change('b');
+    vm.runInContext('map = null', context);
+    change('a');
+    assert.equal(moves.length, 2);
+});
+
 test('a failed SDK load keeps the preview usable and retry waits for tiles before locating it', async () => {
     const { context, moves, status, message, retry, expand, stage, preview } = pendingBasemap();
     const projects = context.joinMapProjects({
