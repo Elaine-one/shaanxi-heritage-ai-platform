@@ -217,6 +217,20 @@ def test_day_title_does_not_promote_optional_item_over_arrival_and_lodging():
     assert "老城区晚间轻松散步" not in days[0]["display_title"]
 
 
+def test_expenses_are_summed_from_unit_prices_and_invalid_ranges_rejected():
+    from Agent.orchestration.report.simplified_report import expense_summary
+    import pytest
+
+    rows = [{"item": "车费", "quantity": 3, "low": 10, "high": 15},
+            {"item": "票", "quantity": 2, "low": 12}]
+    text = expense_summary(rows)
+    assert "30–45 元" in text and "合计 54–69 元" in text
+    with pytest.raises(ValueError):
+        expense_summary([{**rows[0], "high": 8}])
+    with pytest.raises(ValueError):
+        expense_summary([{**rows[0], "item": "票\n价"}])
+
+
 def test_prepare_priority_does_not_include_unrelated_charter_copy():
     sections = _sections()
     days = [{"day": 1, "date": "2026-12-26", "items": [{

@@ -75,7 +75,7 @@ def _finalization_instruction(*, allowed_tools, local_edit: bool | None) -> str:
     if local_edit is None:
         save_step = "先用 begin_report_task 形成目标，再按绑定范围调用 save_travel_report。"
     elif local_edit:
-        save_step = ("调用 save_travel_report 提交本次局部修改（只用新标题/edits，"
+        save_step = ("调用 save_travel_report 提交本次局部修改（新标题、edits 或预算分项 expenses，"
                      "禁止传 content，不重写未指定章节）。")
     else:
         save_step = "调用 save_travel_report 保存完整攻略。"
@@ -253,8 +253,8 @@ def _trip_facts_text(facts) -> str:
         parts.append("预算未定：正文需给出费用口径与有依据的分项参考；能查到的公开票价/交通/餐饮"
                      "参考范围先查，查不到标待核实并说明估算方法；不要虚构总价，也不要把全部价格项推给用户")
     else:
-        parts.append(f"用户预算为「{budget}」：区分用户预算与实际费用估算；有可靠证据时给出分项参考"
-                     "与总额区间并说明人数、单位和来源，证据不足时保留待核实，不编造总价")
+        parts.append(f"用户预算为「{budget}」：保留原有合计范围和人数。用 expenses 汇总有依据的分项，"
+                     "说明单位、来源和未覆盖项。缺价格时可按上限建议分配，注明是建议而非报价")
     structure = (facts or {}).get("structure") or {}
     important_implicit = structure.get("important_implicit_moves") or []
     if important_implicit:
@@ -452,7 +452,7 @@ class ReportTaskPolicy:
         if scope and formed_open:
             pending_instruction = (
                 f"已绑定上一版攻略。仅修改 {', '.join(scope)}，使用本操作 {operation['operation_id']} "
-                "调用 save_travel_report 一次提交指定的新标题或 edits，不传 content，不重写其他章节。"
+                "调用 save_travel_report 一次提交指定的新标题、edits 或预算分项 expenses，不传 content，不重写其他章节。"
                 "沿用冻结的行程事实，旧文片段仅作编辑资料。需调整行程时交回规划，不在正文中改写时间。")
         elif formed_open:
             pending_instruction += " 用 title 和 content 提交完整攻略，需改变行程事实时先回到规划对话。"

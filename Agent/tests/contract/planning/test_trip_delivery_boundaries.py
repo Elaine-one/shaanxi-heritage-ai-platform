@@ -216,7 +216,7 @@ _TEXT = """## 总览
 """
 
 
-def _service():
+def _service(**options):
     plan = _trip(_item("参观", "poi", place=_place("展馆"), start_time="09:00", duration_minutes=60))
     op = dict(operation_id="one", thread_id="t", owner_user_id="u", plan_id="p", status="open",
               source_revision_id="r", requirements_version=1, run_id="run", execution_token="token",
@@ -237,7 +237,7 @@ def _service():
     def save(**params):
         return service.save_simplified(operation_id=op["operation_id"], actor="u", thread_id="t",
             run_id="run", execution_token="token", is_cancelled=lambda: False, **params)
-    save(title="江畔", content=_TEXT)
+    save(title="江畔", content=_TEXT, **options)
     first = writes[0]
     base = SimpleNamespace(artifact_id="a", plan_id="p", thread_id="t", owner_user_id="u",
         revision_id="r", request_parameters=deepcopy(first["request_parameters"]),
@@ -273,6 +273,37 @@ def test_full_regeneration_and_title_edit_share_a_revision_without_mutating_the_
     assert save(title="江畔一日")["saved"]
     assert writes[-1]["request_parameters"] == regenerated["request_parameters"]
     assert [w["metadata"]["title"] for w in writes] == ["江畔", "再游江畔", "江畔一日"]
+
+
+def test_budget_edit_recalculates_costs_and_preserves_other_sections():
+    import json
+    from Agent.core.contracts.immutable import freeze_immutable_value, unfreeze_json
+
+    rows = [{"item": "车费", "quantity": 3, "low": 10, "high": 15},
+            {"item": "票", "quantity": 2, "low": 12}]
+    service, op, base, save, writes = _service(expenses=rows)
+    original = deepcopy(base.request_parameters)
+    base.request_parameters = freeze_immutable_value(base.request_parameters)
+    assert "合计 54–69 元" in writes[0]["content"]
+    assert original["commentary"]["budget"] == "预留交通费。"
+    op["goal"]["edit_sections"] = ["budget"]
+    op.update(assessment=None, result_artifact_id=None, reason_code=None, updated_at=op["created_at"])
+    view = service._operation_view(op, base=base)
+    assert json.loads(json.dumps(view["expenses"])) == rows
+    updated = [rows[0], dict(rows[1], low=16)]
+    save(expenses=updated)
+    assert writes[-1]["request_parameters"] == {**original, "expenses": updated}
+    assert "合计 62–77 元" in writes[-1]["content"] and "54–69" not in writes[-1]["content"]
+    assert "预留交通费" in writes[-1]["content"]
+    save(expenses=[])
+    assert "估算合计" not in writes[-1]["content"]
+    op["goal"]["edit_sections"] = ["title"]
+    save(title="江畔一日")
+    assert json.loads(json.dumps(writes[-1]["request_parameters"])) == original
+    assert "合计 54–69 元" in writes[-1]["content"]
+    with pytest.raises(HarnessRuntimeError):
+        save(title="江畔一日", expenses=updated)
+    assert len(writes) == 4 and unfreeze_json(base.request_parameters) == original
 
 
 def test_patch_keeps_unselected_sections_exact_and_old_version_immutable():

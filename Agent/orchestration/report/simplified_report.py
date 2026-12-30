@@ -171,20 +171,38 @@ class ReportSections:
 _COMMENTARY_FIELDS = ("overview", "lodging", "budget", "practical", "checklist", "uncertain")
 
 
+def expense_summary(expenses) -> str:
+    """仅在渲染时派生金额，避免局部改价后保留旧合计。"""
+    def amount(low, high):
+        return str(low) if low == high else f"{low}–{high}"
+
+    items = []
+    lower = upper = 0
+    for row in expenses:
+        label = row["item"].strip()
+        low, high, count = row["low"], row.get("high", row["low"]), row["quantity"]
+        if not label or not label.isprintable() or low > high:
+            raise ValueError("费用项目须为单行名称，单价上限不能低于下限")
+        lower += low * count
+        upper += high * count
+        items.append(f"- {label}：{amount(low, high)} 元 × {count} = {amount(low * count, high * count)} 元")
+    return "\n".join([*items, "", f"以上各项估算合计 {amount(lower, upper)} 元。"])
+
+
 def commentary_snapshot(sections: ReportSections) -> dict[str, str]:
     """保留经解析的模型输入，不从最终 HTML 反推正文或复制时间表。"""
     return {**{field: getattr(sections, field) for field in _COMMENTARY_FIELDS},
             **{f"day:{day}": note for day, note in sections.day_notes.items()}}
 
 
-def edit_commentary(source: Mapping, scope, edits, *, required_days: int) -> ReportSections:
+def edit_commentary(source: Mapping, scope, edits, *, required_days: int, expenses_changed=False) -> ReportSections:
     """精确编辑同一版本的指定章节。章节内容不重新解析成其他章节。"""
     values = dict(source)
     days = range(1, required_days + 1)
     if (set(values) != set(_COMMENTARY_FIELDS) | {f"day:{i}" for i in days}
             or not all(isinstance(v, str) for v in values.values())):
         raise ValueError("旧版缺少完整章节，不能局部修改")
-    changed = set()
+    changed = {"budget"} if expenses_changed else set()
     for edit in edits:
         key = edit.get("section")
         if key not in scope or key not in values:
@@ -2033,7 +2051,7 @@ def parse_commentary(markdown_text: str, *, required_days: int) -> ReportSection
             buckets[current[0]].extend(buffer)
 
     for line in text.splitlines():
-        heading = re.match(r"^(#{1,4})\s+(.+?)\s*$", line)
+        heading = re.match(r"^ {0,3}(#{1,4})\s+(.+?)\s*$", line)
         if heading:
             title = heading.group(2).strip()
             day_match = re.search(r"第\s*(\d+)\s*天", title)

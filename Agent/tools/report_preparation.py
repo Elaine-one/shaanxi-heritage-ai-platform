@@ -21,7 +21,7 @@ def report_task_descriptor():
     goal = ReportGoal.model_json_schema()
     return ToolDescriptor(name=REPORT_TASK_TOOL, description=(
         "用户明确要求生成或更新攻略时，先读取当前工作稿与需求快照，再声明本次报告目标。"
-        "只改标题或局部文案时传 edit_sections 列出要改的范围（如 title、overview、day:2），"
+        "只改标题、局部文案或估算分项时传 edit_sections 列出要改的范围（如 title、overview、day:2），"
         "系统沿用上一版其余章节及核心要求，局部编辑无需重填 core_requirements。首次生成、行程已变或用户要求全文重写时省略。"
         "工作稿至少有一个行程日与活动才能激活；空工作稿先按规划技能形成，报告任务内不能改稿。"
         "若已有 UI 预建操作（任务注记给出 operation_id/goal.purpose），必须沿用其 purpose；"
@@ -63,7 +63,7 @@ def simplified_report_descriptor():
     return ToolDescriptor(name=REPORT_SAVE_TOOL, description=(
         "保存本次攻略。先调用 begin_report_task 形成目标，按需核对工作稿与研究记录；"
         "资料足够时可直接保存，不强制额外工具调用。"
-        "begin 指定 edit_sections 时禁止传 content：仅指定 title 才传新标题，其余指定章节用 edits"
+        "begin 指定 edit_sections 时禁止传 content：仅指定 title 才传新标题，指定章节的文字用 edits"
         "（每项含 section 和 text；追加一段省略 find，替换则传可唯一定位的 find 原文，勿复述未修改段落）。"
         "没有指定局部修改时必须传 title 和 content；content 为完整 Markdown 攻略，包含 `## 总览`、"
         "`### 第 1 天` 到 `### 第 N 天`、`## 住宿`、`## 预算`、`## 出发前清单`、`## 出发前确认`；"
@@ -81,6 +81,15 @@ def simplified_report_descriptor():
             "operation_id": {"type": "string"},
             "title": {"type": "string", "minLength": 1, "maxLength": 120},
             "content": {"type": "string", "minLength": 1, "maxLength": 60000},
+            "expenses": {"type": "array", "maxItems": 40,
+                "description": "计入估算的完整分项，单价按元，固定价省略 high，服务端乘数量并加总。"
+                               "局部改 budget 可单独传此项替换明细，空数组清除，省略沿用。正文写依据、限额与缺口。",
+                "items": {"type": "object", "properties": {
+                    "item": {"type": "string", "minLength": 1, "maxLength": 60},
+                    "quantity": {"type": "integer", "minimum": 1, "maximum": 1000},
+                    "low": {"type": "integer", "minimum": 0, "maximum": 1000000},
+                    "high": {"type": "integer", "minimum": 0, "maximum": 1000000}},
+                    "required": ["item", "quantity", "low"], "additionalProperties": False}},
             "edits": {"type": "array", "minItems": 1, "maxItems": 24, "items": {
                 "type": "object", "properties": {
                     "section": {"type": "string", "minLength": 1},
@@ -182,14 +191,14 @@ def build_report_task_tool(resolver):
 
 def build_simplified_report_tool(resolver):
     """全文与局部更新使用同一个事实渲染与原子发布入口。"""
-    async def save(operation_id, title=None, content=None, edits=None, *, actor_user_id=None, thread_id=None,
+    async def save(operation_id, title=None, content=None, edits=None, expenses=None, *, actor_user_id=None, thread_id=None,
                    run_id=None, execution_context=None, is_cancelled=None):
         service, token = _trusted(resolver, actor_user_id, thread_id, run_id,
                                   execution_context, is_cancelled)
         result = service.save_simplified(
             operation_id=operation_id, actor=actor_user_id, thread_id=thread_id,
             run_id=run_id, execution_token=token, title=title, content=content,
-            edits=unfreeze_json(edits),
+            edits=unfreeze_json(edits), expenses=unfreeze_json(expenses),
             is_cancelled=is_cancelled,
             working_receipts=(execution_context or {}).get("_working_receipts"),
             # 归档键用户名段（请求时快照，缺省时归档退化为仅用户ID）。
@@ -202,9 +211,9 @@ def build_simplified_report_tool(resolver):
                                      "fact_provenance", "trip_facts"}}
         return result
 
-    async def reconcile(operation_id, title=None, content=None, edits=None, *, actor_user_id=None, thread_id=None,
+    async def reconcile(operation_id, title=None, content=None, edits=None, expenses=None, *, actor_user_id=None, thread_id=None,
                         run_id=None, execution_context=None, is_cancelled=None):
-        result = await save(operation_id, title, content, edits,
+        result = await save(operation_id, title, content, edits, expenses,
                             actor_user_id=actor_user_id, thread_id=thread_id,
                             run_id=run_id, execution_context=execution_context,
                             is_cancelled=is_cancelled)

@@ -1,6 +1,7 @@
 """简化融合版报告交付命令；表达由主 Agent 写，保存仍走现有 ReportOperation。"""
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 import logging
@@ -8,6 +9,7 @@ import re
 from typing import Mapping
 
 from Agent.core.contracts import ErrorCode, EventType
+from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.workspace_assessment import (
     assess_workspace, report_workspace_facts,
@@ -26,6 +28,7 @@ from Agent.orchestration.report.professional_report import (
 )
 from Agent.orchestration.report.simplified_report import (
     commentary_snapshot,
+    expense_summary,
     edit_commentary,
     assess_report as assess_simplified_report,
     build_report_days as build_simplified_days,
@@ -159,6 +162,8 @@ class ReportDeliveryService:
             view["edit_sections"] = {
                 key: {"text": source[key][:limit], "truncated": len(source[key]) > limit}
                 for key in scope if key != "title"}
+            if "budget" in scope:
+                view["expenses"] = unfreeze_json(base.request_parameters.get("expenses", []))
             view["title"] = base.metadata.get("title")
         return view
 
@@ -442,7 +447,7 @@ class ReportDeliveryService:
             return []
 
     def save_simplified(self, *, operation_id, actor, thread_id, run_id, execution_token,
-                        title=None, content=None, edits=None, is_cancelled, working_receipts=None,
+                        title=None, content=None, edits=None, expenses=None, is_cancelled, working_receipts=None,
                         actor_display_name=None):
         """合并局部修改或解析完整解说，服务端渲染事实并走现有 publish。
 
@@ -487,9 +492,15 @@ class ReportDeliveryService:
                 raise _error(ErrorCode.VALIDATION_ERROR, "局部修改不得传全文，只有指定 title 时才需传新标题")
             style = base.metadata.get("style") or style
             cutoff = base.metadata.get("frozen_research_cutoff") or cutoff
+            previous = unfreeze_json(base.request_parameters.get("expenses", []))
+            if expenses is not None and "budget" not in goal.edit_sections:
+                raise _error(ErrorCode.VALIDATION_ERROR, "仅修改预算章节时可替换费用明细")
+            if expenses is None:
+                expenses = previous
             try:
                 sections = edit_commentary(base.request_parameters["commentary"], goal.edit_sections,
-                                           edits or (), required_days=len(plan.days))
+                                           edits or (), required_days=len(plan.days),
+                                           expenses_changed=expenses != previous)
             except ValueError as exc:
                 raise _error(ErrorCode.VALIDATION_ERROR, str(exc),
                              details={"kind": "report_edit_conflict"}) from None
@@ -504,6 +515,14 @@ class ReportDeliveryService:
                                  "`## 出发前清单`、`## 出发前确认` 的章节结构补齐后重试。"}) from None
         if not isinstance(title, str) or not title.strip():
             raise _error(ErrorCode.VALIDATION_ERROR, "报告标题不能为空")
+        parameters = {"commentary": commentary_snapshot(sections)}
+        if expenses:
+            try:
+                summary = expense_summary(expenses)
+            except ValueError as exc:
+                raise _error(ErrorCode.VALIDATION_ERROR, str(exc)) from None
+            parameters["expenses"] = expenses
+            sections = replace(sections, budget=(summary + "\n\n" + sections.budget).rstrip())
         clean_title = _clean_report_title(title)
         research = self._research_records(thread_id, actor, plan_payload=plan_payload,
                                           cutoff=cutoff)
@@ -561,7 +580,7 @@ class ReportDeliveryService:
         result = self.operations.publish(
             operation_id=operation_id, actor=actor, run_id=run_id,
             execution_token=execution_token, content=html,
-            request_parameters={"commentary": commentary_snapshot(sections)},
+            request_parameters=parameters,
             actor_display_name=actor_display_name,
             metadata={"title": clean_title,
                       "style": style,
