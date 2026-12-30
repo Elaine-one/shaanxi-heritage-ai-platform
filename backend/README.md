@@ -4,20 +4,26 @@ Django 和 Django REST Framework 为访客网站与管理后台提供业务接�
 
 ## 业务数据关系
 
-非遗项目连接分类、地区和用户收藏。论坛围绕帖子与评论组织互动，创作中心则按作品管理发布和审核状态。打开详情与记录浏览分为两次请求，重复获取详情不会自动增加浏览量。
+非遗项目可以同名。收藏、浏览历史和用户创作通过项目主键关联，名录级别、批次和申报信息由认定记录描述。读取项目详情和记录登录用户的浏览历史是两次请求，同一用户再次浏览同一项目时更新访问时间。
 
 ![核心业务数据库实体关系图](../docs/assets/diagrams/data/business-entities.svg)
+
+图中展示用户与内容的主要关系。项目与认定、人物、场所及图片的关联见[业务目录与数据关系](../docs/data-design.md)。
 
 ## 接口分组
 
 | 路径 | 功能 |
 | --- | --- |
-| `/api/` | 名录、地图配置、资讯、政策与个人数据 |
+| `/api/items/`、`/api/map/config/` | 名录、首页推荐、文化分布点与地图配置 |
+| `/api/news/`、`/api/policies/` | 资讯与政策 |
+| `/api/favorites/`、`/api/history/` | 项目收藏与浏览历史 |
 | `/api/auth/` | 注册、登录、退出、验证码与密码重置 |
 | `/api/profile/` | 查看与编辑个人资料、更换或清除头像 |
 | `/api/forum/` | 帖子、评论与社区互动 |
+| `/api/creations/` | 作品发布、编辑和浏览 |
 | `/api/admin/` | 内容维护、社区治理、账号管理与操作记录 |
 | `/api/agent-auth/` | 校验规划会话身份、提供用户收藏 |
+| `/api/media/auth/` | 供 Nginx 检查媒体访问权限，仅返回判定结果 |
 | `/health` | 检查服务是否响应 |
 
 接口使用 Django 会话认证，各视图分别检查权限。登录后的写请求还需携带 CSRF 令牌。管理端通过禁用和启用账号控制访问，保留原有内容及审核状态。
@@ -41,7 +47,7 @@ backend/
 └── tests/            # 业务接口测试
 ```
 
-用户上传与目录资源分区存放在 `media/`。项目、认定及相关实体的查询约定见[业务目录与数据关系](../docs/data-design.md)。`admin_static/` 由管理后台构建生成。
+用户上传与目录资源分区存放在 `media/`。`admin_static/` 由管理后台构建生成。
 
 ## 本地开发
 
@@ -69,16 +75,38 @@ cp -n .env.example .env
 
   `CANONICAL_AGENT_SERVICE_URL`
 
-先确认目标是已创建的开发数据库。在 `backend/` 下检查并应用迁移，然后启动服务。
+先确认目标是已创建的开发数据库。在 `backend/` 下检查配置和待执行的迁移。
 
 ```bash
 uv run --locked python manage.py check
 uv run --locked python manage.py migrate --plan
+```
+
+若待执行迁移包含 [0021_catalog](heritage_api/migrations/0021_catalog.py)，请先检查旧库。项目、资讯、政策任一表已有记录时，这项迁移会中止。请保留旧库和媒体备份，在独立新库核对数据转换和关联关系。不要清空旧表或跳过迁移检查。
+
+确认目标为新库或已完成目录迁移的开发库后，执行以下命令。
+
+```bash
 uv run --locked python manage.py migrate
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-通过 [健康检查](http://127.0.0.1:8000/health) 确认服务响应。迁移只负责建立表结构；项目资料需通过管理后台或自行准备的数据导入。
+通过[健康检查](http://127.0.0.1:8000/health)确认服务响应。新库不含演示数据。如有授权业务包，请先完成[目录导入与恢复](../docs/data-design.md#目录导入与恢复)中的导入步骤，再在后台编辑。后台修订会影响后续整包导入。
+
+## 管理账号
+
+在已完成迁移的新环境中，若尚无管理员，可用 Django 交互命令创建首个超级用户。请先核对目标数据库，以下两种方式任选其一。
+
+- 独立开发时在 `backend/` 下执行 `uv run --locked python manage.py createsuperuser`。
+- 使用 Compose 开发环境时，在仓库根目录对已运行的后端执行以下命令。
+
+```bash
+docker compose --project-directory . \
+  -f docker/compose.yaml -f docker/compose.dev.yaml \
+  exec backend python manage.py createsuperuser
+```
+
+按提示输入凭据后，通过已构建或由 Vite 提供的 `/vue-admin/` 登录。日常维护可由超级用户在用户详情中为其他账号选择「设为管理员」（`is_staff`）。
 
 ## 测试
 
@@ -92,7 +120,7 @@ DJANGO_SECRET_KEY=ci-test-secret-key \
   --settings=heritage_project.test_settings
 ```
 
-测试目录涵盖管理权限、内容展示、用户创作、会话校验及代理行为。调试单个场景时，可将测试标签替换为 `tests.test_agent_auth_verify` 等模块路径。
+调试单个场景时，可将命令中的 `tests` 替换为模块路径。目录筛选与媒体访问见 `tests.test_catalog_contract`，后台修订与首页推荐见 `tests.test_catalog_admin`，目录备份与恢复见 `tests.test_catalog_backup`，跨服务身份校验见 `tests.test_agent_auth_verify`。
 
 ### 跨服务测试
 
