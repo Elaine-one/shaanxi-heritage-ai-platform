@@ -10,7 +10,10 @@ tool, not fused into this retrieval. Errors propagate to the Harness boundary.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
+from collections import Counter
+from dataclasses import replace
 
 from Agent.knowledge.capability import (
     PRODUCTION_EMBEDDING_MARKER,
@@ -18,6 +21,12 @@ from Agent.knowledge.capability import (
 )
 from Agent.knowledge.indexes.embeddings import EmbeddingProvider
 from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, SubjectAnalysis, SubjectMatch
+from Agent.knowledge.retrieval.lexical import (
+    needs_context, primary_subject_fragments, subject_fragments, subject_terms, terms,
+)
+from Agent.knowledge.retrieval.policy import (
+    headings, locate_provisions, provision_candidates, requested_articles,
+)
 from Agent.knowledge.protocols import (
     EvidenceStatus,
     KnowledgeEvidence,
@@ -26,12 +35,15 @@ from Agent.knowledge.protocols import (
     RetrievalResult,
 )
 from Agent.knowledge.indexes.vector_index import ChunkHit, VectorKnowledgeIndex
-from typing import Sequence
+
 
 __all__ = ["DEFAULT_ALLOWED_SCOPES", "CorpusKnowledgeRetriever"]
 
 #: 默认可见 scope；语料未标注 scope 时同样不可见（fail-closed）。
 DEFAULT_ALLOWED_SCOPES: frozenset[str] = frozenset({"public"})
+
+# 字段名本身不证明实体存在；例如两段资料都含“申报地”不能证明它们属于同个项目。
+_FIELD_TERMS = terms("申报地区 申报单位 保护单位 名录编号 个人编号 认定批次 代表性传承人")
 
 
 class CorpusKnowledgeRetriever:
@@ -75,544 +87,196 @@ class CorpusKnowledgeRetriever:
 
     @property
     def _catalog_is_governed(self) -> bool:
-        """是否注入了实体目录条目；空目录使用通用检索语义。"""
-        return bool(getattr(self._catalog, "_entries", None))
+        return bool(self._catalog.entries)
 
-    # ── 实体目录与主体分析 ──────────────────────────────────────────────
-
-    @staticmethod
-    def _raw_subject_relevant(surface: str, *, query: str, has_projects: bool) -> bool:
-        """判断原始主体是否值得做覆盖判定/缺失反馈。
-
-        - 3–10 字、非问句谓词片段：正常主体；
-        - 2 字片段只在多主体并列查询（“茯茶和泡馍”）中提升，避免把
-          区域/类别泛化碎片误报为缺失项目。
-        """
-        text = str(surface or "").strip()
-        if not 2 <= len(text) <= 10:
-            return False
-        if re.search(
-            r"(?:有哪些|怎么样|为什么|多少|几种|一人|能|会|去哪|哪里|怎么|表演者|传承人|代表)",
-            text,
-        ):
-            return False
-        if text.endswith((
-            "关系", "区别", "特点", "渊源", "作用", "意义", "影响",
-            "工艺", "材料", "环节", "流程", "步骤", "方法", "地位",
-            "价值", "特色", "图案", "故事", "表演", "历史",
-        )):
-            return False
-        if re.search(
-            r"(?:操纵|裁剪|雕刻|绘制|表演|演奏|讲述|形成|出现|看到|采用|使用)",
-            text,
-        ):
-            return False
-        if len(text) >= 3:
-            return True
-        if not has_projects:
-            return False
-        return any(
-            f"{text}{coordinator}" in query or f"{coordinator}{text}" in query
-            for coordinator in "和与及跟同、"
-        )
-
-    def _subject_analysis(self, query: str) -> SubjectAnalysis | None:
-        if self._catalog is None:
-            return None
+    def _subject_analysis(self, query: str) -> SubjectAnalysis:
         context, current = self._catalog.split_context(query)
         analysis = self._catalog.analyze(current)
-        if not analysis.subjects and context:
-            # knowledge_answer 会把上一轮问题拼在前面；当前句只有指代时，
-            # 用上一轮的主体做检索，但不把上一轮正文当证据。
-            prior = self._catalog.analyze(context)
-            if prior.subjects:
-                analysis = SubjectAnalysis(
-                    subjects=tuple(
-                        SubjectMatch(
-                            surface=item.surface, name=item.name, kind=item.kind,
-                            origin="context", entity_id=item.entity_id,
-                            members=item.members, candidates=item.candidates,
-                            from_alias=item.from_alias, alias_surface=item.alias_surface,
-                        ) for item in prior.subjects
-                    ),
-                    rewritten_query=analysis.rewritten_query,
-                    mention_intent=analysis.mention_intent,
-                    generic=False,
-                    region_terms=analysis.region_terms,
-                )
+        # 明确新主体通常切换话题；指代词和新主体并列时保留比较双方。
+        comparison = any(
+            pronoun + join in current or join + pronoun in current
+            for pronoun in ("它", "他", "她", "前者", "后者")
+            for join in ("和", "跟", "与")
+        )
+        if not context or ((analysis.subjects or analysis.hints) and not comparison):
+            return analysis
+        selector = current
+        for previous in reversed(context.splitlines()):
+            prior = self._catalog.analyze(previous, origin="context")
+            if not prior.subjects:
+                if prior.hints or not needs_context(previous):
+                    break
+                if "前者" not in selector and "后者" not in selector:
+                    selector = previous
+                continue
+            subjects = prior.subjects
+            if len(subjects) == 2 and subjects[0].kind == subjects[1].kind and "它们" not in current:
+                if "前者" in selector and "后者" not in selector:
+                    subjects = subjects[:1]
+                elif "后者" in selector and "前者" not in selector:
+                    subjects = subjects[1:]
+            keys = {(s.kind, s.name) for s in analysis.subjects}
+            subjects = tuple(s for s in subjects if (s.kind, s.name) not in keys)
+            return replace(analysis, subjects=subjects + analysis.subjects, generic=False)
         return analysis
 
-    # ── 主体覆盖率与证据选择 ────────────────────────────────────────────
-
-    @staticmethod
-    def _entry_ids_for_concept(catalog: EntityCatalog | None,
-                               subject: SubjectMatch) -> tuple[str, ...]:
-        ids: list[str] = list(subject.members or ())
-        if catalog is not None:
-            by_name = {
-                entry.name: entry.entity_id
-                for entry in getattr(catalog, "_entries", {}).values()
-                if entry.kind == "project"
-            }
-            for name in subject.candidates:
-                entity_id = by_name.get(name)
-                if entity_id and entity_id not in ids:
-                    ids.append(entity_id)
-        return tuple(ids)
-
-    @staticmethod
-    def _subject_tokens(subject: SubjectMatch) -> tuple[str, ...]:
-        tokens: list[str] = []
-        suffixes = ("技法", "技艺", "工艺", "技术", "制作", "烧制")
-        for value in (subject.name, subject.surface):
-            value = str(value or "").strip()
-            if not value:
-                continue
-            if value not in tokens:
-                tokens.append(value)
-            for suffix in suffixes:
-                if value.endswith(suffix) and len(value) > len(suffix) + 1:
-                    trimmed = value[:-len(suffix)]
-                    if trimmed not in tokens:
-                        tokens.append(trimmed)
-                    break
-        return tuple(tokens)
-
-    @staticmethod
-    def _title_and_text(hit: ChunkHit) -> tuple[str, str]:
-        metadata = hit.chunk.metadata
-        return str(metadata.get("title") or ""), str(hit.chunk.content or "")
-
-    @staticmethod
-    def _documents_covering(
-        hits: list[ChunkHit],
-        tokens: tuple[str, ...],
-        *,
-        title_only: bool = False,
-    ) -> set[str]:
-        """返回标题（或正文）覆盖任一主体词面的文档 id 集合。"""
-        from Agent.knowledge.retrieval.lexical import _fragment_covered
-
-        docs: set[str] = set()
-        for hit in hits:
-            title, content = CorpusKnowledgeRetriever._title_and_text(hit)
-            haystack = title if title_only else f"{title} {content}"
-            if any(_fragment_covered(token, haystack) for token in tokens):
-                docs.add(hit.chunk.doc_id)
+    def _project_group(self, project_ids: set[str], doc_ids: set[str],
+                       *, related: bool = True) -> set[str]:
+        """取快照明确关联的报道。报道不计作项目本身。"""
+        docs = set(doc_ids)
+        if related:
+            for key in project_ids:
+                docs.update(self._catalog.entry(key).related_docs)
         return docs
 
-    @staticmethod
-    def _documents_binding(hits: list[ChunkHit], entity_ids: tuple[str, ...]) -> set[str]:
-        ids = set(entity_ids)
-        return {
-            hit.chunk.doc_id
-            for hit in hits
-            if str(hit.chunk.metadata.get("heritage_id") or "") in ids
-        }
-
-    @staticmethod
-    def _strong_raw_mention(query: str, surface: str) -> bool:
-        """原始主体正文提及是否可作为证据。
-
-        “九连环制作技艺”被泛化词切分成“九连环”时，语料里的“九连环”
-        只是别的项目正文中的一个词，不能当作该项目主体证据；而完整查询
-        “安塞腰鼓 历史”在正文中出现“安塞腰鼓”则可以。
-        """
-        text = str(query or "")
-        needle = str(surface or "").strip()
-        if not needle:
-            return False
-        position = text.find(needle)
-        if position < 0:
-            return True
-        following = text[position + len(needle):]
-        if not following:
-            return True
-        # 查询中主体后立即接中文（没有空格/标点）时，只有后面不是泛化
-        # 词面才视为完整主体；否则可能是被停用词截断的长名称碎片。
-        if following[0].isspace() or following[0] in "，。！？、,.!?：:；;（）()[]【】":
-            return True
-        from Agent.knowledge.retrieval.lexical import _QUERY_STOPWORDS
-        return not any(following.startswith(word) for word in _QUERY_STOPWORDS)
-
-    def _subject_coverage(
-        self,
-        subject: SubjectMatch,
-        hits: list[ChunkHit],
-        query: str,
-        *,
-        has_projects: bool,
-    ) -> dict[str, set[str] | bool]:
-        """计算单个主体的 binding/title/mention 覆盖与是否可作证据。"""
-        tokens = self._subject_tokens(subject)
-        entity_ids = (
-            self._entry_ids_for_concept(self._catalog, subject)
-            if subject.kind == "concept"
-            else ((subject.entity_id,) if subject.entity_id else ())
-        )
-        binding = self._documents_binding(hits, entity_ids)
-        title = self._documents_covering(hits, tokens, title_only=True)
-        mention = self._documents_covering(hits, tokens)
-        if subject.kind == "project":
-            evidence_docs = binding | title
-            missing = not evidence_docs and not mention
-        elif subject.kind == "concept":
-            evidence_docs = binding | title
-            missing = False
-        else:
-            relevant = self._raw_subject_relevant(
-                subject.surface, query=query, has_projects=has_projects,
-            )
-            if has_projects:
-                # 已有明确项目主体时，其他原始片段是项目属性/子话题
-                # （如“推皮走刀技法”“曲式结构”）；正文提及只抑制缺失，
-                # 不把它们当成新的证据项目，避免跨项目误召回。
-                evidence_docs = title
-                missing = relevant and not (binding | title | mention)
-            else:
-                mention_is_evidence = (
-                    relevant and self._strong_raw_mention(query, subject.surface)
-                )
-                evidence_docs = title | (mention if mention_is_evidence else set())
-                missing = relevant and not (binding | title | mention)
-        return {
-            "binding": binding,
-            "title": title,
-            "mention": mention,
-            "evidence_docs": evidence_docs,
-            "missing": missing,
-        }
-
-    async def _collect_candidates(self, query: str, top_k: int,
-                                  *, vector: Sequence[float] | None = None) -> tuple[list[ChunkHit], list[ChunkHit]]:
+    async def _candidates(self, query, top_k, project_ids, doc_ids):
         candidate_count = min(128, max(24, top_k * 12))
-        if vector is None:
-            vector = await self._embedding.embed_query(query)
+        vector = await self._embedding.embed_query(query)
         dense, lexical = await asyncio.gather(
             self._index.query(vector, top_k=candidate_count, allowed_scopes=self._allowed_scopes),
             self._index.lexical_query(query, top_k=candidate_count, allowed_scopes=self._allowed_scopes),
         )
-        def visible(hit):
-            metadata = hit.chunk.metadata
+
+        def visible(chunk):
+            metadata = chunk.metadata
             return (metadata.get("scope") in self._allowed_scopes
                     and (metadata.get("heritage_id") is None or isinstance(metadata["heritage_id"], str))
                     and (metadata.get("title") is None or isinstance(metadata["title"], str)))
-        return [hit for hit in dense if visible(hit)], [hit for hit in lexical if visible(hit)]
 
-    def _fuse_candidates(
-        self,
-        dense: list[ChunkHit],
-        lexical: list[ChunkHit],
-        top_k: int,
-        *,
-        allowed_doc_ids: set[str] | None = None,
-        relax_threshold: bool = False,
-        query: str = "",
-    ) -> list[ChunkHit]:
-        if allowed_doc_ids is not None:
-            dense = [hit for hit in dense if hit.chunk.doc_id in allowed_doc_ids]
-            lexical = [hit for hit in lexical if hit.chunk.doc_id in allowed_doc_ids]
-        semantic_scores = {hit.chunk.chunk_id: hit.score for hit in dense}
-        lexical_scores = {hit.chunk.chunk_id: hit.score for hit in lexical}
-        ranks, chunks = {}, {}
-        for weight, hits in ((1, dense), (2, lexical)):
+        dense = [hit for hit in dense if visible(hit.chunk)]
+        lexical = [hit for hit in lexical if visible(hit.chunk)]
+        # 目录等值查找独立于两路全库排名；只接受当前作用域内实际存在的分块。
+        lookup = getattr(self._index, "bound_chunks", None)
+        extra = []
+        if lookup and (project_ids or doc_ids):
+            chunks = await lookup(project_ids, doc_ids, allowed_scopes=self._allowed_scopes)
+            extra = [chunk for chunk in chunks if visible(chunk)]
+        return dense, lexical, extra
+
+    @staticmethod
+    def _descriptive_match(text: str, focus: frozenset[str], primary: tuple[str, ...]) -> bool:
+        """没有目录归属时要求正文交叉印证，孤立地域、类别及连续的局部近名不够。"""
+        # 同一列举在口语里常省略顿号。只合并列举分隔符，不跨句构造新词。
+        text = text.replace("、", "")
+        overlap = focus & terms(text)
+        if len(overlap) < 2:
+            return False
+        for phrase in primary:
+            if phrase in text:
+                return True
+            if overlap <= terms(phrase):
+                # 所有重合仅来自一个疑似名字的连续子串，保留完整词面门槛。
+                offsets = [i for i in range(len(phrase) - 1) if phrase[i:i + 2] in overlap]
+                if offsets and offsets[-1] - offsets[0] + 1 == len(offsets):
+                    return False
+        return True
+
+    @staticmethod
+    def _detail(query, analysis):
+        for item in analysis.subjects:
+            query = query.replace(item.name, " ").replace(item.surface, " ")
+        return query
+
+    def _rank(self, query, analysis, candidates, project_ids, doc_ids, reference_docs):
+        dense, lexical, extra = candidates
+        chunks = {c.chunk_id: c for c in extra}
+        ranks = Counter()
+        for hits in (dense, lexical):
             for rank, hit in enumerate(hits, 1):
                 key = hit.chunk.chunk_id
                 chunks[key] = hit.chunk
-                ranks[key] = ranks.get(key, 0) + weight / (60 + rank)
-        eligible = [ChunkHit(chunks[key], score) for key, score in ranks.items()
-                    if relax_threshold
-                    or semantic_scores.get(key, 0) >= self._min_semantic_score
-                    or lexical_scores.get(key, 0) >= self._min_lexical_score]
-        # 一个项目含正文、人物、名录和机构等多个文档。先沿用证据门槛，
-        # 再按提问对象排序，避免相同项目名前缀使人物简历挤掉内容章节。
-        if query:
-            eligible = [ChunkHit(hit.chunk, self._catalog_score(hit, query)) for hit in eligible]
-        eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-        selected, deferred, counts, seen = [], [], {}, set()
-        for hit in eligible:
-            if hit.chunk.content in seen:
+                ranks[key] += 1 / (60 + rank)
+        semantic = {h.chunk.chunk_id: h.score for h in dense}
+        lexical_scores = {h.chunk.chunk_id: h.score for h in lexical}
+        # 属性词和正文匹配单独计分，避免标题中反复出现的项目名淹没问题本身。
+        detail = self._detail(query, analysis)
+        wanted = terms(detail)
+        primary = primary_subject_fragments(query)
+        focus = subject_terms(query) - terms(" ".join(analysis.region_terms)) - _FIELD_TERMS
+        primary = tuple(p for p in primary if terms(p) & focus)
+        # 弱词面不参与名称改写或目录补召回。只允许原始向量首位独立支持的
+        # 项目作为相关线索；带认定字段的精确反查仍须先确认完整主体。
+        hint_ids = {s.entity_id for s in analysis.hints if s.kind == "project"}
+        suggested = dense[0].chunk.metadata.get("heritage_id") if dense else None
+        allow_hint = suggested in hint_ids and not (terms(query) & _FIELD_TERMS)
+        qualified, supporting = [], []
+        for key, chunk in chunks.items():
+            project = chunk.metadata.get("heritage_id")
+            doc = chunk.doc_id
+            dense_ok = semantic.get(key, 0) >= self._min_semantic_score
+            lexical_ok = lexical_scores.get(key, 0) >= self._min_lexical_score
+            if project_ids or doc_ids:
+                if project not in project_ids and doc not in doc_ids:
+                    # 新闻中的人物、机构提及可用于补充事实，不可据此认定其项目关系。
+                    if not (doc.startswith("news-") and dense_ok and lexical_ok
+                            and any(s.name in chunk.content for s in analysis.subjects)
+                            and self._descriptive_match(chunk.content, subject_terms(detail), ())):
+                        continue
+                bound = project in project_ids or doc in reference_docs
+                if not (dense_ok or lexical_ok or (bound and chunk.metadata.get("catalog_digest"))):
+                    continue
+            elif primary and self._catalog_is_governed:
+                text = chunk.content + " " + str(chunk.metadata.get("title", ""))
+                literal = any(s in text for s in primary)
+                hint = allow_hint and dense_ok and project == suggested
+                if not (literal or hint or self._descriptive_match(text, focus, primary)):
+                    continue
+                if not (dense_ok or lexical_ok):
+                    if project and self._descriptive_match(text, focus, primary):
+                        supporting.append(chunk)
+                    continue
+            elif not (dense_ok or lexical_ok) or (primary and key not in lexical_scores):
                 continue
-            seen.add(hit.chunk.content)
-            doc = hit.chunk.doc_id
-            counts[doc] = counts.get(doc, 0) + 1
-            (selected if counts[doc] <= 2 else deferred).append(hit)
-        return sorted((selected[:top_k] + deferred[:max(0, top_k - len(selected))]),
-                      key=lambda hit: (-hit.score, hit.chunk.chunk_id))
+            qualified.append(chunk)
+        # 描述性提问可能只有一个正文词组相同。两篇不同文档的向量首位
+        # 都指向同一项目时，允许最相关段落作线索，不据此绑定目录身份。
+        if (not qualified and not project_ids and not doc_ids and not analysis.hints and not lexical
+                and self._catalog_is_governed and len(dense) >= 2 and suggested
+                and dense[0].score >= self._min_semantic_score
+                and dense[1].chunk.metadata.get("heritage_id") == suggested
+                and dense[0].chunk.doc_id != dense[1].chunk.doc_id
+                and focus & terms(dense[0].chunk.content)):
+            qualified.append(dense[0].chunk)
+        # 只有独立通过准入的项目才能补入同一项目、正文另有交叉印证的候选。
+        admitted = {c.metadata.get("heritage_id") for c in qualified}
+        qualified.extend(c for c in supporting if c.metadata.get("heritage_id") in admitted)
+        return self._rerank(qualified, ranks, semantic, wanted, detail, reference_docs)
+
+    def _rerank(self, qualified, ranks, semantic, wanted, detail, reference_docs):
+        matches = {c.chunk_id: wanted & terms(c.content.replace("、", "")) for c in qualified}
+        freq = Counter(word for words in matches.values() for word in words)
+        weights = {word: math.log1p(len(matches) / count) for word, count in freq.items()}
+        # 问题里只有极少属性词能在候选中找到时，不把偶然重合归一化成满分。
+        total = sum(weights.values()) + len(wanted - weights.keys()) or 1
+        ranked = []
+        for chunk in qualified:
+            key = chunk.chunk_id
+            coverage = sum(weights[t] for t in sorted(matches[key])) / total
+            score = ranks[key] + coverage / 20
+            score += max(0, semantic.get(key, 0) - self._min_semantic_score) / 5
+            if chunk.doc_id in reference_docs:
+                score += 0.06
+            score += self._document_weight(chunk, detail)
+            ranked.append(ChunkHit(chunk, score))
+        return sorted(ranked, key=lambda hit: (-hit.score, hit.chunk.chunk_id))
 
     @staticmethod
-    def _catalog_score(hit: ChunkHit, query: str) -> float:
-        metadata = hit.chunk.metadata
-        if not metadata.get("catalog_digest"):
-            return hit.score
-        title = str(metadata.get("title") or "")
-        if title and query.strip("《》？? ") == title:
-            return hit.score + 0.06
-        project = metadata.get("heritage_id")
-        if not project:
-            return hit.score
-        part = hit.chunk.doc_id.removeprefix(project)
-        person = title.partition(" · ")[2]
-        if part.startswith("-p") and person and person in query:
-            return hit.score + 0.05
-        if any(word in query for word in ("编号", "批次", "名录", "哪一批", "申报", "认定")):
-            return hit.score + (0.03 if part == "-lists" else 0)
-        if any(word in query for word in ("机构", "保护单位", "保护中心")):
-            return hit.score + (0.03 if part == "-orgs" else 0)
-        if any(word in query for word in ("传承人", "艺人", "师承")):
-            return hit.score
-        if part and not part.startswith("-s"):
-            return hit.score * 0.6
-        return hit.score
-
-    async def _rank_subject(self, subject: SubjectMatch, top_k: int) -> list[ChunkHit]:
-        """按目录主体名取候选，只保留绑定到该主体或标题覆盖该主体的文档。"""
-        name = str(subject.name or subject.surface or "").strip()
-        if not name:
-            return []
-        dense, lexical = await self._collect_candidates(name, max(4, top_k * 2))
-        all_hits = self._merge_dense_lexical(dense, lexical)
-        entity_ids = {subject.entity_id} if subject.entity_id else set()
-        selected: list[ChunkHit] = []
-        for hit in all_hits:
-            metadata = hit.chunk.metadata
-            title = str(metadata.get("title") or "")
-            if metadata.get("heritage_id") in entity_ids:
-                selected.append(hit)
-                continue
-            from Agent.knowledge.retrieval.lexical import _fragment_covered
-            if any(_fragment_covered(token, title) for token in self._subject_tokens(subject)):
-                selected.append(hit)
-        selected.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-        return selected[:max(2, top_k)]
-
-    async def _rank(self, query, vector, top_k):
-        """通用检索：保留主体门，供无明确主体查询使用。"""
-        dense, lexical = await self._collect_candidates(query, top_k, vector=vector)
-        # 查询含 3 字以上中文主体名时，只接受覆盖完整主体名的文档：
-        # 语料没有任何文档覆盖主体名 → 语义近邻只是同类别/同地区的别的项目
-        # （例如查“陕北说书”却返回“洛南静板书/秦腔”），按 no_match 处理；
-        # 有覆盖主体名的文档时，也不把 dense-only 的其他项目混进证据。
-        from Agent.knowledge.retrieval.lexical import primary_subject_fragments
-        if primary_subject_fragments(query):
-            if not lexical:
-                return []
-            allowed_docs = {hit.chunk.doc_id for hit in lexical}
-            dense = [hit for hit in dense if hit.chunk.doc_id in allowed_docs]
-        return self._fuse_candidates(dense, lexical, top_k, query=query)
-
-    async def _retrieve_subjects(self, query: str, analysis: SubjectAnalysis,
-                                 top_k: int) -> RetrievalResult:
-        # 上下文追问的当前句可能只有“它/这个”，目录主体来自上一轮；
-        # 检索词需要补回上下文主体名，否则当前句没有可检索的项目词面。
-        context_names = [
-            item.name for item in analysis.subjects
-            if item.origin == "context" and item.name
-        ]
-        search_query = query
-        if context_names:
-            search_query = query + "\n" + " ".join(dict.fromkeys(context_names))
-        all_projects = [
-            item for item in analysis.subjects
-            if item.kind == "project" and item.entity_id
-        ]
-        concepts = [
-            item for item in analysis.subjects
-            if item.kind == "concept" and (item.candidates or item.members)
-        ]
-        has_projects = bool(all_projects)
-        raw_subjects = [
-            item for item in analysis.subjects
-            if item.kind == "raw"
-            and self._raw_subject_relevant(item.surface, query=query, has_projects=has_projects)
-        ]
-
-        # 概念/歧义组只有在没有其他更具体绑定主体，或具体主体都是其成员时
-        # 才激活；否则它只是上下文提及，不抢具体项目的证据。
-        active_concepts: list[SubjectMatch] = []
-        for concept in concepts:
-            member_ids = set(self._entry_ids_for_concept(self._catalog, concept))
-            unrelated = [
-                item for item in all_projects
-                if item.entity_id and item.entity_id not in member_ids
-            ]
-            if not unrelated:
-                active_concepts.append(concept)
-
-        # 有活跃歧义概念时，优先返回候选项目证据并给出确认反馈。
-        if active_concepts:
-            candidate_names: list[str] = []
-            candidate_ids: list[str] = []
-            for concept in active_concepts:
-                for name in concept.candidates:
-                    if name not in candidate_names:
-                        candidate_names.append(name)
-                for entity_id in self._entry_ids_for_concept(self._catalog, concept):
-                    if entity_id not in candidate_ids:
-                        candidate_ids.append(entity_id)
-            dense, lexical = await self._collect_candidates(search_query, top_k)
-            candidates = self._merge_dense_lexical(dense, lexical)
-            # 歧义组的每个候选都单独找一次，避免原查询只命中其中一个候选时
-            # 另一个候选完全无法进入证据集。
-            candidate_hit_ids = {hit.chunk.chunk_id for hit in candidates}
-            for name in candidate_names:
-                extra = await self._rank_subject(
-                    SubjectMatch(surface=name, name=name, kind="project"),
-                    max(2, top_k // 2),
-                )
-                for hit in extra:
-                    if hit.chunk.chunk_id not in candidate_hit_ids:
-                        candidates.append(hit)
-                        candidate_hit_ids.add(hit.chunk.chunk_id)
-            evidence_docs = self._documents_binding(candidates, tuple(candidate_ids))
-            for name in candidate_names:
-                lookup = SubjectMatch(surface=name, name=name, kind="project")
-                evidence_docs |= self._documents_covering(
-                    candidates, self._subject_tokens(lookup), title_only=True,
-                )
-            eligible = [
-                hit for hit in candidates
-                if hit.chunk.doc_id in evidence_docs
-            ]
-            eligible.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-            hits = self._one_chunk_per_project(eligible, top_k)
-            if not hits:
-                return RetrievalResult(
-                    evidence=(), status=EvidenceStatus.FRESH,
-                    requested_mode=RetrievalMode.VECTOR, no_match=True,
-                    match_status="no_match",
-                    missing_subjects=tuple(candidate_names),
-                    feedback=f"本地知识库未覆盖候选项目：{'、'.join(candidate_names)}。",
-                )
-            return RetrievalResult(
-                evidence=tuple(self._evidence_for_hits(hits)),
-                status=EvidenceStatus.FRESH,
-                requested_mode=RetrievalMode.VECTOR,
-                no_match=False,
-                match_status="ambiguous",
-                ambiguous_subjects=tuple(item.surface for item in active_concepts),
-                matched_subjects=tuple(candidate_names),
-                feedback=(
-                    "、".join(item.surface for item in active_concepts)
-                    + f" 可能对应多个项目：{'、'.join(candidate_names)}；请确认具体项目后再检索。"
-                ),
-            )
-
-        if not all_projects and not raw_subjects:
-            return await self._generic_or_old(query, top_k, analysis)
-
-        dense, lexical = await self._collect_candidates(search_query, top_k)
-        all_hits = self._merge_dense_lexical(dense, lexical)
-
-        subject_rows: list[tuple[SubjectMatch, dict[str, set[str] | bool]]] = []
-        for subject in [*all_projects, *raw_subjects]:
-            coverage = self._subject_coverage(
-                subject, all_hits, search_query, has_projects=has_projects,
-            )
-            subject_rows.append((subject, coverage))
-
-        evidence_docs: set[str] = set()
-        matched_names: list[str] = []
-        missing: list[str] = []
-        for subject, coverage in subject_rows:
-            docs = coverage["evidence_docs"]
-            if docs:
-                evidence_docs |= docs
-                matched_names.append(subject.name)
-            elif coverage["missing"]:
-                missing.append(subject.surface)
-
-        if not evidence_docs:
-            # 纯原始主体的查询可能是描述性/隐喻式问题（例如“破损瓷器
-            # 如何用金属钉修补”），不是未知项目名；先回退到通用语义检索。
-            # 只有通用检索也无证据时才按缺失主体反馈，避免把有效语义证据
-            # 整条丢弃，也避免把“matched”与空证据同时返回。
-            if not all_projects:
-                generic = await self._generic_or_old(search_query, top_k, analysis)
-                if generic.evidence and not generic.no_match:
-                    return generic
-            if missing:
-                feedback = f"本地知识库未覆盖：{'、'.join(missing)}。"
-            else:
-                feedback = "本地知识库仅在正文中提及这些词，未形成可引用的项目资料。"
-            return RetrievalResult(
-                evidence=(), status=EvidenceStatus.FRESH,
-                requested_mode=RetrievalMode.VECTOR, no_match=True,
-                match_status="no_match",
-                missing_subjects=tuple(missing),
-                feedback=feedback,
-            )
-
-        hits = self._fuse_candidates(
-            dense, lexical, max(top_k, len(subject_rows) + 2),
-            allowed_doc_ids=evidence_docs, query=search_query,
-        )
-        selected: list[ChunkHit] = []
-        seen_contents: set[str] = set()
-        # 每个主体先保证一条证据，再按融合分数补齐，避免多实体被单项目挤占。
-        for _, coverage in subject_rows:
-            subject_hits = [hit for hit in hits if hit.chunk.doc_id in coverage["evidence_docs"]]
-            for hit in subject_hits:
-                if hit.chunk.content in seen_contents:
-                    continue
-                selected.append(hit)
-                seen_contents.add(hit.chunk.content)
-                break
-        for hit in hits:
-            if len(selected) >= top_k:
-                break
-            if hit.chunk.content in seen_contents:
-                continue
-            selected.append(hit)
-            seen_contents.add(hit.chunk.content)
-        selected.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
-        evidence = self._evidence_for_hits(selected[:top_k])
-        # top_k 可能小于提问中的项目数，仅按最终返回的证据报告覆盖范围。
-        returned_docs = {item.provenance["doc_id"] for item in evidence}
-        evidenced_keys = {
-            subject.entity_id or subject.name for subject, coverage in subject_rows
-            if returned_docs.intersection(coverage["evidence_docs"])
-        }
-        project_keys = {subject.entity_id or subject.name for subject in all_projects}
-        if not evidence:
-            # 覆盖判定可能来自低于融合阈值的命中；最终状态必须由实际证据反推，
-            # 不能把“候选文档存在”误报成 matched。
-            status = "no_match"
-            matched_names = []
-            missing = list(dict.fromkeys(
-                [*missing, *(subject.surface for subject, _ in subject_rows)]
-            ))
-            feedback = "检索到相关线索，但未达到可引用的证据阈值。"
-        elif missing or not evidenced_keys.issuperset(project_keys):
-            status = "partial"
-            missing = list(dict.fromkeys(
-                [*missing, *(subject.surface for subject in all_projects
-                             if (subject.entity_id or subject.name) not in evidenced_keys)]
-            ))
-            matched_names = list(dict.fromkeys(
-                subject.name for subject, _ in subject_rows
-                if (subject.entity_id or subject.name) in evidenced_keys
-            ))
-            feedback = (
-                f"已检索到：{'、'.join(matched_names) or '无'}；"
-                f"本地知识库未覆盖：{'、'.join(missing)}。"
-            )
-        else:
-            status = "matched"
-            matched_names = list(dict.fromkeys(
-                subject.name for subject, _ in subject_rows
-                if (subject.entity_id or subject.name) in evidenced_keys
-            ))
-            feedback = ""
-        return RetrievalResult(
-            evidence=tuple(evidence), status=EvidenceStatus.FRESH,
-            requested_mode=RetrievalMode.VECTOR,
-            no_match=not evidence,
-            match_status=status,
-            matched_subjects=tuple(matched_names),
-            missing_subjects=tuple(missing),
-            feedback=feedback,
-        )
+    def _document_weight(chunk, detail: str) -> float:
+        project = chunk.metadata.get("heritage_id")
+        if not project or not chunk.metadata.get("catalog_digest"):
+            return 0
+        part = chunk.doc_id.removeprefix(project)
+        if part == "-lists" and any(w in detail for w in (
+            "编号", "批次", "名录", "哪一批", "申报", "认定", "入选", "国家级", "省级", "保护单位",
+        )):
+            return 0.04
+        if part == "-orgs" and any(w in detail for w in ("机构", "保护单位", "保护中心")):
+            return 0.04
+        if part.startswith("-p") and any(w in detail for w in ("传承人", "艺人", "师承", "个人")):
+            return 0.01
+        if not part:
+            return 0.018
+        return 0.01 if part.startswith("-s") else 0
 
     @staticmethod
     def _region_matches(term: str, region: str) -> bool:
@@ -659,7 +323,7 @@ class CorpusKnowledgeRetriever:
             return None
         levels = [word for word in ("国家级", "省级", "市级", "县级") if word in query]
         ids: list[str] = []
-        for entry in getattr(self._catalog, "_entries", {}).values():
+        for entry in self._catalog.entries:
             if entry.kind != "project" or not entry.entity_id:
                 continue
             if entry.category != category:
@@ -669,59 +333,6 @@ class CorpusKnowledgeRetriever:
             if any(self._region_matches(term, entry.region or "") for term in analysis.region_terms):
                 ids.append(entry.entity_id)
         return tuple(dict.fromkeys(ids))
-
-    @staticmethod
-    def _merge_dense_lexical(dense: list[ChunkHit], lexical: list[ChunkHit]) -> list[ChunkHit]:
-        dense_ids = {hit.chunk.chunk_id for hit in dense}
-        return dense + [hit for hit in lexical if hit.chunk.chunk_id not in dense_ids]
-
-    @staticmethod
-    def _one_chunk_per_project(hits: list[ChunkHit], top_k: int) -> list[ChunkHit]:
-        selected: list[ChunkHit] = []
-        seen: set[str] = set()
-        for hit in hits:
-            key = hit.chunk.metadata.get("heritage_id") or hit.chunk.doc_id
-            if key in seen:
-                continue
-            selected.append(hit)
-            seen.add(key)
-            if len(selected) >= top_k:
-                break
-        return selected
-
-    async def _generic_or_old(self, query: str, top_k: int,
-                              analysis: SubjectAnalysis | None = None) -> RetrievalResult:
-        structured_ids = self._structured_entity_ids(analysis, query)
-        if structured_ids == ():
-            hits = []
-        elif structured_ids:
-            dense, lexical = await self._collect_candidates(query, max(top_k, 16))
-            # 一个项目可以有多篇文档（名录、章节、人物等），按绑定筛选后再按项目截取。
-            docs = self._documents_binding(dense + lexical, structured_ids)
-            hits = self._fuse_candidates(
-                dense, lexical, len(dense) + len(lexical),
-                allowed_doc_ids=docs, relax_threshold=True,
-            )
-            hits = self._one_chunk_per_project(hits, top_k)
-        else:
-            vector = await self._embedding.embed_query(query)
-            hits = await self._rank(query, vector, top_k)
-        if not hits:
-            return RetrievalResult(
-                evidence=(), status=EvidenceStatus.FRESH,
-                requested_mode=RetrievalMode.VECTOR, no_match=True,
-                # 无证据时 match_status 必须与 no_match 一致；未注入实体目录的
-                # generic 路径也不能返回 matched（否则调用方/评测误判为命中）。
-                match_status="no_match",
-                feedback="未检索到可靠的非遗资料。",
-            )
-        return RetrievalResult(
-            evidence=tuple(self._evidence_for_hits(hits)),
-            status=EvidenceStatus.FRESH,
-            requested_mode=RetrievalMode.VECTOR,
-            no_match=False,
-            match_status="generic" if self._catalog_is_governed else "matched",
-        )
 
     @staticmethod
     def _evidence_for_hits(hits: list[ChunkHit]) -> list[KnowledgeEvidence]:
@@ -752,33 +363,249 @@ class CorpusKnowledgeRetriever:
                     score=hit.score,
                     status=EvidenceStatus.FRESH,
                     explanation=(
-                        f"lexical/vector reciprocal-rank score={hit.score:.6f}; "
+                        f"lexical/vector reciprocal-rank + catalog relevance + document position score={hit.score:.6f}; "
                         f"chunk={hit.chunk.chunk_id}"
                     ),
                 )
             )
         return evidence
 
+    @staticmethod
+    def _supplements(ranked, selected, detail):
+        """已有主体占位后，优先补充尚未覆盖的描述。单字只参与排序，不能准入。"""
+        words = subject_terms(detail)
+        wanted = words | set("".join(words))
+        if not wanted:
+            return ranked
+
+        def overlap(hit):
+            if not hit.chunk.metadata.get("heritage_id"):
+                return set()
+            text = hit.chunk.content
+            return wanted.intersection(terms(text) | set(text))
+
+        covered = set().union(*(overlap(h) for h in selected))
+        matches = {h.chunk.chunk_id: overlap(h) - covered for h in ranked}
+        freq = Counter(t for match in matches.values() for t in match)
+        weights = {t: math.log(len(ranked) / n) for t, n in sorted(freq.items())}
+        total = sum(weights.values())
+        if not total:
+            return ranked
+
+        def priority(hit):
+            gain = sum(weights[t] for t in sorted(matches[hit.chunk.chunk_id])) / total
+            return hit.score + gain / 20
+
+        return sorted(ranked, key=priority, reverse=True)
+
+    @staticmethod
+    def _select(ranked: list[ChunkHit], top_k: int, project_ids: set[str],
+                references: list[SubjectMatch], *, distinct_projects=False, detail="") -> list[ChunkHit]:
+        """先覆盖明确的项目和关系文档，余量按排序补齐。相同内容不跨业务身份去重。"""
+        selected = []
+        seen = set()
+
+        def add(hit):
+            chunk = hit.chunk
+            key = (chunk.metadata.get("heritage_id"), chunk.content)
+            if len(selected) < top_k and key not in seen:
+                selected.append(hit)
+                seen.add(key)
+
+        covered = set()
+        for hit in ranked:
+            pid = hit.chunk.metadata.get("heritage_id")
+            if pid in project_ids and pid not in covered:
+                add(hit)
+                covered.add(pid)
+        if not distinct_projects:
+            for subject in references:
+                docs = {r.doc_id for r in subject.references}
+                if not any(h.chunk.doc_id in docs for h in selected):
+                    best = next((h for h in ranked if h.chunk.doc_id in docs), None)
+                    if best:
+                        add(best)
+            remaining = ranked
+            if detail and len(selected) < top_k:
+                if not selected:
+                    add(ranked[0])
+                remaining = CorpusKnowledgeRetriever._supplements(ranked, selected, detail)
+            for hit in remaining:
+                add(hit)
+        return sorted(selected, key=lambda hit: (-hit.score, hit.chunk.chunk_id))
+
+    @staticmethod
+    def _unresolved(query, projects, known):
+        # 只有和已确认实体直接并列的未识别项才给出疑问提示。普通问句片段不报缺失。
+        if not projects:
+            return []
+        unresolved = []
+        for fragment, _ in subject_fragments(query):
+            if len(fragment) < 3 or any(s.name in fragment or fragment in s.name for s in known):
+                continue
+            if any(p.name + join + fragment in query or fragment + join + p.name in query
+                   for p in projects for join in ("和", "与", "、", "跟")):
+                unresolved.append(fragment)
+        return unresolved
+
+    def _result(self, analysis, ranked, selected, structured_ids):
+        projects = [s for s in analysis.subjects if s.kind == "project"]
+        concepts = [s for s in analysis.subjects if s.kind == "concept"]
+        returned = {h.chunk.metadata.get("heritage_id") for h in selected}
+        docs = {h.chunk.doc_id for h in selected}
+        candidates = {h.chunk.metadata.get("heritage_id") for h in ranked}
+        candidate_docs = {h.chunk.doc_id for h in ranked}
+        matched, missing, omitted, ambiguous = [], [], [], []
+        notes = []
+        context = [s for s in projects if s.origin == "context"]
+        if len(context) > 1 and re.search(r"它(?!们)", analysis.rewritten_query):
+            ambiguous.append("它")
+            notes.append("上文提到多个项目，请指明所问项目。")
+        for concept in concepts:
+            ambiguous.append(concept.surface)
+            notes.append(f"{concept.surface}可能对应多个项目：{'、'.join(concept.candidates)}。")
+        explicit = {s.entity_id for s in projects}
+        for subject in analysis.subjects:
+            if subject.kind == "concept":
+                matched.extend(self._catalog.entry(i).name for i in subject.members if i in returned)
+                continue
+            if subject.kind == "project":
+                present = subject.entity_id in returned
+                available = subject.entity_id in candidates
+            else:
+                refs = [r for r in subject.references
+                        if not r.project_id or not explicit or r.project_id in explicit]
+                available = any(r.doc_id in candidate_docs for r in refs)
+                present = any(r.doc_id in docs for r in refs)
+                identities = {r.entity_id or r.doc_id for r in refs
+                              if r.entity_id or r.kind == "article"}
+                if len(identities) > 1:
+                    ambiguous.append(subject.name)
+                    notes.append(f"{subject.name}存在同名记录，请按项目或出处区分。")
+                if subject.kind == "person" and "个人编号" in analysis.rewritten_query:
+                    for ref in refs:
+                        excerpts = [h.chunk.content for h in selected if h.chunk.doc_id == ref.doc_id]
+                        if excerpts and not any("个人编号" in text for text in excerpts):
+                            notes.append(f"本次所选的{subject.name}人物资料中未见个人编号。")
+            if present:
+                matched.append(subject.name)
+            elif available:
+                omitted.append(subject.name)
+            else:
+                missing.append(subject.name)
+        if structured_ids:
+            matched.extend(self._catalog.entry(i).name for i in structured_ids if i in returned)
+            for key in structured_ids:
+                if key not in returned:
+                    (omitted if key in candidates else missing).append(self._catalog.entry(key).name)
+        policy_docs = {r.doc_id: r.name for s in analysis.subjects for r in s.references
+                       if r.doc_id.startswith("policies-")}
+        unconfirmed_policy = bool(projects) and any(
+            doc.startswith("policies-") and doc not in policy_docs for doc in docs
+        )
+        if unconfirmed_policy:
+            notes.append("文件仅为相关线索，请列明全称并核对文种和地域，不能认定为所问原文。")
+        labels = requested_articles(analysis.rewritten_query) if policy_docs else ()
+        for doc, title in policy_docs.items():
+            if not labels:
+                break
+            located = {label for h in selected if h.chunk.doc_id == doc
+                       for label in headings(h.chunk.content)}
+            if len(policy_docs) > 1:
+                found = "、".join(label for label in labels if label in located)
+                notes.append(f"《{title}》返回的指定条首：{found or '未定位'}。")
+                if len(labels) > 1:
+                    continue  # 并列文件和多个条号的归属由问句决定，不能做笛卡尔积。
+            for label in labels:
+                if label not in located:
+                    missing.append(f"《{title}》{label}" if len(policy_docs) > 1 else label)
+                    if len(policy_docs) == 1:
+                        notes.append(f"本次片段中未定位到{label}条首，请核对文件和条号。")
+        uncertain = self._unresolved(analysis.rewritten_query, projects, analysis.subjects)
+        if not selected:
+            status = "no_match"
+            feedback = "未检索到可靠的非遗资料。"
+        elif ambiguous:
+            status = "ambiguous"
+            feedback = "请先确认查询对象。"
+        elif missing or omitted or uncertain or unconfirmed_policy or (len(policy_docs) > 1 and len(labels) > 1):
+            status = "partial"
+            feedback = f"已检索到：{'、'.join(matched)}。" if matched else ""
+        else:
+            status = "matched" if matched or not self._catalog_is_governed else "generic"
+            feedback = ""
+        if omitted:
+            notes.append(f"本次返回容量有限，未展示：{'、'.join(omitted)}。")
+        if missing:
+            notes.append(f"暂无对应证据：{'、'.join(missing)}。")
+        if uncertain:
+            notes.append(f"并列项尚未确认：{'、'.join(uncertain)}。")
+        if any(h.kind == "article" for h in analysis.hints):
+            notes.append("未确认该地区与文件简称的对应关系，请提供正式标题或文号。")
+        elif selected and analysis.hints and not analysis.subjects:
+            notes.append("仅命中名称的一部分，需核实限定语，不能据此认定为同一主体。")
+        if status == "generic":
+            notes.append("候选仅供参考，尚未确认查询对象与资料所述对象相同。")
+        if selected and self._catalog_is_governed:
+            notes.append("仅表示资料匹配，具体问题须按原文逐项核实。")
+        return RetrievalResult(
+            evidence=tuple(self._evidence_for_hits(selected)), status=EvidenceStatus.FRESH,
+            requested_mode=RetrievalMode.VECTOR, no_match=not selected,
+            match_status=status, matched_subjects=tuple(dict.fromkeys(matched)),
+            missing_subjects=tuple(dict.fromkeys(missing + omitted + uncertain)),
+            ambiguous_subjects=tuple(ambiguous), feedback=feedback + "".join(notes),
+        )
+
     async def retrieve(self, request: RetrievalRequest) -> RetrievalResult:
         if request.mode != RetrievalMode.VECTOR:
             raise ValueError("CorpusKnowledgeRetriever 仅支持 vector 检索模式")
         query = request.query.strip()
         if not query:
-            return RetrievalResult(
-                evidence=(),
-                status=EvidenceStatus.FRESH,
-                requested_mode=request.mode,
-            )
+            return RetrievalResult(evidence=(), status=EvidenceStatus.FRESH,
+                                   requested_mode=request.mode)
         if request.top_k < 1:
             raise ValueError(f"top_k 必须为正整数: {request.top_k}")
         analysis = self._subject_analysis(query)
-        if (self._catalog_is_governed and analysis is not None
-                and analysis.subjects):
-            return await self._retrieve_subjects(
-                analysis.rewritten_query or query, analysis, request.top_k,
-            )
-        return await self._generic_or_old(
-            analysis.rewritten_query if analysis is not None else query,
-            request.top_k,
-            analysis,
-        )
+        query = analysis.rewritten_query
+        contextual = [s.name for s in analysis.subjects if s.origin == "context"]
+        if contextual:
+            query = " ".join([*contextual, query])
+
+        if not analysis.subjects and any(h.kind == "article" for h in analysis.hints):
+            return self._result(analysis, [], [], None)
+        structured = None if analysis.subjects else self._structured_entity_ids(analysis, query)
+        if structured == ():
+            return self._result(analysis, [], [], structured)
+        project_ids = set(structured or ())
+        references = []
+        for subject in analysis.subjects:
+            if subject.kind == "project":
+                project_ids.add(subject.entity_id)
+            elif subject.kind == "concept":
+                project_ids.update(subject.members)
+            else:
+                references.append(subject)
+        # 明确指定项目时，不从同名人物在别的项目下的记录借用身份。
+        refs = [r for s in references for r in s.references
+                if not project_ids or not r.project_id or r.project_id in project_ids]
+        reference_docs = {r.doc_id for r in refs}
+        if not project_ids:
+            project_ids.update(r.project_id for r in refs if r.project_id)
+        distinct = bool(structured) or any(s.kind == "concept" for s in analysis.subjects)
+        docs = self._project_group(project_ids, reference_docs, related=not distinct)
+        candidates = await self._candidates(query, request.top_k, project_ids, docs)
+        if project_ids and not references and not distinct:
+            reference_docs.update(provision_candidates(query, analysis, (*candidates[0], *candidates[1])))
+            docs.update(reference_docs)
+        ranked = self._rank(query, analysis, candidates, project_ids, docs, reference_docs)
+        policy_docs = {doc for doc in reference_docs if doc.startswith("policies-")}
+        if policy_docs:
+            ranked = locate_provisions(ranked, query, policy_docs)
+        detail = ""
+        if not references and not distinct:
+            owners = {h.chunk.metadata.get("heritage_id") for h in ranked}
+            if len(owners - {None}) > 1:
+                detail = self._detail(query, analysis)
+        selected = self._select(ranked, request.top_k, project_ids, references,
+                                distinct_projects=distinct, detail=detail)
+        return self._result(analysis, ranked, selected, structured)

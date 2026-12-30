@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from Agent.knowledge.ingestion.ingest import MAX_SOURCE_CHARS, MAX_TITLE_CHARS, preview_manifest
-from Agent.knowledge.retrieval.entity_catalog import EntityCatalog, EntityEntry
+from Agent.knowledge.retrieval.entity_catalog import DocumentReference, EntityCatalog, EntityEntry
+from Agent.knowledge.retrieval.policy import DOCUMENT_NUMBER
 
 CATALOG_LICENSE = "项目所有者授权：heritage_db 公开非遗资料用于本项目 canonical 知识检索。"
 
@@ -59,13 +60,76 @@ def aliases(project):
     return list(dict.fromkeys(v for v in names if v and v != project["name"]))
 
 
+def _project_names(project):
+    # 名录项目名与整批名录的标题（list_name）不同，后者不能绑定到单个项目。
+    names = aliases(project)
+    names.extend(row["name"] for row in project.get("recognitions", ()))
+    for alias in project.get("aliases", ()):
+        stem, _, note = alias.partition("（")
+        if note and note.endswith("）") and stem and stem not in project["name"]:
+            names.append(stem)
+    # 制作类项目有带工艺后缀的正式名。仅从完整名称派生，冲突仍按多候选处理。
+    for name in [project["name"], *names]:
+        for suffix in ("制作技艺", "酿造技艺", "烧制技艺", "营造技艺"):
+            if name.endswith(suffix) and len(name) > len(suffix) + 2:
+                names.append(name.removesuffix(suffix))
+    return tuple(dict.fromkeys(names))
+
+
+def _policy_names(row, projects):
+    """只从标题与公文头派生检索入口。文内提及的其他文号不代表本文件。"""
+    title = row["title"]
+    if "非物质文化遗产" in title:
+        yield title.replace("非物质文化遗产", "非遗")
+    if title.endswith("条例"):
+        for project in projects:
+            name = project.name.partition("（")[0]
+            if name and name in title:
+                short = name + "条例"
+                yield short
+                jurisdiction = title.partition(name)[0]
+                if jurisdiction:
+                    yield jurisdiction + short
+                    yield jurisdiction + "的" + short
+    for line in row.get("content", "").strip().splitlines()[:2]:
+        number = line.strip()
+        if DOCUMENT_NUMBER.fullmatch(number):
+            yield number
+            break
+
+
 def entities(catalog):
-    return EntityCatalog([
-        EntityEntry(entity_id=f"heritage-{p['id']}", name=p["name"], aliases=tuple(aliases(p)),
-                    region=p.get("region"), category=p.get("category"), level=p.get("level"),
-                    levels=tuple(p.get("levels", ())))
-        for p in catalog["projects"]
-    ])
+    projects, references = [], []
+    for p in catalog["projects"]:
+        pid = f"heritage-{p['id']}"
+        projects.append(EntityEntry(
+            entity_id=pid, name=p["name"], aliases=_project_names(p),
+            region=p.get("region"), category=p.get("category"), level=p.get("level"),
+            levels=tuple(p.get("levels", ())),
+            related_docs=tuple(f"news-{n['id']}" for n in p.get("related_news", ())),
+        ))
+        for n, person in enumerate(p.get("people", ()), 1):
+            references.append(DocumentReference(
+                person["name"], "person", f"{pid}-p{n}", pid, str(person["id"]),
+                designation_numbers=tuple(d["number"] for d in person.get("designations", ())
+                                          if d.get("number")),
+            ))
+        for org in p.get("organizations", ()):
+            references.append(DocumentReference(
+                org["name"], "organization", pid + "-orgs", pid, str(org["id"]),
+            ))
+        for row in p.get("recognitions", ()):
+            units = [*(row.get("protection_pairs") or {}).values(),
+                     *(row.get("protection_units_at_source") or ())]
+            for unit in units:
+                references.append(DocumentReference(unit, "organization", pid + "-lists", pid))
+    for kind in ("news", "policies"):
+        for row in catalog.get(kind, ()):
+            names = tuple(_policy_names(row, projects)) if kind == "policies" else ()
+            references.append(DocumentReference(
+                row["title"], "article", f"{kind}-{row['id']}", aliases=names,
+            ))
+    return EntityCatalog(projects, references)
 
 
 def recognition_lines(project):

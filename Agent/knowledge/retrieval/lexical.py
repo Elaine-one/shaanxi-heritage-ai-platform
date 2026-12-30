@@ -124,6 +124,15 @@ def subject_terms(text):
     return frozenset(wanted)
 
 
+_FOLLOWUP_REFERENCE = re.compile(
+    r"(?:它|(?<!其)[他她]|(?<!尤)其(?!他)|(?<!应)该|这个|那个|这些|那些|前者|后者|上述|上面|前面|继续|还有)")
+
+
+def needs_context(question: str) -> bool:
+    """当前位置缺少主体或存在指代时，才沿历史继续寻找上一个主体。"""
+    return bool(_FOLLOWUP_REFERENCE.search(question)) or not subject_terms(question)
+
+
 def _is_cjk(char: str) -> bool:
     return "\u3400" <= char <= "\u9fff" or "\U00020000" <= char <= "\U0003134f"
 
@@ -169,11 +178,30 @@ def _fragment_covered(fragment: str, document_text: str) -> bool:
     return sum(1 for gram in grams if gram in text) >= 2
 
 
+class LexicalCorpus:
+    """Pre-tokenized chunks for a published collection and one visibility scope."""
+
+    def __init__(self, chunks, allowed_scopes):
+        self.rows = [
+            (chunk, terms(chunk.content + " " + str(chunk.metadata.get("title", ""))))
+            for chunk in chunks if chunk.metadata.get("scope") in allowed_scopes
+        ]
+
+    def bound_chunks(self, project_ids, doc_ids):
+        return [chunk for chunk, _ in self.rows
+                if chunk.doc_id in doc_ids or chunk.metadata.get("heritage_id") in project_ids]
+
+    def search(self, query, top_k):
+        return _search(self.rows, query, top_k)
+
+
 def lexical_hits(chunks, query, top_k, allowed_scopes):
+    return LexicalCorpus(chunks, allowed_scopes).search(query, top_k)
+
+
+def _search(candidates, query, top_k):
     from Agent.knowledge.indexes.vector_index import ChunkHit
 
-    candidates = [(chunk, terms(chunk.content + " " + str(chunk.metadata.get("title", ""))))
-                  for chunk in chunks if chunk.metadata.get("scope") in allowed_scopes]
     wanted = subject_terms(query)
     if not wanted or not candidates:
         return []

@@ -112,6 +112,11 @@ class InMemoryVectorIndex:
         from Agent.knowledge.retrieval.lexical import lexical_hits
         return lexical_hits((chunk for chunk, _ in self._entries.values()), query, top_k, allowed_scopes)
 
+    async def bound_chunks(self, project_ids, doc_ids, *, allowed_scopes) -> list[KnowledgeChunk]:
+        return [chunk for chunk, _ in self._entries.values()
+                if chunk.metadata.get("scope") in allowed_scopes
+                and (chunk.doc_id in doc_ids or chunk.metadata.get("heritage_id") in project_ids)]
+
     async def count(self) -> int:
         """索引当前 chunk 总数（零写入只读操作；评估/重建对账）。"""
         return len(self._entries)

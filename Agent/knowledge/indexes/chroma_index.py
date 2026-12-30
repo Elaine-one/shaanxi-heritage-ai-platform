@@ -7,9 +7,12 @@ creation. The retired legacy store is excluded from both paths.
 
 from __future__ import annotations
 
-from pathlib import Path
 import asyncio
+from pathlib import Path
+from threading import Lock
 from typing import Sequence
+
+from Agent.knowledge.retrieval.lexical import LexicalCorpus
 
 from Agent.knowledge.models import KnowledgeChunk
 from Agent.knowledge.indexes.vector_index import ChunkHit
@@ -94,6 +97,8 @@ class ChromaVectorIndex:
             raise ValueError("collection 名称不得为空")
         if not create and not (resolved / "chroma.sqlite3").is_file():
             raise ValueError("知识索引不存在；请先显式导入并发布语料")
+        self._cache_lock = Lock()
+        self._lexical: dict[frozenset[str], LexicalCorpus] = {}
         self._persist_dir = resolved
         self._collection_name = collection.strip()
         self._client = chromadb.PersistentClient(
@@ -135,6 +140,9 @@ class ChromaVectorIndex:
             embeddings=[list(vector) for vector in vectors],
         )
 
+        with self._cache_lock:
+            self._lexical.clear()
+
     async def count(self) -> int:
         """索引当前 chunk 总数（零写入只读操作；评估/重建对账）。"""
         return int(self._collection.count())
@@ -169,15 +177,26 @@ class ChromaVectorIndex:
         hits.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         return hits[:top_k]
 
+    def _corpus(self, allowed_scopes) -> LexicalCorpus:
+        # 发布版本使用独立 collection。权限集合进入缓存键，写入后失效。
+        scopes = frozenset(allowed_scopes)
+        with self._cache_lock:
+            if scopes not in self._lexical:
+                data = self._collection.get(where={"scope": {"$in": sorted(scopes)}},
+                                            include=["documents", "metadatas"])
+                chunks = (_chunk_from_storage(key, text, metadata) for key, text, metadata
+                          in zip(data["ids"], data["documents"], data["metadatas"], strict=True))
+                self._lexical[scopes] = LexicalCorpus(chunks, scopes)
+            return self._lexical[scopes]
+
     async def lexical_query(self, query: str, top_k: int, *, allowed_scopes) -> list[ChunkHit]:
         if not allowed_scopes:
             return []
-        from Agent.knowledge.retrieval.lexical import lexical_hits
+        return await asyncio.to_thread(lambda: self._corpus(allowed_scopes).search(query, top_k))
 
-        def search():
-            data = self._collection.get(where={"scope": {"$in": sorted(allowed_scopes)}},
-                                        include=["documents", "metadatas"])
-            chunks = [_chunk_from_storage(key, text, metadata) for key, text, metadata
-                      in zip(data["ids"], data["documents"], data["metadatas"])]
-            return lexical_hits(chunks, query, top_k, allowed_scopes)
-        return await asyncio.to_thread(search)
+    async def bound_chunks(self, project_ids, doc_ids, *, allowed_scopes) -> list[KnowledgeChunk]:
+        if not allowed_scopes:
+            return []
+        return await asyncio.to_thread(
+            lambda: self._corpus(allowed_scopes).bound_chunks(project_ids, doc_ids)
+        )

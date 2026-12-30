@@ -1,38 +1,22 @@
 # -*- coding: utf-8 -*-
-"""查询主体识别的实体目录：官方名/别名/地方名/上下位概念/地域/歧义。
-
-职责（通用机制，不含针对单个查询案例的特判）：
-
-- **目录来源**：调用方显式提供的条目（项目官方名、别名、地域/类别元数据
-  与概念分组）；未提供时目录为空，检索使用通用语义。目录生成属于数据
-  建设/索引构建的一部分，不在运行时读取私有文件。
-- **轻量规范化**：全半角（NFKC）、大小写、空白与常见标点剔除；只做
-  形态层规范化，不做任何单案例硬编码改写。
-- **主体识别**：对查询片段做实体消解（整片别名/官方名匹配 > 项目官方
-  名超串唯一绑定 > 概念条目歧义），未绑定且形似专名的片段保留为原始
-  主体；代词开头（指代/追问）与谓词补语（「是…」）不算主体；区域泛化
-  词单独归集；「提到/涉及」类正文提及意图单独标记。
-- **歧义**：同一词面对应多个项目（或概念条目含多个成员项目）→
-  ``candidates`` 非空，由检索层给出 ambiguous 反馈与候选证据。
-
-本模块只做查询分析与目录管理，不做检索、不做任何 IO。
-"""
+"""以公开目录的完整名称和业务标识识别查询中的实体，保留同名候选。"""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
+from Agent.knowledge.retrieval.lexical import subject_fragments
+
 __all__ = [
-    "EntityEntry",
-    "SubjectMatch",
-    "SubjectAnalysis",
-    "EntityCatalog",
-    "normalize_name",
+    "EntityEntry", "DocumentReference", "SubjectMatch", "SubjectAnalysis",
+    "EntityCatalog", "normalize_name",
 ]
 
 _ENTITY_KINDS = frozenset({"project", "concept"})
+_PERSON_NUMBER = re.compile(r"(?<![A-Za-z0-9-])[0-9]{2}-[0-9]{4}(?![A-Za-z0-9-])")
+_NUMBER_WIDTH = str.maketrans("０１２３４５６７８９－", "0123456789-")
 
 # ── 轻量规范化 ──────────────────────────────────────────────────────────
 
@@ -54,41 +38,20 @@ _REGION_WORDS: tuple[str, ...] = (
     "西安", "咸阳", "渭南", "宝鸡", "铜川", "延安", "榆林", "汉中", "安康",
     "商洛", "陕西", "关中", "陕北", "陕南",
 )
-_REGION_SUFFIX = re.compile(r"(?:省|市|区|县)?$")
+_MENTION_INTENT_WORDS = ("提到", "提及", "涉及", "包含", "谈到", "说过", "出现过")
 
-#: 区域词后接这些泛化词时，该片段是“区域+泛化”短语而非限定主体。
-_REGION_GENERIC_TAILS = frozenset({"饮食", "美食", "小吃", "旅游", "非遗", "民俗"})
 
-#: 「提到/涉及」类正文提及意图词。
-_MENTION_INTENT_WORDS: tuple[str, ...] = (
-    "提到", "提及", "涉及", "包含", "谈到", "说过", "出现过",
-)
+@dataclass(frozen=True)
+class DocumentReference:
+    """同一名称可有多条关系；项目归属和来源文档始终配对保留。"""
 
-# ── 片段清理词表（通用功能词/代词/动词，非项目词） ─────────────────────
-#: 片段开头的功能词/动词（最长优先）；代词剥离后片段按指代追问处理。
-_LEADING_PRONOUNS: tuple[str, ...] = ("它的", "他的", "她的", "它们的", "这些", "那些", "这个", "那个", "它们")
-_LEADING_PRONOUN_CHARS = frozenset("它他她其该这那")
-_LEADING_WORDS: tuple[str, ...] = (
-    "体验", "了解", "介绍", "比较", "对比", "代表", "属于", "类似", "推荐",
-)
-_LEADING_CHARS = frozenset("更最还又也才就都是有在再像算去看来听学查找试想要能会")
-_TRAILING_CHARS = frozenset("的吗呢吧啊呀了都在")
-
-#: 原始主体（未绑定目录）的形似专名判定：不得包含这些功能/量词字。
-_RAW_SUBJECT_FORBIDDEN_CHARS = frozenset("个种根名条只张次样们很挺太被让使把向从对之年者")
-
-#: 片段紧跟在谓词后时视为谓语补语而非主体（如「秦腔是蒲州梆子的别称吗」）。
-_PREDICATE_CHARS = ("是", "叫", "指", "即")
-_PREDICATE_WORDS: tuple[str, ...] = ("称为", "叫做", "属于", "所谓")
-
-#: 短片段协调词（“茯茶和泡馍”中的短主体提升依据）。
-_COORDINATORS = frozenset("和与及跟同")
-
-#: 查询中的通用制作/属性词：不是项目名，也不应触发目录多候选歧义。
-_GENERIC_SUBJECT_WORDS = frozenset({
-    "制作", "制作工艺", "制作材料", "制作环节", "制作流程", "制作方法",
-    "工艺流程", "工艺", "技艺", "材料", "环节", "流程", "步骤", "方法",
-})
+    name: str
+    kind: str
+    doc_id: str
+    project_id: str | None = None
+    entity_id: str | None = None
+    aliases: tuple[str, ...] = ()
+    designation_numbers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +67,7 @@ class EntityEntry:
     level: str | None = None
     members: tuple[str, ...] = ()
     levels: tuple[str, ...] = ()
+    related_docs: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.entity_id or not self.name:
@@ -119,9 +83,9 @@ class SubjectMatch:
     """一个被识别的查询主体。
 
     ``kind``: project=绑定目录项目；concept=概念/歧义组（candidates 为成员
-    项目名）；raw=未绑定目录但形似专名的原始主体。
+    项目名）；person / organization / article 通过 references 指向已发布的文档。
     ``origin``: current=当前问题；context=拼接的上一轮问题（上下文追问），
-    context 主体不参与缺失判定。
+    context 主体仅用于消解追问。
     """
 
     surface: str
@@ -136,6 +100,7 @@ class SubjectMatch:
     #: 消解命中的目录词面原文（别名/嵌入面），检索层按此词面做改写；
     #: 空串表示无别名改写（官方名整片命中或原始主体）。
     alias_surface: str = ""
+    references: tuple[DocumentReference, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,6 +112,7 @@ class SubjectAnalysis:
     mention_intent: bool = False
     generic: bool = True
     region_terms: tuple[str, ...] = ()
+    hints: tuple[SubjectMatch, ...] = ()
 
     @property
     def has_subjects(self) -> bool:
@@ -157,179 +123,161 @@ class SubjectAnalysis:
 
 
 class EntityCatalog:
-    """实体目录：治理条目 + 检索期从索引文档注册的基础条目。
+    """完整词面索引。一个词面可以同时对应多个业务 ID。"""
 
-    同名冲突策略：治理条目优先；基础注册不覆盖既有条目。同一 surface 对
-    多个条目 → 消解时产生歧义候选。
-    """
-
-    def __init__(self, entries: Sequence[EntityEntry] = ()) -> None:
-        self._entries: dict[str, EntityEntry] = {}
-        #: norm surface → entity_id 列表（官方名与别名共用一张索引）。
+    def __init__(self, entries: Sequence[EntityEntry] = (),
+                 references: Sequence[DocumentReference] = ()) -> None:
+        self._entries = {entry.entity_id: entry for entry in entries}
         self._by_surface: dict[str, list[str]] = {}
-        for entry in entries:
-            self._register(entry)
-
-    # -- 构建 --
-
-    def _register(self, entry: EntityEntry, *, allow_replace: bool = False) -> None:
-        key = entry.entity_id
-        existing = self._entries.get(key)
-        if existing is not None and not allow_replace:
-            # 基础注册遇到同 id 治理条目：保留治理条目，仅补齐绑定面。
-            entry = existing
-        self._entries[key] = entry
-        for surface in (entry.name, *entry.aliases):
-            norm = normalize_name(surface)
-            if not norm:
-                continue
-            ids = self._by_surface.setdefault(norm, [])
-            if entry.entity_id not in ids:
-                ids.append(entry.entity_id)
-
-    def split_context(self, query: str) -> tuple[str, str]:
-        """按换行切分拼接查询：最后一段为当前问题，其余为上下文。"""
-        segments = [seg.strip() for seg in str(query or "").split("\n") if seg.strip()]
-        if len(segments) <= 1:
-            return "", (segments[0] if segments else "")
-        return "\n".join(segments[:-1]), segments[-1]
-
-    def analyze(self, text: str, origin: str = "current") -> SubjectAnalysis:
-        raw = str(text or "").strip()
-        if not raw:
-            return SubjectAnalysis(rewritten_query="", generic=True)
-        norm = normalize_name(raw)
-        regions = _region_terms(norm)
-        mention_intent = any(word in norm for word in _MENTION_INTENT_WORDS)
-
-        import Agent.knowledge.retrieval.lexical as _lexical
-
-        subjects: list[SubjectMatch] = []
-        seen_keys: set[tuple] = set()
-
-        def add(match: SubjectMatch) -> None:
-            key = (match.kind, match.entity_id, match.name, match.surface, match.origin)
-            if key in seen_keys:
-                return
-            seen_keys.add(key)
-            subjects.append(match)
-
-        fragment_norms: list[str] = []
-        for fragment, _words in _lexical.subject_fragments(raw):
-            cleaned, anaphoric = _strip_fragment(fragment)
-            cleaned_norm = normalize_name(cleaned)
-            if not cleaned_norm:
-                continue
-            fragment_norms.append(cleaned_norm)
-            if anaphoric:
-                continue  # 指代/追问片段：不算主体（aspect/anaphora）
-            if cleaned_norm in regions or _is_region_generic_phrase(cleaned_norm, regions):
-                continue
-            if cleaned_norm in _GENERIC_SUBJECT_WORDS:
-                continue
-            match = _resolve_fragment(self, cleaned)
-            if match is None and regions:
-                # 区域前缀兜底：合并片段（如「陕西社火」）剥掉区域前缀后再消解；
-                # 仅当前缀后的剩余部分能绑定到项目/概念时才拆分
-                # （「陕北说书」剩余「说书」绑不上 → 保持整体原始主体）。
-                for term in sorted(regions, key=lambda value: (-len(value), value)):
-                    if cleaned_norm.startswith(term) and len(cleaned_norm) > len(term):
-                        remainder = cleaned[len(term):]
-                        bound = _resolve_fragment(self, remainder)
-                        if bound is not None and bound.kind in ("project", "concept"):
-                            match = bound
-                            cleaned = remainder
-                            cleaned_norm = normalize_name(remainder)
-                        break
-            if match is not None:
-                # 概念/项目绑定直接采纳；带区域限定语的概念片段在消解层
-                # 不会整片命中（如「青海皮影」无对应 surface），自然退回原始主体。
-                add(SubjectMatch(
-                    surface=cleaned, name=match.name, kind=match.kind, origin=origin,
-                    entity_id=match.entity_id, members=match.members,
-                    candidates=match.candidates, from_alias=match.from_alias,
-                    alias_surface=match.alias_surface,
-                ))
-                continue
-            if _is_name_like(cleaned_norm) and not _predicate_preceded(norm, cleaned_norm):
-                add(SubjectMatch(surface=cleaned, name=cleaned, kind="raw", origin=origin))
-
-        # 短片段协调提升：「茯茶和泡馍」中的 2 字主体（本身不足 3 字门槛）。
-        if subjects:
-            for fragment_norm in fragment_norms:
-                if len(fragment_norm) != 2:
-                    continue
-                if any(fragment_norm in s.surface for s in subjects):
-                    continue
-                coordinated = any(
-                    f"{fragment_norm}{c}" in norm or f"{c}{fragment_norm}" in norm
-                    for c in _COORDINATORS
-                )
-                if (coordinated and _is_name_like(fragment_norm, min_len=2)
-                        and not _predicate_preceded(norm, fragment_norm)):
-                    add(SubjectMatch(surface=fragment_norm, name=fragment_norm, kind="raw", origin=origin))
-
-        rewritten = _rewrite_aliases(self, raw, subjects)
-        return SubjectAnalysis(
-            subjects=tuple(subjects),
-            rewritten_query=rewritten,
-            mention_intent=mention_intent,
-            generic=not subjects,
-            region_terms=regions,
+        self._references: dict[str, list[DocumentReference]] = {}
+        self._people_by_number: dict[str, list[DocumentReference]] = {}
+        for entry in self._entries.values():
+            for name in (entry.name, *entry.aliases):
+                surface = normalize_name(name)
+                owners = self._by_surface.setdefault(surface, [])
+                if entry.entity_id not in owners:
+                    owners.append(entry.entity_id)
+        for ref in references:
+            for number in ref.designation_numbers:
+                self._people_by_number.setdefault(number, []).append(ref)
+            for surface in dict.fromkeys(normalize_name(n) for n in (ref.name, *ref.aliases)):
+                self._references.setdefault(surface, []).append(ref)
+        self._surfaces = sorted(
+            (s for s in self._by_surface.keys() | self._references.keys() if s),
+            key=lambda s: (-len(s), s),
         )
 
+    @property
+    def entries(self) -> tuple[EntityEntry, ...]:
+        return tuple(self._entries.values())
 
-# ── 查询分析 ────────────────────────────────────────────────────────────
+    def entry(self, entity_id: str) -> EntityEntry:
+        return self._entries[entity_id]
 
-def _strip_fragment(fragment: str) -> tuple[str, bool]:
-    """剥离片段首尾功能词/代词；返回 (清理结果, 是否剥离过代词)。"""
-    text = fragment.strip()
-    anaphoric = False
-    changed = True
-    while changed and text:
-        changed = False
-        for word in _LEADING_PRONOUNS:
-            if text.startswith(word):
-                text = text[len(word):]
-                anaphoric = True
-                changed = True
-                break
-        if changed:
-            continue
-        for word in _LEADING_WORDS:
-            if text.startswith(word):
-                text = text[len(word):]
-                changed = True
-                break
-        if changed:
-            continue
-        if text and text[0] in _LEADING_PRONOUN_CHARS:
-            text = text[1:]
-            anaphoric = True
-            changed = True
-            continue
-        if text and text[0] in _LEADING_CHARS:
-            text = text[1:]
-            changed = True
-            continue
-        if text and text[-1] in _TRAILING_CHARS:
-            text = text[:-1]
-            changed = True
-    return text, anaphoric
+    @staticmethod
+    def split_context(query: str) -> tuple[str, str]:
+        segments = [seg.strip() for seg in query.splitlines() if seg.strip()]
+        return "\n".join(segments[:-1]), segments[-1] if segments else ""
 
+    def _resolve(self, surface: str, literal: str) -> SubjectMatch:
+        owners = self._by_surface.get(surface, ())
+        refs = self._references.get(surface, ())
+        if refs and not owners:
+            return SubjectMatch(literal, refs[0].name, refs[0].kind, references=tuple(refs))
+        members = dict.fromkeys(
+            key for owner in owners
+            for key in (self.entry(owner).members or (owner,)) if key in self._entries
+        )
+        if len(members) == 1:
+            entry = self.entry(next(iter(members)))
+            alias = normalize_name(entry.name) != surface
+            return SubjectMatch(literal, entry.name, "project", entity_id=entry.entity_id,
+                                from_alias=alias, alias_surface=literal if alias else "")
+        return SubjectMatch(literal, literal, "concept", members=tuple(members),
+                            candidates=tuple(self.entry(key).name for key in members))
 
-def _is_name_like(fragment: str, *, min_len: int = 3) -> bool:
-    """未绑定片段的形似专名判定：纯短文本、不含功能/量词字。"""
-    if not fragment:
-        return False
-    has_cjk = any("\u3400" <= ch <= "\u9fff" or "\U00020000" <= ch <= "\U0003134f" for ch in fragment)
-    if not has_cjk:
-        return False
-    if len(fragment) < min_len:
-        return False
-    if any(ch in _RAW_SUBJECT_FORBIDDEN_CHARS for ch in fragment):
-        return False
-    return True
+    @staticmethod
+    def _standalone_spans(raw, spans, hints):
+        """弱别名和带有未知限定语的嵌入名称，留给原问句检索，避免强制替换。"""
+        fragments = [f for f, _ in subject_fragments(raw)] if spans else []
+        projects = [item for _, _, item in spans if item.kind == "project"]
+        for left, right, item in spans:
+            # 带行政区限定的条例简称须整体命中目录，不能丢掉未核实的前缀。
+            if item.kind == "article" and item.surface.endswith("条例") and item.surface != item.name:
+                prefix = raw[:left].rstrip().removesuffix("的")
+                if prefix.endswith(("省", "市", "区", "县")):
+                    hints.append(item)
+                    continue
+            if item.kind in ("project", "concept"):
+                before = raw[:left]
+                after = raw[right:]
+                coordinated = before.endswith(("和", "跟", "与", "、", "及")) or after.startswith(
+                    ("和", "跟", "与", "、", "及")
+                )
+                # 名称后另起分句并以代词回指时，本轮已给出指代对象。
+                resumed = after.lstrip("，,。；; ").startswith(("它", "他", "她", "该项目"))
+                if not coordinated and not resumed:
+                    if (item.from_alias and any(p.entity_id != item.entity_id for p in projects)
+                            and not any(item.surface in p.name for p in projects)):
+                        continue
+                    # 目录外的限定语与问句中的动作前缀分开。“听某曲”的动作不属于曲名。
+                    if any(f != item.surface and f.endswith(item.surface)
+                           and raw[:right].endswith(f)
+                           and not before.endswith(("看", "听", "学", "查", "找", "说", "介绍"))
+                           and not before.endswith(_region_terms(before))
+                           for f in fragments):
+                        hints.append(item)
+                        continue
+            yield left, right, item
+
+    def _occurrences(self, norm, positions):
+        """项目名称中间可插入一个“的”，其余部分仍须合成完整目录名。"""
+        joined = norm.replace("的", "")
+        offsets = [i for i, c in enumerate(norm) if c != "的"]
+        for surface in self._surfaces:
+            left = norm.find(surface)
+            while left >= 0:
+                end = left + len(surface)
+                yield surface, positions[left], positions[end - 1] + 1
+                left = norm.find(surface, end)
+            if joined == norm or surface not in self._by_surface:
+                continue
+            left = joined.find(surface)
+            while left >= 0:
+                end = left + len(surface)
+                first, last = offsets[left], offsets[end - 1]
+                prefix, _, suffix = norm[first:last + 1].partition("的")
+                if len(prefix) >= 2 and len(suffix) >= 2 and "的" not in suffix:
+                    yield surface, positions[first], positions[last] + 1
+                left = joined.find(surface, end)
+
+    def analyze(self, text: str, origin: str = "current") -> SubjectAnalysis:
+        raw = text.strip()
+        # 保留原句位置；从长到短占用区间，避免短别名抢占正式名称，
+        # 也不让别名替换在已改写的正文上级联生效。
+        letters, positions = [], []
+        for i, char in enumerate(raw):
+            normalized = normalize_name(char)
+            letters.append(normalized)
+            positions.extend([i] * len(normalized))
+        norm = "".join(letters)
+        occupied: set[int] = set()
+        spans = []
+        # 编号保留分隔符和前导零，不能用去标点的名称索引匹配长数字的子串。
+        for number in _PERSON_NUMBER.finditer(raw.translate(_NUMBER_WIDTH)):
+            refs = self._people_by_number.get(number[0])
+            if refs:
+                match = SubjectMatch(raw[number.start():number.end()], refs[0].name, "person", origin=origin,
+                                     references=tuple(refs))
+                spans.append((*number.span(), match))
+                occupied.update(range(*number.span()))
+        for surface, left, right in self._occurrences(norm, positions):
+            if not occupied.isdisjoint(range(left, right)):
+                continue
+            # 补回成对右括号，避免别名改写后遗留孤立符号。
+            if (right < len(raw) and raw[right] in "）)"
+                    and raw[left:right].count("（") + raw[left:right].count("(")
+                    > raw[left:right].count("）") + raw[left:right].count(")")):
+                right += 1
+            match = self._resolve(surface, raw[left:right])
+            spans.append((left, right, replace(match, origin=origin)))
+            occupied.update(range(left, right))
+
+        hints = []
+        spans = list(self._standalone_spans(raw, spans, hints))
+        subjects = {}
+        rewritten = raw
+        for left, right, match in sorted(spans, reverse=True):
+            if match.from_alias:
+                rewritten = rewritten[:left] + match.name + rewritten[right:]
+        for _, _, match in sorted(spans):
+            key = (match.kind, match.entity_id or match.name, match.references)
+            subjects.setdefault(key, match)
+        return SubjectAnalysis(
+            subjects=tuple(subjects.values()), rewritten_query=rewritten,
+            generic=not subjects, region_terms=_region_terms(norm), hints=tuple(hints),
+            mention_intent=any(word in norm for word in _MENTION_INTENT_WORDS),
+        )
 
 
 def _region_terms(norm: str) -> tuple[str, ...]:
@@ -344,159 +292,3 @@ def _region_terms(norm: str) -> tuple[str, ...]:
             end += 1
         found.append(norm[index:end])
     return tuple(dict.fromkeys(found))
-
-
-def _is_region_generic_phrase(fragment: str, region_terms: Sequence[str]) -> bool:
-    """区域词 + 泛化词结尾（如「西安饮食」）→ 区域短语而非限定主体。"""
-    for term in region_terms:
-        if fragment.startswith(term) and len(fragment) > len(term):
-            return fragment[len(term):] in _REGION_GENERIC_TAILS
-    return False
-
-
-def _predicate_preceded(norm: str, surface: str) -> bool:
-    """片段的 norm 文本中每次出现都紧跟谓词 → 谓语补语，不是主体。"""
-    start = 0
-    occurrences = 0
-    predicate_hits = 0
-    while True:
-        index = norm.find(surface, start)
-        if index < 0:
-            break
-        occurrences += 1
-        head = norm[:index]
-        if any(head.endswith(word) for word in _PREDICATE_WORDS) or (head and head[-1] in _PREDICATE_CHARS):
-            predicate_hits += 1
-        start = index + len(surface)
-    return occurrences > 0 and predicate_hits == occurrences
-
-
-def _resolve_fragment(self: EntityCatalog, fragment: str) -> SubjectMatch | None:
-    """单片段实体消解：整片匹配 > 嵌入项目面 > 官方名超串唯一。"""
-    norm = normalize_name(fragment)
-    if not norm:
-        return None
-
-    def surface_text_for(surface_norm: str, entry: EntityEntry) -> str:
-        """返回与 norm 匹配的目录词面原文（改写替换用）。"""
-        for candidate in (entry.name, *entry.aliases):
-            if normalize_name(candidate) == surface_norm:
-                return candidate
-        return surface_norm
-
-    # 1) 片段整体等于某 surface（官方名/别名）。
-    ids = self._by_surface.get(norm)
-    if ids:
-        entries = [e for e in (self._entries[i] for i in ids) if e.kind == "project"]
-        concept_entries = [e for e in (self._entries[i] for i in ids) if e.kind == "concept"]
-        if len(entries) == 1 and not concept_entries:
-            entry = entries[0]
-            norm_name = normalize_name(entry.name)
-            matched_norm = next(
-                (normalize_name(a) for a in entry.aliases if normalize_name(a) == norm),
-                norm,
-            )
-            return SubjectMatch(
-                surface=fragment, name=entry.name, kind="project",
-                entity_id=entry.entity_id or None,
-                from_alias=matched_norm != norm_name,
-                alias_surface=surface_text_for(matched_norm, entry) if matched_norm != norm_name else "",
-            )
-        if concept_entries and len(entries) <= 1:
-            concept = concept_entries[0]
-            members = tuple(self._entries[m].name for m in concept.members if m in self._entries)
-            if len(members) >= 2:
-                return SubjectMatch(
-                    surface=fragment, name=concept.name, kind="concept",
-                    entity_id=concept.entity_id, members=concept.members,
-                    candidates=members,
-                )
-        if len(entries) > 1:
-            return SubjectMatch(
-                surface=fragment, name=fragment, kind="concept",
-                members=tuple(e.entity_id for e in entries),
-                candidates=tuple(e.name for e in entries),
-            )
-        # 项目+概念同名等退化情形：按项目处理（唯一时）。
-        if entries:
-            entry = entries[0]
-            return SubjectMatch(
-                surface=fragment, name=entry.name, kind="project",
-                entity_id=entry.entity_id or None,
-                from_alias=normalize_name(entry.name) != norm,
-            )
-    # 2) 嵌入匹配：片段内出现更长的项目 surface（如「耀州窑半刀泥刻花技法」
-    #    内嵌「耀州窑」）；概念面只有整片匹配才算（「青海皮影」≠「皮影」）。
-    embedded: list[tuple[str, str]] = []  # (surface_norm, entity_id)
-    for surface_norm, surface_ids in self._by_surface.items():
-        if len(surface_norm) < 2 or surface_norm == norm:
-            continue
-        if surface_norm in norm:
-            for entity_id in surface_ids:
-                entry = self._entries[entity_id]
-                if entry.kind == "project":
-                    embedded.append((surface_norm, entity_id))
-    if embedded:
-        # 同一别名嵌在长问句中仍可能指向多个项目，不能按项目编号选定其中一个。
-        surface_norm, entity_id = max(embedded, key=lambda item: len(item[0]))
-        members = tuple(key for surface, key in embedded if surface == surface_norm)
-        if len(members) > 1:
-            return SubjectMatch(
-                surface=fragment, name=surface_norm, kind="concept", members=members,
-                candidates=tuple(self._entries[key].name for key in members),
-            )
-        entry = self._entries[entity_id]
-        alias_surface = surface_text_for(surface_norm, entry)
-        is_alias = alias_surface != entry.name
-        return SubjectMatch(
-            surface=fragment, name=entry.name, kind="project",
-            entity_id=entry.entity_id or None,
-            from_alias=is_alias,
-            alias_surface=alias_surface if is_alias else "",
-        )
-    # 3) 官方名超串唯一绑定（如「老腔」⊂「华阴老腔」，且片段未整片命中）。
-    containing: list[EntityEntry] = []
-    for entry in self._entries.values():
-        if entry.kind != "project":
-            continue
-        entry_norm = normalize_name(entry.name)
-        if len(norm) < len(entry_norm) and entry_norm.find(norm) >= 0:
-            containing.append(entry)
-    if len(containing) == 1:
-        entry = containing[0]
-        return SubjectMatch(
-            surface=fragment, name=entry.name, kind="project",
-            entity_id=entry.entity_id or None, from_alias=True,
-            alias_surface=entry.name,
-        )
-    if len(containing) > 1:
-        return SubjectMatch(
-            surface=fragment, name=fragment, kind="concept",
-            candidates=tuple(e.name for e in sorted(containing, key=lambda e: e.name)),
-        )
-    return None
-
-
-def _rewrite_aliases(self: EntityCatalog, raw: str, subjects: Sequence[SubjectMatch]) -> str:
-    """把查询中的别名词面替换为官方名（最长优先；大小写不敏感）。
-
-    只替换消解命中的目录词面（``alias_surface``），不吞并片段其余部分。
-    """
-    replacements = []
-    seen: set[str] = set()
-    for match in subjects:
-        if match.kind != "project" or not match.from_alias:
-            continue
-        surface = match.alias_surface or match.surface
-        if surface == match.name or surface in seen:
-            continue
-        seen.add(surface)
-        replacements.append((surface, match.name))
-    if not replacements:
-        return raw
-    replacements.sort(key=lambda pair: (-len(normalize_name(pair[0])), pair[0]))
-    result = raw
-    for surface, official in replacements:
-        pattern = re.compile(re.escape(surface), re.IGNORECASE)
-        result = pattern.sub(lambda _: official, result)
-    return result
