@@ -691,6 +691,23 @@ class TestPatchDraft:
             c["card_id"] for c in payload["choice_cards"]
         ]
 
+    def test_destination_is_retained_separately_from_departure(self, env):
+        client, _ = env
+        created = _create_draft(client, _create_thread(client))
+        response = client.patch(
+            f"/api/v1/planning/drafts/{created['draft_id']}",
+            headers=SessionIdentityProviderStub.headers("u1"),
+            json={"set_fields": [
+                {"field": "destination", "value": "渭南", "source": "user_input"},
+                {"field": "departure_location", "value": "铜川", "source": "user_input"},
+            ]},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["requirements"]["destination"] == {"value": "渭南", "source": "user_input"}
+        assert data["requirements"]["departure_location"]["value"] == "铜川"
+        assert "目的地：渭南" in data["readiness"]["summary_lines"]
+
     def test_unknown_field_422(self, env):
         client, _ = env
         thread_id = _create_thread(client)
@@ -699,7 +716,7 @@ class TestPatchDraft:
             f"/api/v1/planning/drafts/{created['draft_id']}",
             headers=SessionIdentityProviderStub.headers("u1"),
             json={"set_fields": [
-                {"field": "destination", "value": "西安", "source": "user_input"},
+                {"field": "unknown_location", "value": "西安", "source": "user_input"},
             ]},
         )
         assert r.status_code == 422

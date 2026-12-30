@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import re
 
 from .opening_hours import opening_conflict
+from .visit_scope import VisitScope
 from .place_identity import same_landing_point, same_route_place
 
 
@@ -503,7 +504,7 @@ def _return_attempt_destination(plan: "ActivityPlan", departure: Place | None) -
     当作已知；没有这种交通段时保持 ``None``，让调用方继续报“尚未安排返程”。
 
     判定只用地名本身：去掉末尾 市/区/县 后，目的地核心名以出发地核心名
-    开头（如「西安北站」以「西安」开头）且两者不完全相同，即视为返程意图
+    开头（如「西安北站」以「西安」开头），或与出发地同名但标识不同，视为返程意图
     终点。这不依赖 provider 归属记录，也不宣称终点已核实属于出发地城市。
 
     只看整条行程最后一段交通：返程是旅程的终点动作。中途经过「西安北站」
@@ -534,8 +535,6 @@ def _return_attempt_destination(plan: "ActivityPlan", departure: Place | None) -
         return None
     dest_core = _place_core_name(name)
     starts_with = bool(dep_core and dest_core.startswith(dep_core))
-    if name == dep_name:
-        return None  # 与出发地完全相同，不属于“归属未核实的返程尝试”
     if starts_with or place_relation(dep_name, name) in {"same", "contains"}:
         return name
     return None
@@ -651,6 +650,8 @@ def lodging_coverage(plan, expected_nights: int, *,
                 "chosen_activity_id": selected[0].activity_id,
             })
         status, item = classify(selected)
+        if status == "missing" and "住宿" in plan.visit_scope.self_arranged:
+            status = "self_arranged"
         place = item.place if item is not None else None
         slots.append({
             "night": night_day,
@@ -703,7 +704,7 @@ def lodging_coverage(plan, expected_nights: int, *,
         status = ("not_needed" if not explicit or all(
             item.lodging_arrangement == "none" for item in explicit)
             else "arranged")
-    elif not explicit:
+    elif not explicit and unresolved:
         status = "unconfirmed"
     elif unresolved == 0 and placed == expected:
         status = "confirmed"
@@ -831,7 +832,7 @@ def implicit_moves_with_scope(plan, place_scope=None) -> tuple[dict, ...]:
     只有两端归属都经已核实 scope 解析到不同城市时才标 ``cross_city``；
     归属未知时不猜测跨城，交由报告标注未核实。
     """
-    _, _, moves, _ = analyze_position_chain(plan.days, plan.departure)
+    _, _, moves, _ = analyze_position_chain(plan.days, plan.route_start)
     rows = []
     for move in moves:
         row = dict(move)
@@ -1199,6 +1200,7 @@ class ActivityPlan(Value):
     departure_date: str | None = None
     requested_days: int | None = Field(default=None, ge=1, le=366)
     round_trip_required: bool = False
+    visit_scope: VisitScope = VisitScope()
     days: tuple[Day, ...] = ()
 
     @model_validator(mode="after")
@@ -1255,13 +1257,63 @@ class ActivityPlan(Value):
         # 硬冲突只校验**已声明的交通起点**；非交通地点变化按隐式移动推进
         # （见 analyze_position_chain 的说明）。
         conflicts, conflict_count, _implicit, _omitted = analyze_position_chain(
-            self.days, self.departure)
+            self.days, self.route_start)
         if conflict_count:
             raise PositionChainConflict(conflict_count, conflicts)
         return self
 
+    @property
+    def route_start(self):
+        return None if "往返" in self.visit_scope.self_arranged else self.departure
+
+    def meal_gap_days(self):
+        if "餐饮" in self.visit_scope.self_arranged:
+            return []
+        limited = {window.day for window in self.visit_scope.windows}
+        return [day.day_index for day in self.days if day.items and day.day_index not in limited
+                and not any(item.kind == "dining" for item in day.items)]
+
+    def scope_findings(self, route_durations=None):
+        """查证过的车程优先于提案。缺时刻只能说明尚未证实，不能断言已越界。"""
+        excluded = self.visit_scope.self_arranged
+        for window in self.visit_scope.windows:
+            if self.requested_days and window.day > self.requested_days:
+                yield Finding(code="outside_visit_window", day_index=window.day,
+                              message=f"第{window.day}天的限定时段超出当前行程天数，请核对需求")
+                continue
+            starts = [item.start_minute for day in self.days if day.day_index == window.day
+                      for item in day.items]
+            if not any(t is not None and window.start <= t < window.end for t in starts):
+                yield Finding(code="visit_time_unknown", day_index=window.day,
+                              message=f"第{window.day}天限定时段内尚无明确安排")
+        for day in self.days:
+            for item in day.items:
+                if ((item.kind == "dining" and "餐饮" in excluded)
+                        or (item.kind == "lodging" and "住宿" in excluded
+                            and item.lodging_arrangement not in {"none", "self_arranged"})):
+                    yield Finding(code="self_arranged_conflict", day_index=day.day_index,
+                                  activity_id=item.activity_id,
+                                  message=f"第{day.day_index}天「{item.title}」属于用户自理事项")
+            windows = [w for w in self.visit_scope.windows if w.day == day.day_index]
+            if not windows:
+                continue
+            limits = "、".join(w.label().split("@")[1] for w in windows)
+            for item in day.items:
+                start = item.start_minute
+                end = _effective_end(item, route_durations)
+                if start is not None and not any(
+                        w.start <= start < w.end and (end is None or end <= w.end)
+                        for w in windows):
+                    code, reason = "outside_visit_window", "超出委托时段"
+                elif start is None or end is None:
+                    code, reason = "visit_time_unknown", "缺少起止依据，无法核对委托时段"
+                else:
+                    continue
+                yield Finding(code=code, day_index=day.day_index, activity_id=item.activity_id,
+                              message=f"第{day.day_index}天「{item.title}」{reason} {limits}")
+
     def findings(self, return_fact=None, route_durations=None) -> tuple[Finding, ...]:
-        findings = []
+        findings = list(self.scope_findings(route_durations))
         if not any(day.items for day in self.days):
             findings.append(Finding(code="empty_itinerary", message="尚无有效行程活动"))
         if self.round_trip_required and self.departure is None:
@@ -1410,7 +1462,7 @@ class ActivityPlan(Value):
         return self.return_fact().day_index
 
     def position_chain(self) -> tuple[dict, ...]:
-        current = self.departure
+        current = self.route_start
         prior_day = 0
         rows = []
         for day in self.days:
@@ -1460,4 +1512,5 @@ class ActivityPlan(Value):
         return cls.model_validate_json(json.dumps(raw, ensure_ascii=False))
 
     def to_payload(self):
-        return self.model_dump(mode="json")
+        # 未声明范围的历史工作稿保持原有序列化形状。
+        return self.model_dump(mode="json", exclude={"visit_scope"} if self.visit_scope == VisitScope() else set())

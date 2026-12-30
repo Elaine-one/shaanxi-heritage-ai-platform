@@ -1882,6 +1882,36 @@ def _requirements(**fields):
     return requirements
 
 
+@pytest.mark.asyncio
+async def test_limited_visit_protects_boundaries_and_excludes_self_arranged(composition):
+    store = composition.persistence.planning_store
+    req = _requirements(travel_days=2, self_arranged=["往返", "餐饮", "住宿"],
+                        time_windows=["1@09:30-11:30", "2@14:00-16:00"])
+    store.draft = copy_draft(store.draft, requirements=req)
+    items = [{"kind": "poi", "place": place("展厅"), "title": "参观",
+              "start_time": "09:30", "duration_minutes": 120}]
+    days = [{"day_index": 1, "items": items}, {"day_index": 2, "items": [
+        {**items[0], "start_time": "14:00"}]}]
+    for start in ("09:29", "09:31", "11:30"):
+        items[0]["start_time"] = start
+        response = await submit(composition, "replace_days", days=days)
+        assert not response.ok and response.details["kind"] == "outside_visit_window"
+    items[0]["start_time"] = "09:30"
+    response = await submit(composition, "replace_days", days=days)
+    assert response.ok, response.error_message
+    revision = saved(composition, response)
+    plan = ActivityPlan.from_payload(revision.payload)
+    delivery = delivery_status(store.draft, revision, plan)
+    assert delivery["readiness_ready"] and not delivery["meal_gap_days"]
+    assert not {"return_unclosed", "meal_uncovered", "lodging_coverage_incomplete"}.intersection(
+        row["code"] for row in delivery["advisories"])
+    from Agent.orchestration.report.simplified_report import build_trip_facts
+    facts = build_trip_facts(plan.to_payload(), [])
+    assert facts["lodging"]["self_arranged_nights"] == 1
+    assert not facts["coverage"]["meal_gap_days"]
+    assert not list(plan.scope_findings())
+
+
 def _working_payload(day_items, *, requested_days=1, plan_date="2026-12-14",
                      requirements_version=1):
     return {

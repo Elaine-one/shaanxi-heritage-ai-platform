@@ -240,6 +240,9 @@ def _day_record(day, place: Place | None, reason: str) -> dict:
 def derive_return_fact(plan: ActivityPlan, scope: PlaceScope | None = None) -> ReturnFact:
     """从统一活动序列推导最终返程；不读写存储，不做网络调用。"""
     scope = scope or PlaceScope.structural()
+    if "往返" in plan.visit_scope.self_arranged and not plan.round_trip_required:
+        return ReturnFact(status="not_required", target=None, basis="unverified",
+                          reason="self_arranged")
     departure = plan.departure
     if departure is None:
         return ReturnFact(status="not_required", target=None, basis="unverified",

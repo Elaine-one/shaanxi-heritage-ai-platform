@@ -47,6 +47,9 @@ FINDING_CATEGORIES = {
     "opening_hours_conflict": "decision",
     "route_time_conflict": "decision",
     "return_missing": "decision",
+    "outside_visit_window": "decision",
+    "self_arranged_conflict": "decision",
+    "visit_time_unknown": "verification",
     "place_unknown": "verification",
     "route_unmeasured": "verification",
     "optional_dependency": "verification",
@@ -664,6 +667,11 @@ def assess_workspace(facts: WorkspaceFacts) -> Assessment:
 
     if facts.blockers:
         add(-1, 3, "workspace_blocked")
+    for code, severity in (("outside_visit_window", 2), ("self_arranged_conflict", 2),
+                           ("visit_time_unknown", 1)):
+        issues = [row for row in findings if row.get("code") == code]
+        if issues:
+            add(-0.5, severity, code, {"issues": issues[:8]})
     if core_conflicts:
         add(0, 2, "frozen_itinerary_conflict", {
             "conflicts": [_strip_conflict_row(row) for row in core_conflicts],

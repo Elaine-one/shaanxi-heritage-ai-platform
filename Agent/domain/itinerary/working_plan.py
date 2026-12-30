@@ -189,10 +189,7 @@ def delivery_status(draft, revision, itinerary, *, findings=None, return_fact=No
     if itinerary is not None:
         important_implicit = [row for row in implicit_moves_with_scope(itinerary, place_scope)
                               if row.get("cross_city")]
-    meal_gap_days = []
-    if itinerary is not None:
-        meal_gap_days = [day.day_index for day in itinerary.days
-                         if day.items and not any(item.kind == "dining" for item in day.items)]
+    meal_gap_days = itinerary.meal_gap_days() if itinerary is not None else []
     item_kinds = {
         item.activity_id: item.kind
         for day in (itinerary.days if itinerary else ())
@@ -265,7 +262,7 @@ def working_view(draft, plan, revision, itinerary, place_scope=None,
                                     report=prediction_report_view(report_prediction))
         return_day = return_fact.day_index
         _, _, implicit_moves, omitted_implicit = analyze_position_chain(
-            itinerary.days, itinerary.departure)
+            itinerary.days, itinerary.route_start)
     else:
         findings, return_day = [], None
         implicit_moves, omitted_implicit = [], 0

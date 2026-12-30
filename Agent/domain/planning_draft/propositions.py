@@ -118,7 +118,7 @@ _BARE_QUANTITY_QUOTE = re.compile(r"(?:\d{1,2}|[一二两三四五六七八九�
 #: 文本偏好字段可合法以否定标记开头（“不要辣”“不要太赶”），
 #: 否定守卫只约束其左侧紧邻而非 quote 自身开头。
 _LEADING_NEGATION_ALLOWED_FIELDS: frozenset[str] = frozenset(
-    {"special_requests", "pace"})
+    {"special_requests", "pace", "self_arranged", "time_windows", "experience_request"})
 
 
 def normalize_evidence_text(text: str) -> str:
@@ -500,6 +500,22 @@ def _verify_fields(fields: Mapping[str, Any], *, conflicts: Mapping[str, Any],
                     "重提或用 ask_user 确认",
                     server_value=computed_value(computed)))
                 continue
+        elif field == "time_windows":
+            # 有明确数字钟点时，至少要与所引时段有关。口语换算与指代由模型解释。
+            clocks = re.findall(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)", normalized_quote)
+            if len(clocks) >= 2 and not any(f"{int(h):02d}:{m}" in v for h, m in clocks for v in checked_value):
+                rejected.append(_reject(field, "quote_not_relevant",
+                                        "限定时段与引用的钟点无交集，请核对用户原话"))
+                continue
+        elif field == "experience_request" and normalize_evidence_text(checked_value) not in normalized_quote:
+            rejected.append(_reject(field, "quote_not_relevant",
+                                    "体验意向须直接摘录含具体动作的用户原话，勿只填兴趣分类"))
+            continue
+        elif field == "destination" and normalize_evidence_text(checked_value) not in normalized_quote:
+            rejected.append(_reject(
+                field, "quote_not_relevant",
+                "目的地须引用用户原话中明确要去的地方。不要从项目归属、出发地或建议推断。"))
+            continue
         elif (field == "heritage_interests"
               and not _heritage_items_in_quote(
                   checked_value, normalized_quote)):
@@ -645,6 +661,9 @@ def _assumption_updates(assumptions: Mapping[str, Any], *,
         if field not in FIELD_LABELS:
             rejected.append(_reject(field, "invalid_field",
                                     f"未知字段: {field}"))
+            continue
+        if field in {"time_windows", "self_arranged", "experience_request"}:
+            rejected.append(_reject(field, "invalid_value", "委托范围和体验意向须由用户明确指定"))
             continue
         if not isinstance(declared, Mapping) or "value" not in declared:
             rejected.append(_reject(field, "invalid_value",

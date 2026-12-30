@@ -48,6 +48,29 @@ def _rejected_reasons(result):
 
 # ── quote 存在性 ─────────────────────────────────────────────────────────
 
+def test_scoped_request_is_grounded_and_not_a_permanent_preference():
+    text = "2028年3月6日，早上9点到11点，我要试做纸花，来回自己管"
+    fields = {"experience_request": {"value": "试做纸花", "quote": "我要试做纸花"},
+              "time_windows": {"value": ["1@09:00-11:00"], "quote": "早上9点到11点"},
+              "self_arranged": {"value": ["往返"], "quote": "来回自己管"}}
+    result = _validate(fields, evidence=(text,))
+    assert not result.rejected
+    assert {item["field"] for item in result.updates} == set(fields)
+    fields["experience_request"]["value"] = "试做剪纸"
+    fields["time_windows"]["value"] = ["1@09:30-08:30"]
+    fields["self_arranged"]["value"] = ["其他"]
+    assert set(_rejected_reasons(_validate(fields, evidence=(text,)))) == set(fields)
+    assert not _validate(assumptions={"self_arranged": {"value": ["往返"]}}).updates
+
+
+def test_parenthesized_year_uses_calendar_validation():
+    for year, success in ((2028, True), (2025, False)):
+        quote = f"2月29日（{year}年）"
+        result = _validate({"plan_date": {"value": f"{year}-02-29", "kind": "ymd",
+                                          "quote": quote}}, evidence=(quote,))
+        assert bool(result.updates) is success
+
+
 class TestQuoteExistence:
     def test_quote_must_be_evidence_substring(self):
         result = _validate({
@@ -1034,3 +1057,17 @@ class TestPipelineAndInvariants:
         assert isinstance(result, ProposalResult)
         with pytest.raises(Exception):
             result.updates = ()
+
+
+def test_destination_must_be_grounded_and_survives_unrelated_changes():
+    text = "从汉中去安康看龙舟"
+    result = _validate({"destination": {"value": "安康", "quote": "去安康"}},
+                       evidence=(text,))
+    assert not result.rejected and result.updates[0]["value"] == "安康"
+    bad = _validate({"destination": {"value": "西安", "quote": "看龙舟"}},
+                    evidence=(text,))
+    assert _rejected_reasons(bad)["destination"] == "quote_not_relevant"
+    req = PlanningRequirements().with_update("destination", "安康", "user_input")
+    changed = req.with_update("companion_count", 2, "user_input")
+    assert changed.value_of("destination") == "安康"
+    assert changed.with_deferred("destination").value_of("destination") is None

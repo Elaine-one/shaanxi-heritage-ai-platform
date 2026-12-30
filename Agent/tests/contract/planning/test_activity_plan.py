@@ -92,6 +92,17 @@ def test_structural_fallback_destination_station_is_return_unverified():
                for f in plan.findings(return_fact=fact))
 
 
+def test_same_name_return_with_unresolved_place_identity_is_not_missing():
+    outward = transport("钟楼", "博物馆")
+    back = transport("博物馆", "钟楼")
+    outward["origin"]["place_id"] = back["destination"]["place_id"] = "poi-clock"
+    plan = parse([dict(day_index=1, items=[outward, back])], departure=place("钟楼"),
+                 requested_days=1, round_trip_required=True)
+    assert plan.return_fact().status == "unclosed"
+    codes = {finding.code for finding in plan.findings()}
+    assert "return_unverified" in codes and "return_missing" not in codes
+
+
 def test_truly_missing_return_keeps_return_missing_wording():
     plan = parse([
         dict(day_index=1, items=[transport("西安", "延安站")]),

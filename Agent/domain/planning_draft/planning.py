@@ -121,7 +121,11 @@ def validate_status_transition(
 # ── 受控字段词表（服务端唯一 schema owner） ──────────────────────────────
 
 FIELD_LABELS: Mapping[str, str] = {
+    "time_windows": "每日限定时段",
+    "self_arranged": "自行解决事项",
+    "experience_request": "具体体验意向",
     "departure_location": "出发地",
+    "destination": "目的地",
     "travel_days": "行程天数",
     "travel_mode": "出行方式",
     "budget_range": "全程总预算范围",
@@ -149,7 +153,7 @@ def budget_value_is_unspecified(value: Any) -> bool:
 
 _ENUM_FIELDS: Mapping[str, frozenset[str]] = {
     "travel_mode": frozenset(
-        {"self_driving", "public_transport", "charter", "undecided"}
+        {"self_driving", "public_transport", "charter", "taxi", "undecided"}
     ),
     "companion_group": frozenset(
         {"solo", "couple", "family", "friends", "group"}
@@ -222,15 +226,18 @@ def critical_missing_labels(readiness: PlanningReadiness) -> tuple[str, ...]:
 #: 不因改为按需补充而从摘要中消失。
 _SUMMARY_FIELD_ORDER: tuple[str, ...] = _REQUIRED_FIELD_NAMES + (
     "companion_group", "budget_tier", "pace", "interests",
-    "heritage_interests", "special_requests", "plan_date",
+    "destination", "heritage_interests", "experience_request", "time_windows",
+    "self_arranged", "special_requests", "plan_date",
 )
 
 REQUIRED_FIELD_NAMES = _REQUIRED_FIELD_NAMES
 
 _TEXT_MAX_LENGTHS: Mapping[str, int] = {
     "departure_location": 50,
+    "destination": 100,
     "budget_range": 80,
     "special_requests": 200,
+    "experience_request": 200,
 }
 
 #: 具体非遗项目兴趣是开放文本数组：不复制固定词表（项目名由用户说出），
@@ -289,6 +296,27 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
         if not isinstance(value, str) or value not in _ENUM_FIELDS[field]:
             raise FieldSpecError(f"字段取值不在受控词表内: {field}")
         return value
+
+    if field in {"time_windows", "self_arranged"}:
+        from Agent.domain.itinerary.visit_scope import VisitScope, VisitWindow
+
+        values = (value,) if isinstance(value, str) else value
+        if (not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 30
+                or any(not isinstance(v, str) or len(v) > 20 for v in values)):
+            raise FieldSpecError(f"{field} 需要非空短文本列表")
+        if field == "self_arranged":
+            try:
+                return VisitScope(self_arranged=tuple(dict.fromkeys(values))).self_arranged
+            except ValueError:
+                raise FieldSpecError("自理项仅可选往返、餐饮、住宿") from None
+        try:
+            windows = sorted((VisitWindow.parse(v) for v in values),
+                             key=lambda w: (w.day, w.start))
+        except ValueError:
+            raise FieldSpecError("限定时段须如 1@09:00-12:30，按行程第几天编号") from None
+        if any(a.day == b.day and a.end > b.start for a, b in zip(windows, windows[1:])):
+            raise FieldSpecError("同日限定时段不能重叠")
+        return tuple(w.label() for w in windows)
 
     if field == "interests":
         if isinstance(value, str):
@@ -356,7 +384,7 @@ def _validate_field_value(field: str, value: Any, source: str) -> Any:
     if not isinstance(value, str):
         raise FieldSpecError(f"字段值类型不合法: {field}")
     cleaned = "".join(ch for ch in value if ch.isprintable()).strip()
-    if field == "departure_location" and not cleaned:
+    if field in {"departure_location", "destination", "experience_request"} and not cleaned:
         raise FieldSpecError(f"字段取值不能为空: {field}")
     if len(cleaned) > _TEXT_MAX_LENGTHS[field]:
         raise FieldSpecError(f"字段文本超长: {field}")
@@ -888,6 +916,7 @@ _CARD_ENUM_OPTIONS: Mapping[str, tuple[tuple[str, str], ...]] = {
         ("self_driving", "自驾"),
         ("public_transport", "公共交通"),
         ("charter", "包车"),
+        ("taxi", "打车"),
         ("undecided", "还没想好"),
     ),
     "companion_group": (
@@ -1106,14 +1135,20 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
         f for f in _CRITICAL_ROUTE_FIELDS
         if f in entries and entries[f].get("source") not in _CONFIRMED_SOURCES
     }
+    # 委托范围从现场开始时，不追问用户如何抵达。场内及多站之间的衔接仍须检查。
+    excluded = set()
+    arranged = entries.get("self_arranged") or {}
+    if arranged.get("source") in _CONFIRMED_SOURCES and "往返" in arranged["value"]:
+        excluded.update(("departure_location", "travel_mode"))
     missing = [f for f in _REQUIRED_FIELD_NAMES
-               if f not in entries or f in unconfirmed_critical]
+               if f not in excluded and (f not in entries or f in unconfirmed_critical)]
     missing_labels = [FIELD_LABELS[f] for f in missing]
     has_preference_source = bool(
         draft.manual_preferences
         or draft.favorite_preferences
         or entries.get("interests")
         or entries.get("heritage_interests")
+        or entries.get("experience_request")
     )
     ready = not any(field in _CRITICAL_ROUTE_FIELDS for field in missing)
 
@@ -1157,7 +1192,10 @@ def compute_readiness(draft: PlanningDraft) -> PlanningReadiness:
                     _INTEREST_LABELS.get(item, item) for item in value
                 ) + inferred_note
             )
-        elif field == "heritage_interests":
+        elif field == "time_windows":
+            spans = [f"第{day}天 {times}" for day, times in (v.split("@") for v in value)]
+            summary_lines.append(FIELD_LABELS[field] + "：" + "、".join(spans) + inferred_note)
+        elif field in {"heritage_interests", "self_arranged"}:
             summary_lines.append(
                 FIELD_LABELS[field] + "：" + "、".join(value) + inferred_note)
         else:
@@ -1195,14 +1233,7 @@ def build_choice_cards(
     提示卡，出行方式出枚举卡；已填写或暂置字段不再出卡。出发日期仍允许默认。
     """
     cards: list[PlanningChoiceCard] = []
-    entries = draft.requirements.entries
-    for field in _REQUIRED_FIELD_NAMES:
-        if field in draft.requirements.deferred:
-            continue
-        if (field in entries
-                and (field not in _CRITICAL_ROUTE_FIELDS
-                     or entries[field].get("source") in _CONFIRMED_SOURCES)):
-            continue
+    for field in compute_readiness(draft).pending_fields:
         options = _CARD_ENUM_OPTIONS.get(field)
         if options:
             cards.append(PlanningChoiceCard(

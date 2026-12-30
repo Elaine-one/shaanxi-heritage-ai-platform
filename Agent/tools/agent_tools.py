@@ -430,7 +430,16 @@ _ASK_USER_DESCRIPTION = (
 # 字段词表/受控值清单渲染（词表 owner 是 domain 词表，此处只渲染一份）：
 # 放在 input_schema 参数说明中——构造合法调用时模型读的是同一轮工具定义，
 # schema 与 description 同样可见；工具描述统一以「fields 参数说明」指向词表。
-_FIELD_WORDS = "可用字段：" + _FIELD_MENU + "。\n"
+_FIELD_WORDS = (
+    "可用字段：" + _FIELD_MENU + "。\n"
+    "destination 只按用户明确要去的地方填写，引用原文，勿混入出发地、否决地点或项目归属地。"
+    "experience_request 逐字摘录本次想做的事（含动作），不能只存兴趣类别。"
+    'time_windows 用字符串数组记录每天委托的起止，如 ["1@09:00-11:30","2@14:00-16:00"]，'
+    "仅限整段委托（含交通）。局部游玩时段或单项预约带对象记入 special_requests。self_arranged 用数组列明确自理或排除项，可选往返、餐饮、住宿。"
+    "均按用户语义填写并引用原文，变更时提交该字段仍有效的全部值，完全取消用 withdraw。"
+    "金额连同人数与合计范围写入 budget_range，禁忌和无障碍等其他限制写 special_requests，勿重复抄录已有字段，改口同步清除旧值，"
+    "改口时保留未撤销的限制。不要将推断的偏好当成原话。\n"
+)
 _FIELD_VALUES_MENU = "受控值（必须用值而非显示名）：\n" + "\n".join(
     f"- {key}: {', '.join(values)}" for key, values in FIELD_INPUT_VALUES.items()
 )

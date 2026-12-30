@@ -120,7 +120,7 @@ def _cover_dates(days: list[dict]) -> str:
     return _pretty_dates(days)
 
 
-_TRAVEL_MODE_LABELS = {"driving": "自驾", "public_transit": "公共交通",
+_TRAVEL_MODE_LABELS = {"driving": "汽车", "public_transit": "公共交通",
                        "walking": "步行", "bicycling": "骑行",
                        "rail": "铁路", "flight": "航班"}
 
@@ -664,10 +664,10 @@ def _movement_caption(days: list[dict]) -> str:
     if not modes:
         return "路线为编辑示意，不替代导航。"
     if modes == {"driving"}:
-        return "路线为编辑示意，不替代导航；自驾路段出发前用导航确认实时路况与停车。"
+        return "路线为编辑示意，不替代导航；行车用时受实时路况影响。"
     if modes <= {"walking", "bicycling"}:
         return "路线为编辑示意，不替代导航；步行/骑行路段出发前用地图确认距离与路口。"
-    labels = {"driving": "自驾", "walking": "步行", "bicycling": "骑行",
+    labels = {"driving": "汽车", "walking": "步行", "bicycling": "骑行",
               "public_transit": "公共交通", "rail": "铁路", "flight": "航班"}
     shown = "、".join(labels.get(mode, mode) for mode in sorted(modes))
     return (f"路线为编辑示意，不替代导航；{shown}路段出发前用地图应用"

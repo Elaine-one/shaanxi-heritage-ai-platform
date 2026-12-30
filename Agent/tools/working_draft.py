@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from Agent.core.contracts import ErrorCode, RevisionStatus, ToolDescriptor
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.core.contracts.tool_receipts import EDIT_RECEIPT_KEY, EditReceipt
+from Agent.domain.itinerary.visit_scope import VisitScope
 from Agent.domain.itinerary.activity_plan import (
     Activity, ActivityPlan, Day, Place, PlaceIdentityConflict, PositionChainConflict,
     REQUIRED_ROUTE_MEASUREMENT_MODES, _schedule_stop_compatible,
@@ -237,8 +238,8 @@ def edit_working_draft_descriptors():
             input_schema={"type": "object", "$defs": defs, "properties": {
                 **version_props,
                 "round_trip_required": {"type": "boolean", "description": (
-                    "行程是否要求最后回到出发地：用户玩完返程时设为 true（常见情形），"
-                    "仅用户明确单程不返回才设 false；未传沿用当前值。")},
+                    "仅受托返回出发地时设 true，"
+                    "用户明确单程、往返自理或只规划指定区间时设 false；未传沿用当前值。")},
                 "days": {"type": "array", "description": 'JSON 日列表数组，例如：[{"day_index":1,"items":[{"kind":"rest","title":"午间休息"}]}]', "minItems": 1, "maxItems": 366, "items": {
                     "type": "object", "properties": {"day_index": {"type": "integer", "minimum": 1},
                         "plan_date": {"type": ["string", "null"]}, "theme": {"type": "string", "maxLength": 300},
@@ -772,6 +773,15 @@ def _route_schedule_validation_issues(persistence, draft, actor, plan, evidence)
                     f"{issue.get('message') or ''}；该路线为城市/区域级综合公交估算，"
                     "不是铁路运行时长或具体班次时刻")
     issues.extend(route_issues)
+    outside = [row for row in plan.scope_findings(durations)
+               if row.code in {"outside_visit_window", "self_arranged_conflict"}]
+    if outside:
+        raise _error(
+            ErrorCode.VALIDATION_ERROR, "；".join(row.message for row in outside[:4]),
+            details={"kind": outside[0].code,
+                     "issues": [row.model_dump() for row in outside[:8]],
+                     "next_step": "未保存。请核对天数和限定时段，排除自理事项。休息也须在时段内。"
+                                  "如需联动修改，一次重提交受影响的整天。"})
     # 结构化班次证据：逐条核对来源记录、日期与依据等级；不把“正文提到车次”
     # 或综合公交估算当成已核实班次。
     schedule_texts: dict[str, str] = {}
@@ -1824,6 +1834,7 @@ def build_edit_working_draft_tools(resolver, place_scope_provider=None, poi_prov
                 raise _error(ErrorCode.VALIDATION_ERROR, "往返要求必须是布尔值")
             raw["round_trip_required"] = round_trip_required
         raw["requested_days"], raw["departure_date"] = requested_days, departure_date
+        VisitScope.from_requirements(draft.requirements).apply(raw)
         by_day = {day["day_index"]: day for day in raw["days"]}
         existing = {item.activity_id: item for day in current.days for item in day.items}
 

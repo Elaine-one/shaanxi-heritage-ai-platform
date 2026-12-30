@@ -18,6 +18,7 @@ from Agent.core.contracts.errors import HarnessRuntimeError
 from Agent.core.contracts.immutable import unfreeze_json
 from Agent.domain.itinerary.activity_plan import ActivityPlan
 from Agent.domain.itinerary.working_plan import working_view
+from Agent.domain.itinerary.visit_scope import VisitScope
 from Agent.domain.plan_artifacts.plan import PlanRevision
 from Agent.domain.planning_draft.requirements_impact import requirement_changes
 
@@ -108,6 +109,13 @@ def _confirmation_blocker(delivery: dict | None, base: dict, *,
                 "message": f"最新行程为 {requested} 天，第 {days} 天仍有超出范围的活动。",
                 "next_step": "读取工作稿，核对需要保留的活动并按最新天数调整保存，再生成攻略。",
             }
+    if itinerary is not None:
+        outside = [row for row in itinerary.scope_findings()
+                   if row.code in {"outside_visit_window", "self_arranged_conflict"}]
+        if outside:
+            return {"status": "needs_itinerary_review", **base,
+                    "reason": outside[0].code, "message": "；".join(row.message for row in outside[:4]),
+                    "next_step": "请按最新时段和自理范围调整活动，再保存行程。"}
     date_mismatch = _confirmation_date_mismatch(draft, itinerary)
     if date_mismatch is not None:
         required, issues = date_mismatch
@@ -217,6 +225,7 @@ def _confirm_working_plan(*, plan_store, draft, actor_user_id: str) -> dict:
                 message="已确认按最新条件保留现有行程，无需调整。",
                 next_step="可以直接生成或更新攻略；仍存在的待核实项会如实标注。")
         payload["requirements_version"] = draft.version
+        VisitScope.from_requirements(draft.requirements).apply(payload)
         itinerary = ActivityPlan.from_payload(payload)
         new_revision = PlanRevision(
             revision_id=str(uuid.uuid4()), plan_id=plan.plan_id,
@@ -313,6 +322,7 @@ def reconcile_working_plan(*, plan_store, draft, previous_draft=None,
                         "读取当前工作稿，按最新条件核对或局部调整受影响的内容并保存，"
                         "再生成攻略；不要直接生成报告或声称行程已核对。")}
         payload["requirements_version"] = draft.version
+        VisitScope.from_requirements(draft.requirements).apply(payload)
         itinerary = ActivityPlan.from_payload(payload)
         new_revision = PlanRevision(
             revision_id=str(uuid.uuid4()), plan_id=plan.plan_id,

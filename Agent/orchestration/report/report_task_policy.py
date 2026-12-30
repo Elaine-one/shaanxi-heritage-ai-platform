@@ -96,7 +96,7 @@ def _trip_facts_text(facts) -> str:
     if nights.get("value") is not None:
         prefix = "" if nights.get("status") == "confirmed" else "预计 "
         parts.append(f"{prefix}{nights['value']} 晚")
-    else:
+    elif lodging.get("unresolved_nights"):
         parts.append("住宿晚数未确认")
     expected_nights = int(lodging.get("expected_nights") or 0)
     if lodging.get("status") == "confirmed" and lodging.get("area_only"):
@@ -245,7 +245,7 @@ def _trip_facts_text(facts) -> str:
     if coverage.get("meal_uncovered"):
         gaps = [str(day) for day in (coverage.get("meal_gap_days") or [])[:10]]
         gap_text = ("第 " + "、".join(gaps) + " 天") if gaps else "部分日期"
-        parts.append(f"餐饮安排：{gap_text}未安排餐饮锚点；正文需给出各天用餐区域/候选或明确写自由用餐"
+        parts.append(f"餐饮安排：{gap_text}未安排餐饮锚点；仅在受托范围内给出用餐区域/候选或明确写自由用餐"
                      "（可用 dining 活动/区域候选表达，不强制具体 POI，可先用只读工具查公开餐饮信息），"
                      "不能只写丰俭由人把选择全部推给用户")
     budget = ((facts or {}).get("budget") or {}).get("value")
@@ -430,7 +430,7 @@ class ReportTaskPolicy:
                     "手册只写现场看点与出行安排，不写项目简介、历史、名录和保护资料。"
                     "只为影响到访的缺口补查场馆或主办方公告，注明来源与查询时间；"
                     "铁路车次与时长以 12306 为准，不能把综合公交估算当高铁车程；"
-                    "不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。"
+                    "解说沿用冻结的预算、时间与住宿晚数，不按天数推算住宿。路线数据须核对起终点、方向及方式，缺证据就留待核实。不得改动冻结工作稿的路线、预算、住宿、时间与行程事实。"
                     "不能只在对话中宣称完成；无法落实时准确说明缺口。")
             else:
                 summary = ("这次攻略还没保存：需要继续完成生成；"

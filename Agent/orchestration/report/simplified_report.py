@@ -1202,7 +1202,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
         item for day in plan.days for item in day.items if item.kind == "lodging"
     ]
     lodging_status = lodging["status"]
-    if not explicit_lodging and expected_nights > 0:
+    if not explicit_lodging and lodging["missing_nights"] > 0:
         lodging_status = "unconfirmed"
         lodging["status"] = lodging_status
     elif expected_nights == 0 and not explicit_lodging:
@@ -1358,8 +1358,7 @@ def build_trip_facts(plan_payload: dict, research_records) -> dict:
     place_coordinates = _place_coordinates(plan, records, verified_route_records)
     dining_days = [day.day_index for day in plan.days
                    if any(item.kind == "dining" for item in day.items)]
-    meal_gap_days = [day.day_index for day in plan.days
-                     if day.items and not any(item.kind == "dining" for item in day.items)]
+    meal_gap_days = plan.meal_gap_days()
     meal_uncovered = bool(meal_gap_days)
     region_level_only = bool(route_rows) and all(
         isinstance(row.get("endpoint_precision"), Mapping)
@@ -1867,7 +1866,7 @@ def _human_value(key: str, value):
     maps = {
         "travel_mode": {"self_driving": "自驾", "public_transport": "公共交通",
                         "high_speed_rail": "高铁", "chartered": "包车",
-                        "charter": "包车", "undecided": "待定"},
+                        "charter": "包车", "taxi": "打车", "undecided": "待定"},
         "companion_group": {"solo": "一个人", "couple": "情侣/夫妻",
                             "family": "家庭出行", "friends": "朋友结伴",
                             "group": "团体"},

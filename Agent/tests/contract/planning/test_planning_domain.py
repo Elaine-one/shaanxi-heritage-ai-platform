@@ -283,7 +283,7 @@ class TestFieldSpec:
 
     def test_unknown_field_rejected(self):
         with pytest.raises(Exception, match="未知字段"):
-            PlanningRequirements().with_update("destination", "西安", "user_input")
+            PlanningRequirements().with_update("unknown_location", "西安", "user_input")
 
     def test_invalid_enum_rejected(self):
         with pytest.raises(Exception, match="受控词表"):
@@ -524,6 +524,15 @@ class TestReadiness:
         assert lines and "美食" in lines[0] and "摄影" in lines[0]
         assert "food" not in lines[0] and "photography" not in lines[0]
 
+    def test_destination_is_visible_but_not_required_or_a_preference(self):
+        draft = _draft(favorites=[])
+        before = compute_readiness(_apply(draft))
+        changed = _apply(draft, ("destination", "渭南", "user_input"))
+        after = compute_readiness(changed)
+        assert "目的地：渭南" in after.summary_lines
+        assert before.pending_fields == after.pending_fields
+        assert before.has_preference_source == after.has_preference_source
+
     def test_heritage_interests_summary_shows_names_after_interests(self):
         draft = _draft(favorites=[_entry()])
         draft = _apply(draft,
@@ -634,7 +643,7 @@ class TestChoiceCards:
             if c.card_id == "card_travel_mode"
         )
         assert [o["value"] for o in travel_mode.options] == [
-            "self_driving", "public_transport", "charter", "undecided",
+            "self_driving", "public_transport", "charter", "taxi", "undecided",
         ]
 
     def test_card_rejects_unknown_kind(self):
@@ -773,17 +782,19 @@ class TestResolveFieldAnswer:
             "travel_mode": "自驾", "companion_group": "家庭出行",
             "budget_tier": "标准", "pace": "轻松悠闲",
             "travel_days": "3", "companion_count": "2",
-            "departure_location": "西安市", "special_requests": "少爬山",
+            "departure_location": "西安市", "destination": "渭南", "special_requests": "少爬山",
             "interests": "摄影", "heritage_interests": "安塞腰鼓",
             "plan_date": "2026-10-01",
             "budget_range": "全程预算暂不确定",
+            "time_windows": "1@09:00-10:00", "self_arranged": "往返",
+            "experience_request": "想跟师傅学剪纸",
         }
         assert set(probes) == set(FIELD_LABELS)
         for field, answer in probes.items():
             ok, _ = resolve_field_answer(field, answer, options=(answer,))
             assert ok is (field in FIELD_ANSWER_FIELDS), field
         assert FIELD_ANSWER_FIELDS.isdisjoint({
-            "departure_location", "budget_range", "special_requests", "plan_date"})
+            "departure_location", "destination", "budget_range", "special_requests", "plan_date"})
 
     def test_unknown_field_rejected(self):
         """自造字段名（冒烟中模型确实会写 departure_place）一律不写。"""

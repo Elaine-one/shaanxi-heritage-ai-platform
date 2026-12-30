@@ -72,6 +72,28 @@ def _plan_and_revision(payload):
     return plan, revision
 
 
+def test_snapshot_checks_limited_hours_and_excluded_services_in_both_views():
+    from Agent.domain.itinerary.visit_scope import VisitScope
+    for fields, duration, kind, state in [
+        ({"time_windows": ["2@10:00-11:00"]}, 60, "poi", "needs_decision"),
+        ({"time_windows": ["1@10:00-11:00"]}, 61, "poi", "needs_decision"),
+        ({"time_windows": ["1@10:00-11:00"]}, 60, "poi", "complete"),
+        ({"time_windows": ["1@10:00-11:00"]}, None, "poi", "partial"),
+        ({"time_windows": ["1@10:00-11:00", "1@14:00-15:00"]}, 60, "poi", "partial"),
+        ({"self_arranged": ["餐饮"]}, 60, "dining", "needs_decision"),
+    ]:
+        payload = _payload([{"kind": kind, "title": "活动", "activity_id": "a",
+                             "place": {"name": "广场", "place_id": "p"},
+                             "start_time": "10:00", "duration_minutes": duration,
+                             "provenance": {"source": "model"}}])
+        VisitScope.from_requirements(_requirements(**fields)).apply(payload)
+        plan, revision = _plan_and_revision(payload)
+        assert delivery_status(_draft(), revision, plan)["report_readiness"] == state
+        assert predict_report_readiness(payload, [])["readiness"] == state
+        VisitScope.from_requirements(PlanningRequirements()).apply(payload)
+        assert "visit_scope" not in payload
+
+
 def _museum_hours_records(name="社火博物馆"):
     return [{
         "record_id": "r-hours", "source": "amap_maps_search_detail",

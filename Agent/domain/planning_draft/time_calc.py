@@ -650,6 +650,9 @@ def compute(prop: Mapping[str, Any], today: date, *,
     normalized = re.sub(r"\s+", "", text)
     if not normalized:
         return ComputeResult.failed("quote 为空，无法解析时间表达")
+    # 括号补注的年份属于紧邻的月日，先还原成同一日期，再走原有歧义与过期检查。
+    normalized = re.sub(r"(?<![\d年])(\d{1,2}月\d{1,2}[日号])[（(](\d{4}年)[）)]",
+                        r"\2\1", normalized)
     if len(_kind_candidates(normalized, kind)) > 1:
         return ComputeResult.ambiguous()
     ctx = _anchor_context(anchor, today)
