@@ -2,13 +2,19 @@
 
 管理人员可以查看平台统计，维护非遗项目、资讯与政策，审核作品、处理论坛举报，并管理用户账号。后台采用 Vue 3、Pinia 和 Element Plus，由 Vite 提供开发服务器和生产构建。
 
-![管理后台非遗项目管理区域，展示筛选条件与项目档案列表](../docs/assets/screenshots/admin-heritage.jpg)
+![后台按名称、分类、级别和地区筛选项目，列表提供首页推荐、编辑与撤回入口](../docs/assets/screenshots/admin-heritage.jpg)
 
 ## 访问与权限
 
 整站入口为 [https://localhost/vue-admin/](https://localhost/vue-admin/)。Django 内置管理站点位于 `/admin/`。两者共用 Django 会话，登录账号需要相应的管理权限。
 
 进入页面前，前端会恢复登录状态。提交操作时，请求携带会话和 CSRF 信息，由 Django 再检查权限。若登录后反复跳转，检查账号权限、浏览器 Cookie 和代理实际连接的服务。
+
+## 项目档案与首页推荐
+
+同名项目可通过公开标识和流布地区区分。编辑档案时可维护认定信息、补充流布地区，或调整发布状态。撤回后项目退出公开展示，保留档案供后续编辑和重新发布。「首页推荐」单独维护首页展示的项目。
+
+后台保存会影响后续[整包导入](../docs/data-design.md#目录导入与恢复)。需要同步问答和图谱时，另行[导出快照并发布知识](../Agent/docs/features/knowledge.md#语料维护与发布)。
 
 ## 本地开发
 
