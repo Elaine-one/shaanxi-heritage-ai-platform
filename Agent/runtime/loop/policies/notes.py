@@ -36,8 +36,9 @@ def _delivery_gaps_text(gaps: list[Mapping]) -> str:
             "不要仅保存粗糙框架就收尾")
 
 
-def _execution_facts_note(state, deadline, *, now=None) -> str | None:
-    """规划轮的执行事实注记（纯服务端回执派生，每步至多一条、≤4 行）。
+def _execution_facts_note(state, deadline, *, now=None, remaining_tokens=None,
+                          last_prompt_tokens=None) -> str | None:
+    """规划轮的执行事实注记（纯服务端回执派生，每步至多一条）。
 
     让模型不必回读自身执行记录就知道：当前工作成果与版本、本轮写入状态
     与未消解的修改失败、剩余墙钟。不含模型声明，不构成任何交付义务。
@@ -47,7 +48,9 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
         return None
     receipts = state.get("working_receipts")
     if not isinstance(receipts, Mapping) or not receipts:
-        return None
+        if remaining_tokens is None:
+            return None
+        receipts = {}
     rows = []
     write = receipts.get("write")
     write = write if isinstance(write, Mapping) else None
@@ -56,6 +59,8 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
         rows.append(f"已保存工作稿 rev={str(write['revision_id'])[:8]}"
                     f" 需求v{write.get('requirements_version')}"
                     + (f"：{statement[:120]}" if statement else ""))
+    elif not receipts:
+        rows.append("本轮尚未取得行程读写回执。若需交付行程，可先保存已有把握的安排，未确认项随稿保留")
     else:
         rows.append("本轮尚无成功保存的工作稿修改")
         if not state.get("planning_has_revision"):
@@ -85,6 +90,10 @@ def _execution_facts_note(state, deadline, *, now=None) -> str | None:
         remaining = None
     if remaining is not None:
         rows.append(f"本轮剩余约 {remaining}s：不足时优先保存已有把握的内容并简短收尾")
+    if remaining_tokens is not None:
+        rows.append(f"本段还可用 {max(0, remaining_tokens)} tokens（含后续每步输入与输出）")
+        if last_prompt_tokens:
+            rows.append(f"上步输入 {last_prompt_tokens} tokens，留足写入与交付所需额度")
     return "〔执行事实〕" + "；".join(rows)
 
 
@@ -173,17 +182,12 @@ BUDGET_TIGHT_NOTE = (
     "已确认的事实与尚未核实的部分如实说明；确实未完成时提示用户回复继续。")
 
 BUDGET_TAIL_NOTE = (
-    "处理预算将尽：不要再发起新的工具调用或扩展内容；用最短的"
-    "话收尾——确认已记录的条件，并告知用户可直接继续对话。")
+    "处理预算将尽，停止扩展研究。优先交付用户要求的成果，尚有必要写入时及时保存。"
+    "只按成功回执说明实际保存的内容，未保存或未完成要明确说明。")
 
 DEADLINE_NUDGE_NOTE = (
     "本轮剩余时间不多：不要开始新的检索或扩展内容；优先把已确认的"
     "安排保存下来并给用户简短结论，确实来不及的部分如实说明。")
-
-SAVE_WINDOW_NOTE = (
-    "〔先保存再研究〕本轮已用超过一半时间且尚无已保存行程："
-    "研究类工具暂时收起。请立即用编辑工具保存当前可用框架"
-    "（缺口可留待核实，不要保存空白占位），保存成功后再继续补充。")
 
 MUTATING_TOOL_STREAK_NOTE = (
     "写入工具 {tool_name} 已连续失败 {count} 次。不要改用其他写入工具绕过校验，"

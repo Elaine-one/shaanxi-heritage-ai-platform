@@ -79,7 +79,7 @@ def _finalization_instruction(*, allowed_tools, local_edit: bool | None) -> str:
                      "禁止传 content，不重写未指定章节）。")
     else:
         save_step = "调用 save_travel_report 保存完整攻略。"
-    return ("进入收尾预留：停止非关键研究和拓展，只做三件事——读取当前工作稿；"
+    return ("进入收尾预留：停止非关键研究和拓展，按需核对当前工作稿；"
             + edit_step + "；" + save_step +
             "来源确实变化时才用 begin_report_task + supersedes_operation_id 重绑定，保持 "
             "purpose/core_requirements 不变。不能把未完成任务说成成功；辅助未知可如实标注，"
@@ -484,6 +484,7 @@ class ReportTaskPolicy:
         return TaskContract(key="report",
             # 单次生成约 5–12 步；保留余量覆盖补查与一次结构修正。
             token_budget=600000, model_steps=35, tool_rounds=30,
+            share_planning_budget=True,
             allowed_tools=stage_tools,
             wall_seconds=900,
             reserve_tokens=64000, reserve_steps=3, reserve_seconds=90, output_tokens=16384,

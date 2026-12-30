@@ -62,7 +62,6 @@ from ..policies.notes import (
     GENERIC_FINALIZATION_NOTE,
     MUTATING_TOOL_STREAK_NOTE,
     READONLY_TOOL_STREAK_NOTE,
-    SAVE_WINDOW_NOTE,
     LENGTH_CONTINUATION_NOTE,
     SILENT_DONE_NOTE,
     _budget_exhausted_note,
@@ -78,8 +77,6 @@ from ..policies.tool_schedule import (
     PLANNING_ACTIVATION_SKILL_NAMES,
     conflicting_parallel_ids,
     finalization_blocked,
-    narrow_to_save_window as _save_window_tools,
-    save_window_active as _save_window_active,
     stage_allowed_tools as _stage_allowed_tools,
 )
 from ..support import (
@@ -881,7 +878,8 @@ class AgentStepsMiddleware(AgentMiddleware):
                 deadline += timedelta(seconds=max(0, task.wall_seconds - rt.limits.wall_clock_deadline_seconds))
             policy = {"task_policy_key": task.key, "deadline": deadline.isoformat(),
                 "model_step_limit": task.model_steps, "tool_round_limit": task.tool_rounds,
-                "task_token_budget": task.token_budget, "task_output_tokens": task.output_tokens}
+                "task_token_budget": _segment_budget(rt, working, task),
+                "task_output_tokens": task.output_tokens}
         total = int(working.get("total_tokens", 0))
         used = total if task else max(0, total - int(working.get("segment_token_base", 0)))
         remaining = _segment_budget(rt, working, task) - used
@@ -903,9 +901,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             return {**policy}
         provider_output_limit = resolve_provider_output_tokens(
             rt.model, capped_output_limit)
-        prepare_tools = _save_window_tools(
-            _stage_allowed_tools(rt, task),
-            active=_save_window_active(rt, working, deadline))
+        prepare_tools = _stage_allowed_tools(rt, task)
         request = ModelRequest(thread_id=ctx.thread_id, run_id=ctx.run_id,
             actor_user_id=rt.actor_user_id, context=rt.context,
             user_input=str(working.get("user_input") or ""),
@@ -1141,15 +1137,14 @@ class AgentStepsMiddleware(AgentMiddleware):
             request_notes.append(system_note_entry(digest_note))
         # 执行事实（纯回执派生）：当前工作成果/本轮写入与未消解失败/剩余
         # 时间。让模型不回读自身记录也知道进度，资源有限时优先保住已有价值。
-        facts_note = (None if task is not None or budget_tight
-                      else _execution_facts_note(state, deadline))
+        facts_note = None
+        if task is None and not budget_tight:
+            usage = getattr(rt, "usage_receipts", None)
+            facts_note = _execution_facts_note(
+                state, deadline, remaining_tokens=token_budget - segment_used,
+                last_prompt_tokens=getattr(usage, "last_settled_prompt_tokens", None))
         if facts_note:
             request_notes.append(system_note_entry(facts_note))
-        save_window = (False if budget_tight
-                       else _save_window_active(rt, state, deadline))
-        if save_window:
-            request_notes.append(system_note_entry(SAVE_WINDOW_NOTE))
-
         logical_call_id = digest([ctx.run_id, "model", rt.execution_attempt, model_steps])
         # 跟踪模型调用中尚无终态回执的预留，用于失败后的保守记账。
         abandoned: dict[str, int] = {}
@@ -1206,8 +1201,7 @@ class AgentStepsMiddleware(AgentMiddleware):
             remaining_wall_clock_seconds=max(
                 0.0, (deadline - utc_now()).total_seconds()),
             usage_receipts=rt.usage_receipts,
-            allowed_tools=(() if budget_tight else _save_window_tools(
-                _stage_allowed_tools(rt, task), active=save_window)),
+            allowed_tools=(() if budget_tight else _stage_allowed_tools(rt, task)),
             task_key=task.key if task else None,
             guidance_mode=(getattr(task, "guidance_mode", "planning") if task
                            else "planning"),
@@ -1329,7 +1323,7 @@ class AgentStepsMiddleware(AgentMiddleware):
                 "deadline": deadline.isoformat(),
                 "model_step_limit": task.model_steps,
                 "tool_round_limit": _tool_round_limit(rt, state, task),
-                "task_token_budget": task.token_budget,
+                "task_token_budget": token_budget,
                 "task_output_tokens": task.output_tokens,
             })
         # 阶段回执提交：产出与 Command **同一份**状态增量 + 响应信封；
@@ -1852,15 +1846,8 @@ class AgentStepsMiddleware(AgentMiddleware):
         # 只按运行期全量放行会让报告阶段仍可执行白名单外的
         # update_draft/start_planning——白名单形同虚设。
         # task 由 after_model 传入：避免每轮重复查库（含 digest 读取）。
-        # schema 披露与执行门使用同一保存窗口投影：窗口内模型即使从旧历史
-        # 发出研究调用，也不会绕过执行门真正联网查询。
-        save_window = _save_window_active(rt, state, _deadline(state))
-        effective_tools = _save_window_tools(
-            _stage_allowed_tools(rt, task), active=save_window)
-        stage_note = (
-            "报告任务阶段工具面（本阶段不能修改工作稿）" if task is not None
-            else ("保存窗口：先把已掌握的内容保存成工作稿，"
-                  "保存后或窗口结束后其余工具恢复" if save_window else ""))
+        effective_tools = _stage_allowed_tools(rt, task)
+        stage_note = "报告任务阶段工具面（本阶段不能修改工作稿）" if task is not None else ""
         call_objs = [
             ToolCallRequest(tool_call_id=str(call["tool_call_id"]),
                             name=str(call["name"]),

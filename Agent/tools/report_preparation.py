@@ -61,7 +61,7 @@ def simplified_report_descriptor():
     # 只保留调用契约（前置、参数、返回状态）；写作规范/查证/冲突处理以
     # export-preview 技能为单一来源，此处不再手写第二份长文。
     return ToolDescriptor(name=REPORT_SAVE_TOOL, description=(
-        "保存本次攻略。先调用 begin_report_task 形成目标，再读取当前工作稿和本会话研究记录；"
+        "保存本次攻略。先调用 begin_report_task 形成目标，按需核对工作稿与研究记录；"
         "资料足够时可直接保存，不强制额外工具调用。"
         "begin 指定 edit_sections 时禁止传 content：仅指定 title 才传新标题，其余指定章节用 edits"
         "（每项含 section 和 text；追加一段省略 find，替换则传可唯一定位的 find 原文，勿复述未修改段落）。"

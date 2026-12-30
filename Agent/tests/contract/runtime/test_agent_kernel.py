@@ -2158,6 +2158,9 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
     assert "rev=abcd1234" in note and "需求v2" in note and "已保存第 1-2 天" in note
     assert "未消解的修改失败 1 项" in note and "活动时间重叠" in note
     assert "剩余约 200s" in note
+    budget_note = _execution_facts_note(
+        planning_state, deadline, now=fixed_now, remaining_tokens=98000, last_prompt_tokens=27000)
+    assert "98000 tokens" in budget_note and "27000 tokens" in budget_note
     # 本轮无成功写入时如实说明，不冒充已有成果
     empty_note = _execution_facts_note(
         {"planning_active": True, "working_receipts": {"read": {}}}, deadline)
@@ -2173,7 +2176,10 @@ def test_execution_facts_note_reports_receipts_deadline_and_requires_planning():
         {"planning_active": True, "working_receipts": {"read": {}},
          "planning_has_revision": True}, deadline)
     assert "尚未保存任何工作稿" not in with_revision_note
-    # 非规划轮 / 空回执不注入
+    # 规划已开始且有预算读数时，即使没有工作稿也能感知资源消耗。
+    pending = _execution_facts_note({"planning_active": True}, deadline, remaining_tokens=45678)
+    assert "45678" in pending and "尚未取得行程读写回执" in pending
+    # 非规划轮或缺少回执和预算读数时不注入
     assert _execution_facts_note(
         {"planning_active": False, "working_receipts": planning_state["working_receipts"]},
         deadline) is None
@@ -2350,8 +2356,8 @@ def test_nonexistent_update_activity_target_resolved_by_later_success():
     ensure_no_unresolved_edits(receipts)
 
 
-class TestPlanningSaveWindow:
-    """规划已激活且零工作版本、墙钟过半：先保存再研究（状态派生，非固定轮次）。"""
+class TestPlanningResearchBudget:
+    """剩余时间用于提醒，允许在首次落稿前核实关键证据。"""
 
     @staticmethod
     def _run(initial, responses, tools=None, capture=None):
@@ -2360,7 +2366,7 @@ class TestPlanningSaveWindow:
         final = asyncio.run(graph.ainvoke(initial, _config(), context=ctx))
         return final, store
 
-    def test_window_hides_research_tools_and_adds_note(self):
+    def test_unwritten_plan_shows_time_and_keeps_tools(self):
         seen = []
         final, store = self._run(
             initial_agent_state(user_input="帮我规划两日行程",
@@ -2371,17 +2377,14 @@ class TestPlanningSaveWindow:
                    make_tool("lookup_travel_route", lambda **kwargs: {"ok": True})],
             capture=lambda request: seen.append(request),
         )
-        allowed = seen[0].allowed_tools
-        assert allowed is not None
-        assert "replace_itinerary_days" in allowed
-        assert "lookup_travel_route" not in allowed
+        assert seen[0].allowed_tools is None
         history = seen[0].model_history or ()
-        assert "先保存再研究" in "".join(
+        assert "本轮剩余约" in "".join(
             str(entry.get("content") or "") for entry in history
             if isinstance(entry, dict))
         assert final["terminal_payload"] == {}
 
-    def test_window_does_not_apply_when_revision_exists(self):
+    def test_research_available_when_revision_exists(self):
         seen = []
         final, store = self._run(
             initial_agent_state(user_input="继续完善行程", deadline_seconds=100,
@@ -2393,7 +2396,7 @@ class TestPlanningSaveWindow:
         assert seen[0].allowed_tools is None
         assert final["terminal_payload"] == {}
 
-    def test_window_rejects_research_call_at_execution_gate(self):
+    def test_research_executes_before_first_save(self):
         research_calls = []
 
         async def research(**kwargs):
@@ -2411,13 +2414,12 @@ class TestPlanningSaveWindow:
                    make_tool("replace_itinerary_days",
                              lambda **kwargs: {"working_revision_id": "rev-1"})],
         )
-        assert research_calls == []
+        assert len(research_calls) == 1
         results = [event.payload for event in store.list_events("r1")
                    if event.type is EventType.TOOL_RESULT]
-        assert results and results[0].get("ok") is False
+        assert results and results[0].get("ok") is True
 
-    def test_slow_research_crossing_half_deadline_activates_window(self, monkeypatch):
-        """慢执行验证：窗口按每一步的剩余墙钟派生，单次慢工具跨过半程后生效。"""
+    def test_slow_research_crossing_half_deadline_preserves_access(self, monkeypatch):
         from datetime import datetime, timedelta
         from Agent.runtime.loop.agent_kernel import steps as steps_module
         from Agent.runtime.loop.support import LoopRuntimeContext
@@ -2429,9 +2431,9 @@ class TestPlanningSaveWindow:
         fake_now = lambda: base + timedelta(seconds=clock["offset"])
         monkeypatch.setattr(steps_module, "utc_now", fake_now)
         from Agent.runtime.loop.policies import budget as budget_policy
-        from Agent.runtime.loop.policies import tool_schedule as schedule_policy
         monkeypatch.setattr(budget_policy, "utc_now", fake_now)
-        monkeypatch.setattr(schedule_policy, "utc_now", fake_now)
+        from Agent.runtime.loop.policies import notes
+        monkeypatch.setattr(notes, "utc_now", fake_now)
         seen, research_calls = [], []
 
         async def slow_research(**kwargs):
@@ -2465,14 +2467,12 @@ class TestPlanningSaveWindow:
         assert len(research_calls) == 1
         assert len(seen) == 2
         assert seen[0].allowed_tools is None
-        assert seen[1].allowed_tools is not None
-        assert "replace_itinerary_days" in seen[1].allowed_tools
-        assert "lookup_travel_route" not in seen[1].allowed_tools
+        assert seen[1].allowed_tools is None
         history_text = "".join(
             str(entry.get("content") or "")
             for entry in (seen[1].model_history or ())
             if isinstance(entry, dict))
-        assert "先保存再研究" in history_text
+        assert "本轮剩余约 40s" in history_text
         assert final["terminal_payload"] == {}
 
 

@@ -350,3 +350,28 @@ def test_planning_limits_are_wired_for_tool_rounds_and_review_budget():
         rt, {"tool_round_limit": 15}, SimpleNamespace(tool_rounds=7)) == 7
     assert _segment_budget(rt, {"planning_active": True}, None) == 409600
     assert _segment_budget(rt, {}, None) == limits.model_token_budget
+
+
+def test_task_can_share_planning_ceiling_without_resetting_spend():
+    from types import SimpleNamespace
+    from Agent.runtime.loop.support import _segment_budget
+
+    limits = for_testing().model_copy(update={"planning_token_budget": 800000})
+    rt = SimpleNamespace(limits=limits)
+    task = SimpleNamespace(key="writing", token_budget=600000, share_planning_budget=True)
+    state = {"planning_active": True, "total_tokens": 550000}
+    assert _segment_budget(rt, state, task) == 800000
+    # 提前转入撰写时仍只允许任务自己的增量。重放或重试不得滚动增加。
+    state["total_tokens"] = 50000
+    cap = _segment_budget(rt, state, task)
+    assert cap == 650000
+    state.update(task_policy_key="writing", task_token_budget=cap, total_tokens=600000)
+    assert _segment_budget(rt, state, task) == cap
+    assert _segment_budget(rt, {}, task) == 600000
+    resumed = {"planning_active": True, "segment_token_base": 700000, "total_tokens": 850000}
+    assert _segment_budget(rt, resumed, task) == 1450000
+    small = SimpleNamespace(limits=limits.model_copy(update={"planning_token_budget": 300000}))
+    assert _segment_budget(small, resumed, task) == 1000000
+    assert _segment_budget(small, {"total_tokens": 50000}, task) == 600000
+    task.share_planning_budget = False
+    assert _segment_budget(rt, state, task) == 600000

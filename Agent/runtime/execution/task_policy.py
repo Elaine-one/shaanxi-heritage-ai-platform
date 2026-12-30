@@ -50,6 +50,8 @@ class TaskContract:
     #: 任务激活注记前缀（内核任务注记 = 前缀 + pending_instruction；
     #: 空串在消费方回退任务无关通用前缀，不拼领域词）。
     activation_note_prefix: str = ""
+    # 任务可使用当前规划段的剩余额度，仍受本任务增量上限约束。
+    share_planning_budget: bool = False
 
     def __post_init__(self):
         if self.input_state is not None:

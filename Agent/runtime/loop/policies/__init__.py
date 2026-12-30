@@ -4,7 +4,7 @@
 本包集中存放内核的纯策略函数：
 - ``budget``——段预算、墙钟 floor、续跑预留、``budget_tight``、
   ``finalizing`` 判定；
-- ``tool_schedule``——阶段/保存窗口工具面、规划激活技能声明、
+- ``tool_schedule``——阶段工具面、规划激活技能声明、
   mutation_scope 互斥与 finalization 门谓词；
 - ``notes``——只消费结构化事实（回执/预算/deadline/缺口/任务声明文案）
   的注记文本组装。

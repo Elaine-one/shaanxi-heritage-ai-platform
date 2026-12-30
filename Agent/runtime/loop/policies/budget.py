@@ -25,7 +25,19 @@ def _segment_budget(rt, state, task) -> int:
     规划技能的成功回执激活 planning_token_budget。已用额度继续累计。
     """
     if task is not None:
-        return task.token_budget
+        # 已用量含进入任务前的规划成本。共享额度的任务在激活时固定累计
+        # 上限，不能每次重建契约都赠送新额度，也不能倒扣掉已用的规划量。
+        if not getattr(task, "share_planning_budget", False):
+            return task.token_budget
+        if state.get("task_policy_key") == task.key:
+            return int(state.get("task_token_budget") or task.token_budget)
+        planning = getattr(rt.limits, "planning_token_budget", None)
+        if not state.get("planning_active") or not planning:
+            return task.token_budget
+        # 交互恢复后规划额度从新段起算，仍按整个 Run 的累计值记账。
+        base = int(state.get("segment_token_base") or 0)
+        spent = int(state.get("total_tokens") or 0)
+        return min(base + int(planning), spent + task.token_budget)
     if state.get("planning_active") and rt.limits.planning_token_budget:
         return int(rt.limits.planning_token_budget)
     return int(rt.limits.model_token_budget)

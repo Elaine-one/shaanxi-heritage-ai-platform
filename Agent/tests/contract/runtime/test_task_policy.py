@@ -837,16 +837,9 @@ def test_guidance_mode_declaration_reaches_model_request():
     assert all(request.guidance_mode == "none" for request in model.requests)
 
 
-def test_save_window_keeps_discovery_entries_with_edit_tools():
-    """保存窗口收起研究工具时仍须保留技能/工具发现入口，避免死路。"""
-    from Agent.runtime.loop.policies.tool_schedule import (
-        SAVE_WINDOW_TOOLS, narrow_to_save_window,
-    )
-    from Agent.runtime.tooling.tool_names import EDIT_TOOL_NAMES
+def test_planning_keeps_discovery_and_research_within_runtime_permissions():
+    from types import SimpleNamespace
+    from Agent.runtime.loop.policies.tool_schedule import stage_allowed_tools
 
-    assert set(EDIT_TOOL_NAMES) <= SAVE_WINDOW_TOOLS
-    assert {"load_skill", "search_tools"} <= SAVE_WINDOW_TOOLS
-    narrowed = narrow_to_save_window(
-        tuple(SAVE_WINDOW_TOOLS) + ("lookup_travel_route",), active=True)
-    assert "load_skill" in narrowed and "search_tools" in narrowed
-    assert "lookup_travel_route" not in narrowed
+    allowed = ("load_skill", "search_tools", "lookup_travel_route", "replace_itinerary_days")
+    assert stage_allowed_tools(SimpleNamespace(allowed_tools=allowed), None) == allowed
