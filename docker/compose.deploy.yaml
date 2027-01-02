@@ -1,0 +1,28 @@
+# 部署配置：镜像 tag 经根 .env 指定（未指定时回退 :latest，生产应显式固定），
+# 不挂载源码，不开放服务调试端口。80 端口跳转至 HTTPS。
+services:
+  mysql:
+    restart: always
+
+  redis:
+    restart: always
+
+  neo4j:
+    restart: always
+
+  minio:
+    restart: always
+
+  agent:
+    restart: always
+
+  backend:
+    restart: always
+    environment:
+      DISABLE_LOGIN_RATE_LIMIT: "False"
+
+  nginx:
+    restart: always
+    ports:
+      - "${HERITAGE_BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${HERITAGE_BIND_ADDRESS:-127.0.0.1}:443:443"

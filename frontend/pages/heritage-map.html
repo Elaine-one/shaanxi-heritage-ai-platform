@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>非遗地图 - 陕西非物质文化遗产展示平台</title>
+    <link rel="stylesheet" href="/css/base/common.css?v=20261230-ui">
+    <link rel="shortcut icon" href="/static/common/favicon.ico">
+    <!-- Font Awesome 图标库 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/css/pages/heritage/heritage-map.css?v=20261230-ui7">
+    <link rel="stylesheet" href="/css/components/modal.css">
+    <link rel="stylesheet" href="/css/components/notification.css">
+    <!-- 农历日期转换库 -->
+    <script src="/lib/vendor/LunarSolarConverter.js" defer></script>
+    <!-- 日期时间工具模块 -->
+    <script src="/js/utils/date-utils.js" defer></script>
+    <!-- 基础工具与数据（依赖 date-utils） -->
+    <script src="/js/utils/utils.js" defer></script>
+    <script src="../js/utils/notify.js" defer></script>
+    <!-- API 客户端核心 -->
+    <script src="/js/core/api.js" defer></script>
+    <!-- 非遗领域 API（可能被 api-utils 等其他模块使用） -->
+    <script src="/js/api/heritage-api.js?v=20261230-map3" defer></script>
+    <!-- API 工具模块（依赖 heritage-api，可能用到 api.js） -->
+    <!-- 用户认证脚本 -->
+    <script src="/js/core/auth.js" defer></script>
+    <script src="/js/core/auth-redirect.js" defer></script>
+    <script src="/js/components/modal-manager.js" defer></script>
+    <script src="/js/components/notification-manager.js" defer></script>
+    <script src="/js/components/login-modal.js" defer></script>
+    <!-- 用户资料API -->
+    <script src="/js/api/user-profile-api.js" defer></script>
+    
+    <link rel="stylesheet" href="/css/pages/heritage/heritage-map-overlay.css">
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261230-joined">
+    <script src="/js/components/unified-select.js?v=20261230-joined" defer></script>
+</head>
+<body>
+    <header>
+        <div class="logo-container">
+            <h1>陕西非物质文化遗产展示平台</h1>
+        </div>
+        <div class="header-right">
+            <div class="search-icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+            <div class="message-icon"><i class="fa-solid fa-comment-dots"></i></div>
+            <div class="refresh-icon"><i class="fa-solid fa-arrows-rotate"></i></div>
+            <div class="date" id="current-date">2025年4月2日星期三 19:04</div>
+            <a class="user-icon" href="/pages/login.html" aria-label="登录/注册"></a>
+        </div>
+    </header>
+    
+    <nav>
+        <ul class="main-nav">
+            <li><a href="../index.html">首页</a></li>
+            <li><a href="/pages/policy.html">相关政策</a></li>
+            <li><a href="/pages/news.html">非遗资讯</a></li>
+            <li><a href="non-heritage-list.html">非遗名录</a></li>
+            <li><a href="forum.html">非遗论坛</a></li>
+            <li><a href="heritage-map.html" class="active">非遗地图</a></li>
+            <li><a href="user-creation.html">用户创作</a></li>
+            <li><a href="#">传承人风采</a></li>
+        </ul>
+    </nav>
+    
+    <main class="map-main">
+        <div class="map-container">
+            <div class="map-sidebar">
+                <div class="sidebar-heading">
+                    <h2>非遗项目</h2>
+                    <span class="project-count" role="status" aria-live="polite">加载中</span>
+                    <button id="refresh-map" type="button" class="map-refresh-btn" aria-label="刷新地图" title="刷新地图">刷新</button>
+                    <button type="button" class="sidebar-toggle" aria-expanded="false" aria-controls="map-sidebar-content">浏览项目 <i class="fa-solid fa-angle-up" aria-hidden="true"></i></button>
+                </div>
+                <div class="sidebar-content" id="map-sidebar-content">
+                <div class="filter-section">
+                    <div class="filter-group">
+                        <label for="map-level-filter">名录级别</label>
+                        <select data-unified-select id="map-level-filter">
+                            <option value="">全部</option>
+                        </select>
+                    </div>
+                    
+                    <div class="filter-group">
+                        <label for="map-category-filter">项目类别</label>
+                        <select data-unified-select id="map-category-filter">
+                            <option value="">全部</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="map-region-filter">文化地域</label>
+                        <select data-unified-select id="map-region-filter"><option value="">全部</option></select>
+                    </div>
+                    <label class="expand-points"><input type="checkbox" id="map-expand-points" disabled> 展开多地分布</label>
+                </div>
+                <div class="filtered-projects">
+                    <div class="project-list" id="filtered-project-list" aria-busy="true">
+                        <div class="project-loading" role="status">正在加载项目…</div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                        <div class="project-skeleton" aria-hidden="true"><span></span><span></span></div>
+                    </div>
+                </div>
+                
+                <div class="heritage-preview" id="heritage-preview" hidden>
+                    <button type="button" class="preview-close" aria-label="关闭项目预览">×</button>
+                    <div class="preview-content"></div>
+                </div>
+                
+                </div>
+            </div>
+            
+            <div class="map-stage">
+                <div id="baidu-map" class="map-view"></div>
+                <div id="basemap-status" class="basemap-status is-loading">
+                    <span id="basemap-message" role="status">地图加载中…</span>
+                    <button id="basemap-retry" type="button" hidden>重新加载地图</button>
+                </div>
+            </div>
+        </div>
+    </main>
+    
+    <footer>
+        <div class="footer-content">
+            <div class="footer-section">
+                <h4>联系我们</h4>
+                <p>地址：陕西省西安市</p>
+                <p>电话：029-XXXXXXXX</p>
+                <p>邮箱：contact@example.com</p>
+            </div>
+            <div class="footer-section">
+                <h4>关注我们</h4>
+                <div class="social-icons">
+                    <span>微信</span>
+                    <span>微博</span>
+                    <span>抖音</span>
+                </div>
+            </div>
+            <div class="footer-section">
+                <h4>友情链接</h4>
+                <p><a href="https://whhlyt.shaanxi.gov.cn/" target="_blank">陕西省文化旅游厅</a></p>
+                <p><a href="https://www.ihchina.cn/" target="_blank">中国非物质文化遗产网</a></p>
+            </div>
+        </div>
+        <div class="copyright">
+            <p>© 2025 陕西非物质文化遗产展示平台 版权所有</p>
+            <p>本网站仅用于学习和非商业用途</p>
+        </div>
+    </footer>
+
+    <!-- 其他第三方脚本 -->
+    
+    <!-- UI组件 -->
+    <script src="../js/components/heritage-ui.js" defer></script>
+    
+    <!-- 筛选功能 -->
+    <script src="../js/pages/heritage/heritage-filters.js?v=20261230-viewport" defer></script>
+    
+    <!-- 地图核心功能 -->
+    <script src="/js/pages/heritage/heritage-map.js?v=20261230-viewport" defer></script>
+    
+    <!-- 地图工具栏 -->
+    <script src="/js/pages/heritage/heritage-map-toolbar.js?v=20261230-ui2" defer></script>
+    
+    <!-- 侧边栏功能 -->
+    <script src="/js/pages/heritage/heritage-map-sidebar.js?v=20261230-region" defer></script>
+    
+    <!-- 应用初始化 -->
+
+    <script>
+        // DOMContentLoaded 保证元素已渲染再操作
+        document.addEventListener('DOMContentLoaded', function() {
+            // 更新API协议信息
+            var protocolEl = document.getElementById('api-protocol');
+            if(protocolEl) protocolEl.textContent = window.location.protocol;
+
+            // 为刷新按钮添加点击事件
+            var refreshBtn = document.getElementById('refresh-map');
+            if(refreshBtn) {
+                refreshBtn.addEventListener('click', function() {
+                    if (window.MapCore && typeof window.MapCore.refreshMap === 'function') {
+                        window.MapCore.refreshMap();
+                    }
+                });
+            }
+        });
+    </script>
+    <script src="/js/shared/notice-copy.js?v=20261219" defer></script>
+    <script src="/js/components/knowledge-assistant.js?v=20261225" defer></script>
+</body>
+</html>

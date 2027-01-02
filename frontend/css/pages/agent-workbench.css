@@ -1,0 +1,1017 @@
+/*
+ * 非遗对话工作台（独立整页）。
+ *
+ * 本页不承载站点 header/nav/footer，也不加载站点外壳样式表
+ * css/base/common.css：该表的 main/header 元素规则（版心内边距、垂直
+ * 居中、红色顶栏）会覆盖工作台版式，高度也因此依赖 calc(100vh - Npx)
+ * 反推外壳。本文件不依赖该假设，自带设计令牌、盒模型重置与字体栈；
+ * 令牌作用域限定在 body.workbench-body（不写 :root，避免被其他页面复用
+ * 时外泄）。
+ */
+
+/* ── 独立整页基座（原 css/base/common.css 供应的最小子集）───────── */
+body.workbench-body {
+    --shaanxi-red: #BC2E24;
+    --dark-gold: #d4b96a;
+    --dark-text: #333;
+}
+.skip-link {
+    position: fixed; left: 12px; top: -60px; z-index: 120;
+    padding: 8px 12px; border-radius: 8px;
+    color: #fff; background: #8c2e2e; font-size: 13px; text-decoration: none;
+}
+.skip-link:focus { top: 12px; }
+
+body.workbench-body *,
+body.workbench-body *::before,
+body.workbench-body *::after {
+    box-sizing: border-box;
+}
+
+/* 基座保持低优先级，让规划、问答等公共组件拥有自己的间距。 */
+:where(body.workbench-body) :where(h1, h2, h3, p, ul, ol, li, figure) {
+    margin: 0;
+    padding: 0;
+}
+
+/* 注意：不重置 list-style——planning-draft.css 的摘要/候选清单依赖 UA 默认的项目符号（common.css 的 * 重置同样未触碰它）。 */
+
+html, body.workbench-body {
+    height: 100%;
+    margin: 0;
+}
+
+body.workbench-body {
+    overflow: hidden;
+    background: linear-gradient(160deg, #fdf9f0 0%, #f6efe0 100%);
+    color: var(--dark-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+}
+
+.agent-workbench {
+    display: grid;
+    grid-template-columns: minmax(252px, 292px) minmax(0, 1fr);
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    background: rgba(255, 255, 255, 0.97);
+    overflow: hidden;
+}
+
+/* 右侧报告面板打开时扩为三栏；收起态维持原两栏。 --report-panel-width 由 的拖动把手写入（缺省为紧凑 30vw）。 */
+.agent-workbench.is-report-open {
+    grid-template-columns: minmax(252px, 292px) minmax(0, 1fr)
+        minmax(340px, var(--report-panel-width, 30vw));
+}
+
+.agent-workbench.is-report-open.is-sidebar-collapsed {
+    grid-template-columns: 72px minmax(0, 1fr)
+        minmax(340px, var(--report-panel-width, 30vw));
+}
+
+/* ── 右栏：我的规划与报告查看 ─────────────────── */
+.workbench-report-panel {
+    position: relative; /* 拖动把手的定位基准 */
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    border-left: 1px solid rgba(212, 185, 106, 0.45);
+    background: #fffdf8;
+}
+
+/* 拖动把手：压在左边框上，命中区 10px 宽（比视觉宽度宽， 免得难以抓住）。hover/focus/拖动时才显形，不长期占视觉。 */
+.workbench-resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -5px;
+    width: 10px;
+    z-index: 20;
+    cursor: col-resize;
+    background: transparent;
+    touch-action: none;
+}
+.workbench-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 4px;
+    width: 2px;
+    background: #d4b96a;
+    opacity: 0;
+    transition: opacity .15s ease;
+}
+.workbench-resizer:hover::after,
+.workbench-resizer:focus-visible::after,
+.workbench-resizer.is-dragging::after { opacity: .9; }
+.workbench-resizer:focus-visible { outline: none; }
+/* 拖动中禁选文本、锁定光标，避免拖出「选中一片字」。 */
+body.is-resizing,
+body.is-resizing * {
+    user-select: none;
+    cursor: col-resize;
+}
+
+.workbench-report-panel[hidden] { display: none; }
+
+.report-panel-head {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid rgba(212, 185, 106, 0.35);
+}
+
+.report-panel-title {
+    margin: 0;
+    color: #4a3a24;
+    font-size: 14px;
+}
+
+.report-panel-close {
+    flex: 0 0 auto;
+    padding: 4px 7px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: #826d42;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.report-panel-close:hover { background: #f3ead3; color: #a62d2d; }
+
+.report-panel-body {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px 14px;
+}
+
+/* 规划快照态：草稿摘要/缺口/候选概要/待确认项的投影，由 planning-draft.js 渲染（数据同源）。 */
+.report-panel-snapshot {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px;
+}
+
+.report-panel-snapshot[hidden] { display: none; }
+
+/* 面板头部互跳入口：快照态显示「我的规划列表」，列表态有草稿时显示
+   「当前会话规划」，让用户不依赖自动掀开也能进入规划快照。 */
+.report-panel-list-link,
+.report-panel-snapshot-link {
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    border: 1px solid rgba(212, 185, 106, 0.5);
+    border-radius: 6px;
+    background: none;
+    color: #826d42;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.report-panel-list-link:hover,
+.report-panel-snapshot-link:hover { background: #f3ead3; color: #a62d2d; }
+
+.report-panel-list-link[hidden],
+.report-panel-snapshot-link[hidden] { display: none; }
+
+.report-panel-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.report-panel-list[hidden] { display: none; }
+
+.report-panel-viewer {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.report-panel-viewer[hidden] { display: none; }
+
+.report-panel-back {
+    align-self: flex-start;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: #826d42;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.report-panel-back:hover { color: #a62d2d; }
+
+.report-panel-frame-state {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border: 1px solid #eee3cf; border-radius: 8px;
+    color: #765a2e; background: #fff9ea; font-size: 12px; line-height: 1.5;
+}
+.report-panel-frame-state[hidden] { display: none; }
+.report-panel-frame-state[data-state="error"] { border-color: #efc9c2; color: #8b2b2b; background: #fff1ef; }
+.report-panel-frame-message { margin: 0; }
+.report-panel-retry {
+    flex: 0 0 auto; padding: 5px 10px; border: 1px solid currentColor; border-radius: 6px;
+    color: inherit; background: transparent; font: inherit; cursor: pointer;
+}
+.report-panel-retry:hover { background: rgba(255, 255, 255, .55); }
+.report-panel-retry[hidden] { display: none; }
+
+.report-panel-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    border: 1px solid #e5d9c3;
+    border-radius: 8px;
+    background: #fff;
+}
+
+/* ── 左栏：品牌 / 新建 / 历史对话 / 我的规划 ─────────────── */
+.workbench-sidebar {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    padding: 18px 16px 14px;
+    background: linear-gradient(180deg, #fffdf7 0%, #f8f0dc 100%);
+    border-right: 1px solid rgba(212, 185, 106, 0.45);
+}
+
+.workbench-brand { display: flex; gap: 10px; align-items: center; margin: 0 6px 16px; }
+.brand-text { min-width: 0; }
+.brand-seal, .welcome-seal {
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; background: var(--shaanxi-red); box-shadow: 0 4px 9px rgba(140, 46, 46, 0.22);
+}
+.brand-seal { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; font-size: 15px; }
+.eyebrow { margin: 0 0 5px; color: #9b7a38; font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.workbench-brand h2 { margin: 0; color: var(--dark-text); font-size: 16px; }
+
+.new-thread-button, .send-button {
+    border: 0; cursor: pointer; color: #fff; font: inherit; font-weight: 700;
+    background: var(--shaanxi-red); transition: background .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+.new-thread-button { flex: 0 0 auto; padding: 10px 12px; border-radius: 6px; box-shadow: 0 3px 8px rgba(140, 46, 46, .18); font-size: 14px; }
+.new-thread-button:hover, .send-button:hover { background: #a82626; transform: translateY(-1px); }
+.new-thread-button:focus-visible, .suggestion:focus-visible, .thread-item:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+.send-button:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
+
+.thread-heading { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; margin: 17px 7px 8px; color: #555; font-size: 12px; font-weight: 700; }
+.icon-button { border: 0; padding: 5px; color: #826d42; background: transparent; cursor: pointer; border-radius: 4px; }
+.icon-button:hover { color: var(--shaanxi-red); background: rgba(193, 48, 48, .08); }
+.thread-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; padding: 2px 4px; }
+.thread-load-more {
+    flex: 0 0 auto; margin: 4px 8px 2px; padding: 7px 10px;
+    border: 1px dashed #d8c9aa; border-radius: 8px;
+    color: #756851; background: transparent; font: inherit; font-size: 12px; cursor: pointer;
+}
+.thread-load-more:hover { color: #8c2e2e; border-color: #c8a96a; background: #fff8ec; }
+.thread-load-more:disabled { opacity: .55; cursor: wait; }
+.thread-load-more[hidden] { display: none; }
+.thread-placeholder, .thread-empty { padding: 18px 12px; color: #857860; font-size: 13px; line-height: 1.65; text-align: center; }
+.thread-list .thread-section-label {
+    margin: 8px 8px 4px;
+    color: #756851;
+    font-size: 11px;
+    font-weight: 600;
+}
+.thread-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 30px;
+    align-items: center;
+    margin-bottom: 3px;
+    padding-right: 4px;
+    border-radius: 8px;
+}
+.thread-row:hover, .thread-row:focus-within { background: rgba(137, 114, 71, .08); }
+.thread-row:has(.thread-item[aria-current="true"]) { background: #f3e5da; }
+.thread-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    min-height: 40px;
+    padding: 7px 4px 7px 9px;
+    border: 0;
+    border-radius: 8px;
+    color: #3c3629;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+.thread-item[aria-current="true"] .thread-item-title { font-weight: 600; }
+.thread-item-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.thread-item-time { flex: none; color: #756851; font-size: 10.5px; white-space: nowrap; }
+.thread-actions-trigger {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    color: #756851;
+    background: transparent;
+    cursor: pointer;
+}
+.thread-actions-trigger::before {
+    content: '';
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: -5px 0 currentColor, 5px 0 currentColor;
+}
+.thread-actions-trigger:hover, .thread-actions-trigger[aria-expanded="true"] { background: #eadfce; }
+.thread-actions {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    min-width: 120px;
+    padding: 4px;
+    border: 1px solid #e5d8c5;
+    border-radius: 10px;
+    background: #fffdf8;
+    box-shadow: 0 6px 22px #43372520;
+}
+.thread-actions button {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    color: #3c3629;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+.thread-actions button:hover, .thread-actions button:focus-visible { background: #f3ecdf; }
+.thread-rename-dialog {
+    width: min(380px, calc(100% - 32px));
+    padding: 22px;
+    border: 1px solid #e5d8c5;
+    border-radius: 14px;
+    color: #3c3629;
+    background: #fffdf8;
+    box-shadow: 0 16px 52px #43372535;
+}
+.thread-rename-dialog::backdrop { background: #2c241f55; }
+.workbench-body .thread-rename-dialog h2 { margin-bottom: 14px; font-size: 18px; }
+.thread-rename-dialog label { display: block; margin-bottom: 5px; color: #756851; font-size: 13px; }
+.thread-rename-dialog input {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid #dacdb8;
+    border-radius: 8px;
+    color: inherit;
+    background: #fff;
+    font: inherit;
+}
+.workbench-body .thread-rename-error { margin-top: 6px; color: #9b3027; font-size: 12px; }
+.thread-rename-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.thread-rename-buttons button {
+    padding: 7px 15px;
+    border: 1px solid #dacdb8;
+    border-radius: 7px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+}
+.thread-rename-buttons .thread-rename-save {
+    border-color: var(--shaanxi-red);
+    color: #fff;
+    background: var(--shaanxi-red);
+}
+.thread-actions-trigger:focus-visible,
+.thread-actions button:focus-visible,
+.thread-rename-dialog :is(button, input):focus-visible {
+    outline: 2px solid #9d5240;
+    outline-offset: 2px;
+}
+
+/* ── 侧栏收起态 ─────────────────────────────────── 收起为 72px 图标条，与个人中心历史栏同一套交互（方向性图标， 收起/展开各一个按钮互斥显示）。 */
+.sidebar-toggle,
+.rail-button {
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 7px; background: none; color: #927b58;
+    cursor: pointer; transition: color .18s ease, background .18s ease, transform .12s ease;
+}
+.sidebar-toggle { width: 24px; height: 24px; margin-left: auto; flex: 0 0 auto; font-size: 12px; }
+.sidebar-toggle:hover, .rail-button:hover { color: var(--shaanxi-red); background: rgba(193, 48, 48, .08); }
+.sidebar-toggle:active, .rail-button:active { transform: translateY(1px) scale(.985); }
+.sidebar-toggle:focus-visible, .rail-button:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+
+/* 窄条只在收起态出现；展开态的入口在 .workbench-sidebar-body 里。 */
+.sidebar-rail { display: none; flex-direction: column; gap: 6px; }
+.rail-button { width: 100%; height: 38px; font-size: 15px; }
+/* 侧栏主体的滚动仍由 .thread-list 承担，包一层只为在收起态整体隐藏。 */
+.workbench-sidebar-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
+
+.agent-workbench.is-sidebar-collapsed { grid-template-columns: 72px minmax(0, 1fr); }
+.agent-workbench.is-sidebar-collapsed .workbench-sidebar { padding: 14px 10px; }
+.agent-workbench.is-sidebar-collapsed .brand-text,
+.agent-workbench.is-sidebar-collapsed .workbench-sidebar-body { display: none; }
+.agent-workbench.is-sidebar-collapsed .sidebar-rail { display: flex; }
+.agent-workbench.is-sidebar-collapsed .workbench-brand { flex-direction: column; gap: 10px; margin: 0 0 12px; }
+
+.conversation-back {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    margin-top: 4px;
+    padding: 6px 12px;
+    border-radius: 7px;
+    color: #756851;
+    font-size: 13px;
+    text-decoration: none;
+}
+.conversation-back:hover { color: #8f2323; background: #f3e5da; }
+.conversation-back:focus-visible { outline: 2px solid #9d5240; outline-offset: 2px; }
+.agent-workbench.is-sidebar-collapsed .conversation-back {
+    justify-content: center;
+    margin-top: auto;
+    padding-inline: 0;
+    font-size: 16px;
+}
+.agent-workbench.is-sidebar-collapsed .conversation-back-label { display: none; }
+
+/* ── 右栏：对话 ──────────────────────────────────────────── */
+/* 对话正文、提示、报告卡和输入区共用 --wb-content-width，
+   由面板统一控制列宽，避免嵌套宽度限制挤压正文。 */
+.conversation-panel {
+    --wb-content-width: min(calc(100% - 36px), 900px);
+    display: flex; min-width: 0; min-height: 0; flex-direction: column; background: rgba(255, 255, 255, .94);
+}
+/* 显式底色：不再借站点 header{} 的陕西红顶栏（ 明确不要顶部红头）。 */
+.conversation-header { display: flex; flex: 0 0 auto; gap: 18px; align-items: center; justify-content: space-between; padding: 13px 22px 11px; border-bottom: 1px solid #eee5d5; background: rgba(255, 255, 255, .92); }
+.conversation-header h1 { margin: 0; color: var(--dark-text); font-size: 20px; }
+.connection-state { flex: 0 0 auto; padding: 7px 10px; border-radius: 999px; color: #826d42; background: #fbf3df; font-size: 12px; font-weight: 700; }
+.connection-state[data-state="ready"] { color: #1c7145; background: #e5f3e9; }
+.connection-state[data-state="error"] { color: #a62d2d; background: #fbe9e7; }
+/* 会话头部右侧工具组：连接状态与右栏开关同排右对齐。 */
+.conversation-header-tools { display: flex; flex: 0 0 auto; gap: 10px; align-items: center; }
+/* 右栏开关：描边方块，与透明的 .icon-button 区分开——它常驻且承载 整块面板的显隐，需要看起来像个可点的开关而不是装饰图标。 */
+.report-panel-toggle {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px;
+    border: 1px solid #e2d7c0; border-radius: 8px;
+    color: #826d42; background: #fffdf7;
+    font-size: 14px; cursor: pointer;
+    transition: color .18s ease, background .18s ease, border-color .18s ease;
+}
+.report-panel-toggle:hover { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fff6f4; }
+.report-panel-toggle[aria-expanded="true"] { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fdeeeb; }
+.conversation-notice { flex: 0 0 auto; width: var(--wb-content-width); margin: 14px auto 0; padding: 10px 13px; border-left: 3px solid var(--dark-gold); border-radius: 4px; color: #765a2e; background: #fff9ea; font-size: 13px; line-height: 1.55; }
+.conversation-notice.is-error { border-left-color: var(--shaanxi-red); color: #8b2b2b; background: #fff1ef; }
+
+/* dsh 式（ChatView.module.css）：滚动区全宽（左右 padding 0），内容列 由子元素 max-width + auto margin 居中（与输入框同一基准轴）。 --wb-content-width 的 36px 间隙由变量本身提供（100%-36px）。 */
+.message-scroll-area { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
+.message-list { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow-y: auto; padding: 18px 0; }
+.message-list > * { max-width: var(--wb-content-width); width: 100%; margin-inline: auto; }
+/* 上翻阅读时保持当前位置，离开底部后显示返回底部按钮。 */
+.scroll-to-bottom {
+    position: absolute; left: 50%; bottom: 14px; z-index: 12;
+    display: grid; place-items: center; width: 34px; height: 34px;
+    border: 1px solid #e2d7c0; border-radius: 50%;
+    color: #7a6540; background: rgba(255, 253, 247, .96);
+    box-shadow: 0 4px 12px rgba(64, 48, 24, .12);
+    font-size: 13px; cursor: pointer; transform: translateX(-50%);
+    transition: color .18s ease, border-color .18s ease, background .18s ease;
+}
+.scroll-to-bottom:hover { color: var(--shaanxi-red); border-color: #d9b9ac; background: #fff6f4; }
+.scroll-to-bottom[hidden] { display: none; }
+.transcript { display: flex; flex-direction: column; gap: 12px; }
+
+/* ── 输入框上方固定层 ────────────────────────
+   生成状态条、建议确认卡、常驻规划入口、动作按钮条与一问一答卡片统一固定在
+   message-list 与 composer 之间：与输入框同列同轴、贴输入框上方，不随消息流
+   滚动。批量 Ask 通常有 2-4 题，桌面端留出足够高度完整展开；只有超出时才
+   层内滚动，且新卡从顶部开始显示（不再自动滚到底部裁掉第一题）。 */
+.composer-annex {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: var(--wb-content-width);
+    margin: 0 auto;
+    padding: 2px 0;
+}
+.composer-annex > .ph-plan-status:empty { display: none; }
+.composer-annex > .interaction-card-box:empty { display: none; }
+/* 待回答时 Ask 卡内联在消息流末尾并接管输入：普通输入框隐藏，保证
+   唯一输入所有权；卡片与助手消息共用头像列，紧接对话上下文。 */
+.agent-workbench.has-pending-question .message-composer,
+.agent-workbench.has-pending-question .composer-annex { display: none; }
+.message-list > .interaction-card-box { flex: 0 0 auto; }
+/* 模型 ask_user 交互卡：与一问一答卡同一位置语言（贴输入框上方、不随消息流滚动），答案经 resume 回注后转已答态。 */
+.interaction-card {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 11px 14px;
+    border: 1px solid rgba(212, 185, 106, .5); border-radius: 10px;
+    background: #fffdf8;
+}
+.interaction-card-prompt {
+    flex: 1 1 100%; margin: 0; font-size: 13.5px; font-weight: 700; color: #544b3c;
+}
+.interaction-option {
+    padding: 7px 14px;
+    border: 1px solid rgba(193, 48, 48, .35); border-radius: 999px;
+    color: #8c2e2e; background: #fff; cursor: pointer; font: inherit; font-size: 13px;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.interaction-option:hover { border-color: var(--shaanxi-red); background: #fff4ea; }
+.interaction-option.is-selected { color: #fff; border-color: var(--shaanxi-red); background: var(--shaanxi-red); }
+.interaction-option:disabled { opacity: .55; cursor: default; }
+.interaction-card-input {
+    flex: 1 1 180px; min-width: 160px; padding: 7px 12px;
+    border: 1px solid rgba(84, 75, 60, .28); border-radius: 8px;
+    font: inherit; font-size: 13px; color: #544b3c; background: #fff;
+}
+.interaction-card-input:focus { border-color: var(--shaanxi-red); outline: none; }
+.interaction-card-submit[hidden] { display: none; }
+.interaction-card.is-answered {
+    border-style: dashed; background: #f7f4ec; opacity: .82;
+}
+.interaction-card-answer { flex: 1 1 100%; margin: 0; font-size: 13px; color: #544b3c; }
+.ph-plan-entry-row { display: flex; justify-content: center; }
+/* 常驻规划入口 chip：与欢迎卡入口同一套视觉语言（虚线描边）。 */
+.planning-entry-chip {
+    display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+    padding: 9px 16px;
+    border: 1px dashed rgba(193, 48, 48, .45); border-radius: 999px;
+    color: #8c2e2e; background: #fff8ec; cursor: pointer; font: inherit; font-size: 13px; font-weight: 700;
+    transition: background .2s ease, border-color .2s ease, color .2s ease;
+}
+.planning-entry-chip:hover { color: #fff; border-style: solid; border-color: var(--shaanxi-red); background: var(--shaanxi-red); }
+.planning-entry-chip:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+.planning-entry-chip:active { transform: translateY(1px) scale(.985); }
+.planning-entry-chip[hidden] { display: none; }
+.welcome-card { width: 100%; margin: 4vh auto auto; padding: 20px; border: 1px solid rgba(212, 185, 106, .42); border-radius: 10px; color: #544b3c; background: #fffdf8; text-align: center; }
+.welcome-card[hidden] { display: none; }
+/* 已建立草稿：欢迎卡（含其「开始规划」入口）让位于问答卡与固定操作条。 状态由 planning-draft.js 写在面板根节点的 has-draft 类上。 */
+.agent-workbench.has-draft .welcome-card { display: none; }
+.welcome-seal { width: 42px; height: 42px; margin: 0 auto 11px; border-radius: 50%; font-size: 17px; }
+.welcome-card h2 { margin: 0 0 8px; color: var(--shaanxi-red); font-size: 21px; }
+.welcome-card > p:not(.eyebrow) { margin: 0 auto; max-width: 560px; line-height: 1.7; }
+.suggestion-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 21px; }
+.suggestion { padding: 8px 11px; border: 1px solid rgba(193, 48, 48, .25); border-radius: 999px; color: #8c2e2e; background: rgba(255, 255, 255, .8); cursor: pointer; font: inherit; font-size: 13px; transition: .2s ease; }
+.suggestion:hover { color: #fff; background: var(--shaanxi-red); }
+.start-planning-button {
+    display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+    margin-top: 14px; padding: 11px 18px;
+    border: 1px dashed rgba(193, 48, 48, .45); border-radius: 999px;
+    color: #8c2e2e; background: #fff8ec; cursor: pointer; font: inherit; font-size: 14px; font-weight: 700;
+    transition: background .2s ease, border-color .2s ease, color .2s ease;
+}
+.start-planning-button:hover { color: #fff; border-style: solid; border-color: var(--shaanxi-red); background: var(--shaanxi-red); }
+.start-planning-button:focus-visible { outline: 3px solid rgba(193, 48, 48, .35); outline-offset: 2px; }
+.start-planning-button[hidden] { display: none; }
+
+.message { display: flex; max-width: 100%; gap: 10px; align-items: flex-start; }
+.message.is-user { align-self: flex-end; flex-direction: row-reverse; }
+/* 用户气泡按内容收缩：原先 .message-body 的 flex:1 1 auto 会让气泡无论 长短都顶到 760px 上限，短句留白、长指令铺满半屏。 头像仍固定在右侧，气泡宽度由文字决定，超过上限才换行。 */
+.message.is-user { max-width: min(640px, 84%); }
+.message.is-user .message-body { flex: 0 1 auto; }
+.message.is-user .message-content { width: fit-content; max-width: 100%; }
+/* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时以 --ph-user-initial 回退首字母；助手侧为占位实现，设 --ph-assistant-avatar 即可换成专门头像（届时同时移除 .is-assistant 内的占位图标）。 与个人中心简略对话同一套变量，两处头像一起换。 */
+.message-avatar { display: inline-flex; width: 30px; height: 30px; flex: 0 0 30px; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-size: 13px; background-repeat: no-repeat; background-position: center; background-size: cover; }
+.message-avatar.is-assistant { background-color: #a88647; background-image: var(--ph-assistant-avatar, none); }
+.message-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
+.message-avatar.is-user::after { content: var(--ph-user-initial, ""); }
+/* 助手消息体（/）：思考行/工具行/正文在同一个容器里按行堆叠 （gap 6px），助手侧不用背景气泡——只有用户消息是气泡。 */
+.message-body { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 6px; }
+/* ── /助手正文渲染标尺（对齐 GPT 层级感）────────────── 按模型实际层级习惯映射：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 标题后紧跟的第一段视作"引言"淡色呈现（h1/h2 限定，节内正文不受影响）。 */
+.message-content { color: #3c3629; line-height: 1.85; overflow-wrap: anywhere; font-size: 15px; }
+.message-content p { margin: 1em 0; }
+.message-content h1, .message-content h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }
+.message-content h1 + p, .message-content h2 + p { margin: 0 0 14px; color: #7a6f5c; }
+.message-content h3 { margin: 30px 0 12px; padding-left: 12px; border-left: 3px solid var(--shaanxi-red); font-size: 19px; line-height: 1.4; font-weight: 700; color: #2b2620; }
+.message-content h4 { margin: 22px 0 8px; font-size: 16.5px; font-weight: 700; color: #2b2620; }
+.message-content ul, .message-content ol { margin: 1em 0; padding-left: 1.5em; }
+.message-content li { margin: .5em 0; }
+.message-content blockquote { margin: 1em 0; padding: 2px 0 2px 12px; border-left: 3px solid #eadfc8; color: #6f6657; }
+.message-content hr { margin: 22px 0; border: 0; border-top: 1px solid #eee3cf; }
+.message-content pre { overflow-x: auto; padding: 10px 12px; border-radius: 7px; color: #fff; background: #2d2926; }
+.message-content code { padding: 1px 4px; border-radius: 4px; background: #f2eadb; }
+.message-content pre code { padding: 0; background: transparent; }
+.message-content > :first-child { margin-top: 0; }
+.message-content > :last-child { margin-bottom: 0; }
+.message.is-user .message-content { padding: 9px 13px; border: 1px solid var(--shaanxi-red); border-radius: 9px; color: #fff; background: var(--shaanxi-red); font-size: 14px; line-height: 1.65; text-align: center; }
+/* 提问就是一条普通助手消息（自然问答）； is-question 仅保留为语义标记，不再有面板特形。 */
+.message-meta { display: block; margin-top: 5px; color: #7d705b; font-size: 11px; }
+.message.is-user .message-meta { text-align: right; }
+.message-meta-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.message-meta-row .message-meta { margin-top: 0; }
+.message.is-user .message-meta-row { justify-content: flex-end; }
+.message-copy {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+    color: #7d705b; background: transparent; font-size: 12px; cursor: pointer;
+    opacity: .65; transition: color .15s ease, background .15s ease, opacity .15s ease;
+}
+.message-copy:hover { color: #544b3c; background: #f4ede0; opacity: 1; }
+.message-copy.is-copied { color: #256a46; opacity: 1; }
+/* 受控流式：增量气泡与状态提示（textContent 增量，终态后以 Transcript 校准替换）。 */
+.message.is-streaming .message-content { min-height: 38px; }
+.streaming-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: #85775d; font-size: 13px; min-height: 22px; }
+.streaming-text:empty { display:none; }
+.message-content:empty { display:none; }
+.streaming-status-spinner { width:13px; height:13px; flex:0 0 13px; border:1.5px solid #ddd3c0; border-top-color:#a58b5a; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
+@media(prefers-reduced-motion:reduce) { .streaming-status-spinner { animation:none; } }
+/* 终态失败/限制通知：系统通知形态，不冒充助手正文。 */
+.message.is-notice .message-avatar { background-color: #9a8d73; }
+.message.is-notice .message-content {
+    padding: 9px 13px; border: 1px solid #e3d9c4; border-radius: 9px;
+    color: #6b6250; background: #f7f2e7; font-size: 13.5px; line-height: 1.7;
+}
+/* 问答原貌按需查看：轻量折叠，逐题对应（question_id 关联）。 */
+.ask-lookup { margin-top: 6px; }
+.ask-lookup > summary {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 24px;
+    color: #8a6d2f; cursor: pointer; user-select: none; list-style: none;
+    font-size: 12.5px;
+}
+.ask-lookup > summary::-webkit-details-marker { display: none; }
+.ask-lookup > summary::marker { content: ""; }
+.ask-lookup > summary::before {
+    content: "\f078"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+    font-size: 10px; color: #b08d4f;
+}
+.ask-lookup[open] > summary::before { content: "\f077"; }
+.ask-lookup > summary:focus-visible { outline: 2px solid #c9a75c; outline-offset: 2px; }
+.ask-lookup-item { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed #eadfc8; }
+.ask-lookup-item:first-of-type { border-top: 0; }
+.ask-lookup-question { margin: 0 0 2px; font-size: 13px; font-weight: 700; color: #4a4234; }
+/* 选中项直接在原选项上标记（✓ + 适度加粗）；未选项保持正常可读。 */
+.ask-lookup-options { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.ask-lookup-options li { margin: 0; color: #5d5240; font-size: 13px; line-height: 1.7; }
+.ask-lookup-options li.is-picked { color: #2b2620; font-weight: 600; }
+/* 仅"无法可靠还原"的旧记录回退用：保留原始回答文本。 */
+.ask-lookup-answer { margin: 3px 0 0; font-size: 13px; color: #3c3629; }
+.sources-box:empty { display: none; }
+/* 过程折叠行。 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+.thinking-row { margin: 0; font-size: 13px; }
+.thinking-row > summary {
+    display: flex; align-items: center; gap: 8px; min-height: 26px;
+    color: #7d705b; cursor: pointer; user-select: none; list-style: none;
+    transition: color .15s ease;
+}
+.thinking-row > summary::-webkit-details-marker { display: none; }
+.thinking-row > summary::marker { content: ""; }
+.thinking-row > summary:hover { color: #5d5240; }
+.thinking-row:focus-visible { outline: none; }
+.thinking-row > summary:focus-visible { outline: 3px solid rgba(193, 48, 48, .25); outline-offset: 2px; border-radius: 6px; }
+.process-icon { flex: 0 0 16px; font-size: 12px; text-align: center; }
+.process-label { flex: 0 0 auto; }
+.process-dot { flex: 0 0 auto; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
+.process-preview { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.process-chevron { flex: 0 0 auto; margin-left: auto; font-size: 9px; opacity: .55; transition: transform .18s ease; }
+.thinking-row[open] .process-chevron { transform: rotate(180deg); }
+/* 展开后摘要/圆点让位：内容已在下方全文呈现，行上不重复。 */
+.thinking-row[open] > summary .process-preview,
+.thinking-row[open] > summary .process-dot { display: none; }
+/* 流式中：预览右侧渐隐 + 明暗呼吸，表达"仍在进行"。 */
+.thinking-row.is-running > summary .process-preview {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+.thinking-row.is-running > summary { animation: process-shimmer 1.8s ease-in-out infinite; }
+@keyframes process-shimmer { 0%, 100% { color: #a89a7d; } 50% { color: #574c39; } }
+@media (prefers-reduced-motion: reduce) {
+    .thinking-row.is-running > summary { animation: none; }
+}
+.thinking-text { padding: 2px 0 6px 24px; color: #6f654f; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; /* 思考正文限高内滚：长思考不再撑开对话区，滚动独立于外层对话区。 */ max-height: 220px; overflow-y: auto; }
+
+/* ── /参考来源 chips（修订 折叠行：底部一行小胶囊）── */
+.sources-box { display: flex; flex-wrap: wrap; gap: 8px; }
+.sources-box:empty { display: none; }
+.source-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid #e8dcc4; border-radius: 999px; background: #fffdf8; font-size: 12.5px; color: #6b5d3f; }
+.source-chip i { font-size: 11px; color: #b08d4f; }
+
+/* 受控块（timeline / compare / steps / flow / choice）与代码块 chrome 的 样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */
+/* .cancel-run-button 不存在：取消与发送合并成同一个 .send-button（生成中图标换成 ■，见 agent-workbench.js setSendMode）。 */
+
+/* 一问一答卡片固定层（在 .composer-annex 内）：层内超高自滚时卡片吸附在可视底部，保证「正在问的那一张」始终可见。 */
+.planning-cards { position: sticky; bottom: 0; z-index: 2; }
+/* 空槽由 planning-draft.js 置 hidden（不依赖 :has 等较新选择器）。 */
+.planning-cards[hidden] { display: none; }
+.planning-cards > div { padding-bottom: 4px; background: linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.96) 22%); }
+
+/* 规划草稿界面已全部迁至右侧面板：原先对话面板顶部的 .planning-bar 及其 20 余条规则随之删除，草稿摘要/缺口/候选明细只在 #report-panel-snapshot 呈现一处。 */
+
+.message-composer { flex: 0 0 auto; width: var(--wb-content-width); margin: 0 auto 14px; }
+/* 圆角输入容器：单行起、随输入增高，到上限后容器内滚动（上限见下面 textarea 的 max-height，与 agent-workbench.js 的 INPUT_MAX_HEIGHT 一致）； 发送键是容器内右下角的小圆钮。与个人中心简略对话同一套口径。 */
+.composer-box { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 16px; border: 1px solid #dfcfad; border-radius: 24px; background: rgba(255,253,249,.98); box-shadow: 0 4px 12px rgba(64, 48, 24, .08); transition: border-color .2s ease, box-shadow .2s ease; }
+.composer-box:focus-within { border-color: #c9a75c; box-shadow: 0 0 0 3px rgba(201, 167, 92, .16), 0 4px 12px rgba(64, 48, 24, .08); }
+.composer-box textarea { display: block; width: 100%; min-height: 24px; max-height: 168px; padding: 7px 0; resize: none; border: 0; outline: 0; color: var(--dark-text); background: transparent; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
+.composer-box textarea::placeholder { color: #8d806a; }
+.composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 8px 0; color: #7d705b; font-size: 12px; }
+.composer-footer p { margin: 0; color: #8d806a; font-size: 12px; }
+.send-button { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 50%; font-size: 13px; }
+/* 停止态：同一位置同一颗红色圆钮，图标换成实心方块。底色压深一档，
+   让「点下去会中断生成」比「点下去会发送」更醒目。 */
+.send-button.is-stop { background: #8d2925; }
+.send-button.is-stop:hover:not(:disabled) { background: #7a2220; }
+/* 乐观回声：本地先显示的用户消息，尚未经 Transcript 校准，轻微降透明度；跑完被服务端真相整体替换后即恢复。 */
+.message.is-user.is-pending .message-content { opacity: .7; }
+.send-button:disabled, .new-thread-button:disabled { cursor: wait; opacity: .62; transform: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* 超长回答折叠已撤销：对外事件契约不暴露隐藏推理，前端没有可折叠的
+   「思考过程」；消息区已改为框内滚动，不再需要靠折叠控制整页长度。
+   将来若做过程折叠，应落在 status/progress 层。 */
+
+/* ── 交互反馈：所有可点元素必须有按下态 ───────────────────── 原先只有 hover 变色、没有 :active，点击瞬间没有任何下沉反馈， 是可点区域「像贴图、不像按钮」的主因。 */
+.suggestion,
+.start-planning-button,
+.new-thread-button,
+.send-button,
+.icon-button,
+.thread-item,
+.cancel-run-button { transition: background .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, transform .12s ease; }
+
+.suggestion:active,
+.start-planning-button:active,
+.new-thread-button:active,
+.send-button:active,
+.icon-button:active,
+.thread-item:active,
+.cancel-run-button:active { transform: translateY(1px) scale(.985); }
+
+.suggestion:hover { box-shadow: 0 3px 10px rgba(140, 46, 46, .18); }
+.suggestion:active { box-shadow: none; }
+.icon-button:active { background: rgba(193, 48, 48, .16); }
+
+/* 输入框：未聚焦时也给 hover 反馈，与聚焦态区分。 */
+.composer-box:hover { border-color: rgba(193, 48, 48, .35); }
+
+/* ── 滚动条：细、低对比、悬停才加深 ───────────────────────── 默认滚动条（Windows 经典款，16px 宽带箭头）在侧栏这种窄容器里会 压掉近 1/5 宽度。这里统一换成 8px 命中区 + 4px 视觉滑块的现代做法 （border + background-clip 造出内缩滑块），Firefox 走 scrollbar-*。 */
+.thread-list,
+.report-panel-list .ph-reports-list,
+.report-panel-snapshot,
+.composer-annex,
+.message-list,
+.transcript,
+.composer-box textarea {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(140, 110, 60, .3) transparent;
+}
+.thread-list::-webkit-scrollbar,
+.report-panel-list .ph-reports-list::-webkit-scrollbar,
+.report-panel-snapshot::-webkit-scrollbar,
+.composer-annex::-webkit-scrollbar,
+.message-list::-webkit-scrollbar,
+.transcript::-webkit-scrollbar,
+.composer-box textarea::-webkit-scrollbar { width: 8px; height: 8px; }
+.thread-list::-webkit-scrollbar-track,
+.report-panel-list .ph-reports-list::-webkit-scrollbar-track,
+.report-panel-snapshot::-webkit-scrollbar-track,
+.composer-annex::-webkit-scrollbar-track,
+.message-list::-webkit-scrollbar-track,
+.transcript::-webkit-scrollbar-track,
+.composer-box textarea::-webkit-scrollbar-track { background: transparent; }
+.thread-list::-webkit-scrollbar-thumb,
+.report-panel-list .ph-reports-list::-webkit-scrollbar-thumb,
+.report-panel-snapshot::-webkit-scrollbar-thumb,
+.composer-annex::-webkit-scrollbar-thumb,
+.message-list::-webkit-scrollbar-thumb,
+.transcript::-webkit-scrollbar-thumb,
+.composer-box textarea::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background-color: rgba(140, 110, 60, .3); background-clip: content-box; }
+.thread-list::-webkit-scrollbar-thumb:hover,
+.report-panel-list .ph-reports-list::-webkit-scrollbar-thumb:hover,
+.report-panel-snapshot::-webkit-scrollbar-thumb:hover,
+.composer-annex::-webkit-scrollbar-thumb:hover,
+.message-list::-webkit-scrollbar-thumb:hover,
+.transcript::-webkit-scrollbar-thumb:hover,
+.composer-box textarea::-webkit-scrollbar-thumb:hover { background-color: rgba(140, 110, 60, .5); }
+
+/* 展开态侧栏的「我的规划与报告」入口。 */
+.workbench-reports-entry {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 9px 12px;
+    border: 1px solid rgba(212, 185, 106, 0.5);
+    border-radius: 8px;
+    background: #fffdf8;
+    color: #765a2e;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.workbench-reports-entry:hover { background: #f8f0dc; color: #a62d2d; }
+
+/* ── 中等宽度（821–1180）：报告面板改右侧抽屉浮层，不挤占对话列 ──
+   若仍用三栏网格，1024 宽下对话只剩约 392px、821 宽下仅约 189px。 */
+@media (max-width: 1180px) and (min-width: 821px) {
+    .agent-workbench,
+    .agent-workbench.is-report-open {
+        grid-template-columns: minmax(252px, 292px) minmax(0, 1fr);
+    }
+    .agent-workbench.is-report-open.is-sidebar-collapsed {
+        grid-template-columns: 72px minmax(0, 1fr);
+    }
+    .agent-workbench.is-report-open .workbench-report-panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(460px, 52vw);
+        min-width: 340px;
+        z-index: 65;
+        border-left: 1px solid rgba(212, 185, 106, .45);
+        box-shadow: -12px 0 32px rgba(60, 45, 20, .16);
+    }
+    .agent-workbench.is-report-open .workbench-resizer { display: none; }
+}
+
+/* ── 窄屏：左栏转为顶部条，整页改为纵向排布 ───────────────── */
+@media (max-width: 820px) {
+    body.workbench-body { overflow: auto; }
+    body.workbench-body.report-panel-open { overflow: hidden; }
+    /* 三栏规则在窄屏一律退化为单栏（否则 340px 的右栏会把对话列压没）。 */
+    .agent-workbench,
+    .agent-workbench.is-report-open,
+    .agent-workbench.is-sidebar-collapsed,
+    .agent-workbench.is-report-open.is-sidebar-collapsed {
+        /* minmax(0,1fr)：grid 项默认 min-width:auto 时，长内容会把单栏 撑宽造成横向溢出。 */
+        grid-template-columns: minmax(0, 1fr);
+        height: auto;
+        min-height: 100dvh;
+    }
+    .conversation-panel, .message-list, .message-body, .message-content { min-width: 0; }
+    .message-content { overflow-wrap: anywhere; }
+    /* 手机可达性：粘性输入框要求滚动容器是视口——桌面用的 overflow:hidden 裁切层会截断 sticky 的包含块，窄屏放开（横向溢出 由 minmax(0,1fr)+min-width:0+overflow-wrap 保证，不回退）。 */
+    .agent-workbench { overflow: visible; }
+    .workbench-sidebar-body { gap: 8px; }
+    /* 手机可达性：报告打开后是明确的阅读层——整屏覆盖、 自身滚动；关闭即回到对话原位，输入内容不受影响（fixed 不动 页面滚动位置）。 */
+    .agent-workbench.is-report-open .workbench-report-panel {
+        position: fixed;
+        inset: 0;
+        z-index: 70;
+        width: 100%;
+        min-height: 0;
+        border: 0;
+        background: #fffdf7;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+    }
+    /* 单栏布局下面板是纵向堆叠的，「左右拖宽」没有对应维度——把手留着 会让人拖了个寂寞（拖动只改一个 CSS 变量，视觉上毫无反应）。 */
+    .workbench-resizer { display: none; }
+    .workbench-sidebar { min-height: 0; border-right: 0; border-bottom: 1px solid rgba(212, 185, 106, .45); }
+    /* 窄屏默认收起态 = 紧凑顶部工具条：品牌 + 新建/历史/规划/返回，对话列
+       从首屏开始；点展开仍可看到完整历史面板。 */
+    .agent-workbench.is-sidebar-collapsed .workbench-sidebar {
+        flex-direction: row; align-items: center; gap: 8px;
+        padding: 8px 12px;
+    }
+    .agent-workbench.is-sidebar-collapsed .workbench-brand {
+        flex: 1 1 auto; min-width: 0; flex-direction: row; gap: 8px; margin: 0;
+    }
+    .agent-workbench.is-sidebar-collapsed .brand-text { display: block; min-width: 0; }
+    .agent-workbench.is-sidebar-collapsed .eyebrow { display: none; }
+    .agent-workbench.is-sidebar-collapsed .workbench-brand h2 {
+        overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .agent-workbench.is-sidebar-collapsed .sidebar-toggle { margin-left: 0; }
+    .agent-workbench.is-sidebar-collapsed .sidebar-rail { flex-direction: row; gap: 4px; }
+    .agent-workbench.is-sidebar-collapsed .rail-button { width: 36px; height: 36px; }
+    .agent-workbench.is-sidebar-collapsed .conversation-back {
+        flex: 0 0 auto; min-height: 36px; margin-top: 0; padding: 4px 6px;
+    }
+    .thread-list { display: flex; align-items: center; gap: 6px; min-height: 0; max-height: 72px; overflow-x: auto; overflow-y: hidden; }
+    .thread-list .thread-section-label { flex: none; margin: 0 2px 0 4px; }
+    .thread-row { flex: 0 0 218px; grid-template-columns: minmax(0, 1fr) 40px; margin-bottom: 0; }
+    .thread-item { display: grid; align-content: center; gap: 1px; min-height: 50px; }
+    .thread-item-time, .thread-item-status { line-height: 1.35; }
+    .thread-actions-trigger { width: 40px; height: 44px; }
+    .report-panel-list .ph-reports-list { max-height: none; }
+    .conversation-panel {
+        min-height: 0;
+        /* 窄屏内容列与粘性输入框同一基准：两侧 12px。 */
+        --wb-content-width: calc(100% - 24px);
+    }
+    .conversation-header { padding: 16px 18px 13px; }
+    .conversation-header h1 { font-size: 19px; }
+    .connection-state { font-size: 11px; }
+    .message-list { min-height: 58dvh; padding: 16px 0; }
+    /* 窄屏整页滚动：回到底部按钮固定在视口内，悬浮在贴底输入区上方。 */
+    .scroll-to-bottom { position: fixed; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 35; }
+    /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
+    .conversation-notice { margin: 12px auto 0; }
+    .composer-annex { margin: 0 auto; }
+    .message-composer {
+        /* 长会话中输入框始终可到达：粘在视口底部（页面滚动容器内）。 背景不透明，内容从其下滚过时不会透出。 */
+        position: sticky;
+        bottom: 0;
+        z-index: 30;
+        margin: 0 auto 0;
+        padding: 8px 0 10px;
+        background: linear-gradient(to top, #fdfaf2 82%, rgba(253, 250, 242, 0));
+    }
+    .composer-footer p {
+    display: none;
+    /* 字数接近上限时由 JS 移除 display:none 显示提示。 */
+}
+.composer-footer .composer-save-hint {
+    display: block !important;
+    color: #6b6254; font-size: 11px;
+}
+    .composer-footer { justify-content: space-between; }
+}
+
+@media (max-width: 520px) {
+    .conversation-header { align-items: flex-start; flex-direction: column; gap: 10px; }
+    .welcome-card { padding: 17px 13px; }
+    .suggestion-list { align-items: stretch; flex-direction: column; }
+    .suggestion { width: 100%; }
+}
+
+/* ── /富格式（表格/代码块）；思考块样式已由 的 .thinking-row 过程折叠行取代（见上）。 ─────────────────── */
+.message-content table { border-collapse: collapse; margin: .6em 0; width: auto; max-width: 100%; font-size: 13px; }
+.message-content th, .message-content td { border: 1px solid #e8dcc4; padding: 5px 8px; text-align: left; vertical-align: top; }
+.message-content th { background: #f7efdd; color: #6b5d3f; }
+.message-content tr:nth-child(even) td { background: #fdfaf2; }
+.message-content code { background: #f6efe0; padding: 1px 4px; border-radius: 4px; }
+.message-content pre { background: #f6efe0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
+
+/* 攻略成果卡：独立于输入框，查看与下载清晰，新版本操作降为次要。 */
+.c71-report-card { width:100%; margin:18px auto 26px; padding:18px 20px; border:1px solid #e7e1d7; border-radius:12px; background:#fffefa; box-shadow:0 3px 14px #5e4c2510; }
+.c71-report-card[hidden] { display:none; }
+.c71-report-heading { display:flex; gap:11px; align-items:center; margin-bottom:10px; }
+.c71-report-mark { position:relative; display:grid; place-items:center; flex:none; width:34px; height:40px; border:1px solid #dcd3c4; border-radius:5px 10px 5px 5px; background:#f3eee5; color:#9b8358; font-size:17px; }
+.c71-report-card[data-state='generating'] .c71-report-mark { color:transparent; }
+.c71-report-card[data-state='generating'] .c71-report-mark::after { content:''; position:absolute; width:15px; height:15px; border:2px solid #d7cdbd; border-top-color:#a88d57; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
+.c71-report-headline { margin:0; font-size:14px; font-weight:650; color:#4b4439; line-height:1.5; }
+.c71-report-assessment, .c71-report-review, .c71-report-advisory { margin:0 0 11px; color:#948777; font-size:12px; line-height:1.65; }
+.c71-report-review { padding-left:9px; border-left:2px solid #d2b888; }
+.c71-report-blocker { margin:0 0 9px; padding-left:9px; color:#946248; border-left:2px solid #ceb58d; font-size:12px; line-height:1.6; }
+.c71-report-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.c71-report-actions .ph-plan-button { display:inline-flex; align-items:center; justify-content:center; min-height:36px; padding:7px 12px; border-radius:7px; font-size:12px; font-weight:500; line-height:1.4; text-decoration:none; }
+.c71-report-actions .c71-report-view { border:1px solid #9b4237; background:#a84b3f; color:#fff; }
+.c71-report-actions .c71-report-download { border:1px solid #dbd3c5; background:#fff; color:#665744; }
+.c71-report-actions .c71-report-regenerate { margin-left:auto; color:#86672f; background:#fffaf0; border:1px solid #d9c49a; border-radius:7px; }
+.c71-report-actions .c71-report-regenerate:hover:not(:disabled) { color:#9a382e; background:#fff5ef; border-color:#caa08c; }
+.c71-report-action-note { margin:10px 0 0; font-size:11px; color:#a2998b; line-height:1.5; }
+#conversation-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:17px; font-weight:600; }
+.conversation-header-tools { flex:none; }
+.thread-item-status { display:inline-flex; align-items:center; gap:5px; flex:none; font-size:10.5px; color:#9b8259; white-space:nowrap; }
+.thread-item-status.is-running::before { content:''; width:12px; height:12px; border:1.6px solid #d8cebc; border-top-color:#a38a5c; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
+.thread-item-status.is-stopping::before { content:''; width:12px; height:12px; border:1.6px solid #d8cebc; border-top-color:#a38a5c; border-radius:50%; animation:wb-status-spin .9s linear infinite; }
+.thread-item-status.is-waiting::before { content:''; width:5px; height:5px; border-radius:50%; background:#bf9c5e; }
+@keyframes wb-status-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .thread-item-status.is-running::before, .thread-item-status.is-stopping::before, .c71-report-card[data-state='generating'] .c71-report-mark::after { animation:none; } }
+@media(max-width:520px) { .c71-report-card { padding:14px; } .c71-report-actions .c71-report-regenerate { margin-left:0; } #conversation-title { font-size:15px; } }
+/* ── 三级层次、低强调气泡、稳定内容列 ── */
+/* 内容列宽度由 .conversation-panel 的 --wb-content-width 统一负责。 */
+.message.is-user .message-content {
+    border-color: #e7dcc6;
+    color: #3c3629;
+    background: #faf6ec;
+    text-align: left;
+}
+/* 正文与标题形成三级层次；辅助信息（meta/提示）保持最小权重。 */
+.message-content { font-size: 15.5px; line-height: 1.8; }
+.message-content h1, .message-content h2 { font-size: 23px; }
+.message-content h3 { border-left: 0; padding-left: 0; font-size: 18px; }
+.message-content h4 { font-size: 16px; }
+/* 连接状态降为次要信息；失败/待处理仍用原红色强调。 */
+.connection-state[data-state="ready"] {
+    color: #8a8272; background: transparent; font-weight: 400; font-size: 11px;
+}
+
+/* Ask 交互卡的组件样式在两页共用的 components/agent-interaction.css； 本文件只保留消息流的阅读排版与移动端可达性。 */
+@media (max-width: 820px) {
+    /* padding 由 ≤820 主块统一（12px 侧边距与粘性输入框同基准）。 */
+    .message-content { font-size: 16px; line-height: 1.7; }
+    .message.is-user .message-content { font-size: 15px; }
+}

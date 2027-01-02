@@ -1,0 +1,770 @@
+/*
+ * 交互式规划问答卡与草稿明细样式。
+ *
+ * 命名空间约定：所有选择器一律以 .ph-plan- 前缀限定，零全局规则——
+ * 不触碰站点既有版块（历史批次曾出现 ".content-section 被 CSS 强制
+ * 显示" 问题，本文件从规则层面排除该类影响）。
+ *
+ * 起唯一宿主是完整工作台：问答卡（.ph-plan-question，一次一张）
+ * 与固定操作条落在对话流内，草稿摘要/就绪缺口/候选行程落在右栏「规划
+ * 快照」（#report-panel-snapshot，规则见本文件 .ph-plan-snapshot-*）。
+ * 撤掉对话面板顶部的草稿条后，草稿界面只剩右栏这一处。
+ */
+
+.ph-plan-panel {
+    margin: 0;
+    color: #433d33;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* ── 状态行 ─────────────────────────────────────────────── */
+.ph-plan-status {
+    display: block;
+    min-height: 1.2em;
+    margin: 0 0 9px;
+    color: #765a2e;
+    font-size: 12px;
+}
+
+.ph-plan-status.is-error { color: #a62d2d; font-weight: 700; }
+.ph-plan-status-retry {
+    margin-left: 8px;
+    padding: 2px 8px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+/* ── 收藏卡片 ───────────────────────────────────────────── */
+.ph-plan-section-label {
+    margin: 0 0 7px;
+    color: #555;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.ph-plan-favorites {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 7px;
+    padding: 0;
+    list-style: none;
+}
+
+/* 收藏项选项条：AI 在问话里直接列出的可点选项。
+ 选中＝红底白字 + 前置对勾（形状也变，不只靠颜色区分）。 */
+.ph-plan-chip {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    max-width: 100%;
+    padding: 7px 13px;
+    border: 1px solid rgba(212, 185, 106, 0.6);
+    border-radius: 999px;
+    color: #433d33;
+    background: #fffdf8;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease, color .18s ease, transform .12s ease;
+}
+
+.ph-plan-chip:hover {
+    border-color: rgba(193, 48, 48, 0.45);
+    background: #fff8ec;
+}
+
+.ph-plan-chip:active {
+    transform: translateY(1px) scale(.985);
+}
+
+.ph-plan-chip:focus-visible {
+    outline: 3px solid rgba(193, 48, 48, 0.35);
+    outline-offset: 2px;
+}
+
+.ph-plan-chip.is-selected {
+    border-color: var(--shaanxi-red, #BC2E24);
+    color: #fff;
+    background: var(--shaanxi-red, #BC2E24);
+    box-shadow: 0 2px 8px rgba(140, 46, 46, 0.22);
+}
+
+.ph-plan-chip.is-selected::before {
+    content: '\2713';
+    font-size: 11px;
+    line-height: 1;
+}
+
+.ph-plan-chip-name {
+    overflow: hidden;
+    max-width: 220px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── 勾选说明 / 摘要 / 缺失 ───────────────────────────────
+ 删掉了宽处专用的两列键值网格（.ph-plan-summary-grid）与只服务
+ 草稿条的 .ph-plan-empty：草稿摘要现统一走下方卡片网格。 */
+.ph-plan-selection-note { color: #826d42; font-size: 12px; }
+
+.ph-plan-summary-key {
+    color: #8a7a5c;
+    font-size: 12px;
+    text-align: right;
+}
+.ph-plan-summary-value {
+    margin: 0;
+    color: #433d33;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.ph-plan-summary-notes {
+    margin: 0 0 8px;
+    padding-left: 18px;
+    color: #907f60;
+    font-size: 12px;
+}
+.ph-plan-summary-notes li { margin: 2px 0; }
+
+/* 「还缺」以标签行呈现：逐项独占一行会把容器撑得很高，而同一份清单
+ 在下方 start-note 里还会再出现一次（已由 setStartButton 去掉）。
+ 起唯一使用处是右栏快照的「还差这些才能生成」。 */
+.ph-plan-missing-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin: 4px 0 2px;
+}
+.ph-plan-missing-item {
+    margin: 0;
+    padding: 3px 9px;
+    border-radius: 999px;
+    color: #a05a1f;
+    background: #fdf3e3;
+    font-size: 12px;
+}
+
+/* ── 受控选择卡（枚举/自由填写）────────────────────────── */
+.ph-plan-card-group,
+.ph-plan-custom-group {
+    margin: 0 0 10px;
+}
+
+.ph-plan-card-prompt {
+    margin: 0 0 6px;
+    color: #555;
+    font-weight: 700;
+}
+
+.ph-plan-option-row,
+.ph-plan-custom-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.ph-plan-option {
+    padding: 6px 12px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-radius: 999px;
+    color: #433d33;
+    background: #fffdf8;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    transition: border-color .18s ease, background .18s ease;
+}
+
+.ph-plan-option:hover {
+    border-color: var(--shaanxi-red, #BC2E24);
+    background: #fff8ec;
+}
+
+.ph-plan-option:focus-visible {
+    outline: 3px solid rgba(193, 48, 48, 0.35);
+    outline-offset: 2px;
+}
+
+.ph-plan-custom-input {
+    flex: 1 1 140px;
+    max-width: 240px;
+    padding: 6px 10px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-radius: 6px;
+    color: #433d33;
+    background: #fff;
+    font: inherit;
+    font-size: 13px;
+}
+
+.ph-plan-custom-input:focus-visible {
+    outline: 3px solid rgba(193, 48, 48, 0.35);
+    outline-offset: 1px;
+}
+
+/* ── 更新建议确认卡：规划输入统一走主对话框 ── */
+.ph-plan-clarify {
+    margin: 4px 0;
+    color: #765a2e;
+    font-size: 12px;
+}
+
+.ph-plan-proposal {
+    margin: 6px 0;
+    padding: 9px 12px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-left: 3px solid var(--shaanxi-red, #BC2E24);
+    border-radius: 6px;
+    background: #fffdf8;
+}
+
+.ph-plan-proposal-title {
+    margin: 0 0 2px;
+    font-weight: 700;
+    color: #433d33;
+    font-size: 13px;
+}
+
+.ph-plan-proposal-reason {
+    margin: 0 0 7px;
+    color: #826d42;
+    font-size: 12px;
+}
+
+.ph-plan-proposal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.ph-plan-proposal-actions .ph-plan-button {
+    padding: 5px 12px;
+    font-size: 12px;
+}
+
+/* 输入框上方固定操作条：开始/重新生成、取消生成与候选期三态动作
+ 统一落在这里。 */
+.ph-plan-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.ph-plan-action-bar[hidden],
+.ph-plan-action-bar .ph-plan-button[hidden] {
+    display: none !important;
+}
+
+.ph-plan-button {
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 6px;
+    color: #fff;
+    background: var(--shaanxi-red, #BC2E24);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+    transition: background .2s ease, transform .2s ease;
+}
+
+.ph-plan-button:hover:not(:disabled) { background: #a82626; transform: translateY(-1px); }
+
+.ph-plan-button:disabled {
+    cursor: not-allowed;
+    background: #c9b28a;
+    transform: none;
+}
+
+.ph-plan-button:focus-visible {
+    outline: 3px solid rgba(193, 48, 48, 0.35);
+    outline-offset: 2px;
+}
+
+.ph-plan-button.is-secondary {
+    color: #826d42;
+    background: transparent;
+    border: 1px solid rgba(212, 185, 106, 0.6);
+}
+
+.ph-plan-button.is-secondary:hover:not(:disabled) {
+    color: var(--shaanxi-red, #BC2E24);
+    background: rgba(193, 48, 48, 0.06);
+    transform: none;
+}
+
+.ph-plan-start-note {
+    margin: 0;
+    color: #826d42;
+    font-size: 12px;
+}
+.ph-plan-working-findings {
+    margin: 8px 0 2px;
+    padding: 8px 10px;
+    background: rgba(193, 48, 48, 0.05);
+    border-radius: 6px;
+}
+.ph-plan-working-findings-title {
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #a33b2e;
+}
+.ph-plan-working-findings-list {
+    margin: 0;
+    padding-left: 16px;
+    color: #7a4a3a;
+    font-size: 12px;
+    line-height: 1.6;
+}
+.ph-plan-button.is-ghost {
+    color: #9a8d73;
+    background: transparent;
+    border: 0;
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.ph-plan-button.is-ghost:hover:not(:disabled) {
+    color: var(--shaanxi-red, #BC2E24);
+    background: rgba(193, 48, 48, 0.05);
+    transform: none;
+}
+
+/* ── 单日时间轴与项目详解 ────────────────────────────────
+ 视觉：一条浅金「轨道」+ 类型圆点（行车＝金、停留＝红、用餐＝灰），
+ 与站点红/金/米白一致；文字全部 11–13px，避免候选块撑高对话流。 */
+
+.ph-plan-day-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 10px;
+}
+
+.ph-plan-day-totals {
+    margin: 0 0 3px;
+    color: #826d42;
+    font-size: 11px;
+}
+
+.ph-plan-day-theme {
+    margin: 2px 0 6px;
+    color: #765a2e;
+    font-size: 12px;
+}
+
+.ph-plan-timeline {
+    margin: 4px 0 8px;
+    padding: 0 0 0 14px;
+    list-style: none;
+    border-left: 2px solid rgba(212, 185, 106, 0.55);
+}
+
+.ph-plan-timeline-item {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 3px 0;
+    font-size: 12px;
+}
+
+.ph-plan-timeline-item::before {
+    content: "";
+    position: absolute;
+    left: -19px;
+    top: 9px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--shaanxi-gold, #d4b96a);
+}
+
+.ph-plan-timeline-item.is-visit::before { background: var(--shaanxi-red, #BC2E24); }
+.ph-plan-timeline-item.is-meal::before { background: #b8ad96; }
+
+.ph-plan-timeline-time {
+    min-width: 88px;
+    color: #826d42;
+    font-variant-numeric: tabular-nums;
+}
+
+.ph-plan-timeline-label { color: #433d33; font-weight: 600; }
+
+.ph-plan-timeline-item.is-meal .ph-plan-timeline-label,
+.ph-plan-timeline-item.is-travel .ph-plan-timeline-label {
+    font-weight: 400;
+    color: #5f5648;
+}
+
+.ph-plan-timeline-meta { color: #907f60; font-size: 11px; }
+
+/* 项目详解：折叠卡（摘要一行，展开看全文与图集）。 */
+.ph-plan-profile {
+    margin: 4px 0 0;
+    border-top: 1px dashed rgba(212, 185, 106, 0.5);
+    padding-top: 5px;
+}
+
+.ph-plan-profile-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.ph-plan-profile-name { color: #433d33; font-weight: 700; }
+
+.ph-plan-profile-tags { color: #907f60; font-size: 11px; }
+
+.ph-plan-profile-body { padding: 6px 0 2px; }
+
+.ph-plan-profile-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.ph-plan-profile-image {
+    display: block;
+    width: 100%;
+    height: 92px;
+    object-fit: cover;
+    border-radius: 6px;
+    background: #f3ead3;
+}
+
+.ph-plan-profile-lead {
+    margin: 0 0 6px;
+    color: #433d33;
+    font-size: 12px;
+    line-height: 1.65;
+}
+
+.ph-plan-profile-row {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 6px;
+    margin: 0 0 4px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.ph-plan-profile-key { color: #826d42; }
+
+.ph-plan-profile-value { color: #4a4335; }
+
+.ph-plan-profile-notice {
+    margin: 6px 0 0;
+    color: #907f60;
+    font-size: 11px;
+}
+
+/* ── AI 叙述层：总述 / 每日导读 / 单站看点 / 未核实建议 ──
+ 叙述文字与事实同字号但用棕灰区分；「未核实」区独立配色（浅米底 +
+ 虚线边框），与事实区物理隔开。 */
+
+.ph-plan-narration-overview {
+    margin: 0 0 8px;
+    color: #4a4335;
+    font-size: 12px;
+    line-height: 1.65;
+}
+
+.ph-plan-day-note-title {
+    margin: 0 0 3px;
+    color: #765a2e;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.ph-plan-day-note {
+    margin: 2px 0 6px;
+    color: #5f5648;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.ph-plan-stop-highlight,
+.ph-plan-stop-tip {
+    margin: 0 0 5px;
+    color: #4a4335;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.ph-plan-stop-tip { color: #6d6528; }
+
+.ph-plan-unverified {
+    margin: 10px 0 4px;
+    padding: 8px 10px;
+    border: 1px dashed rgba(160, 90, 31, 0.45);
+    border-radius: 8px;
+    background: rgba(240, 226, 196, 0.35);
+}
+
+.ph-plan-unverified-title {
+    margin: 0 0 2px;
+    color: #a05a1f;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+.ph-plan-unverified-note {
+    margin: 0 0 5px;
+    color: #907f60;
+    font-size: 11px;
+}
+
+.ph-plan-unverified-list {
+    margin: 0;
+    padding-left: 18px;
+    color: #6d6528;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.ph-plan-unverified-list li { margin: 3px 0; }
+
+@media (max-width: 720px) {
+    .ph-plan-timeline-time { min-width: 74px; }
+    .ph-plan-profile-row { grid-template-columns: 1fr; gap: 0; }
+}
+
+/* 旅行规划视图：概览 → 每日安排 → 待完善信息 → 生成攻略。 */
+.ph-plan-snapshot-head { display:flex; flex-direction:column; gap:6px; margin:0 0 16px; }
+.ph-plan-snapshot-title-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; width:100%; }
+.ph-plan-snapshot-title { margin:0; min-width:0; color:#3f382d; font-size:17px; font-weight:700; line-height:1.45; overflow-wrap:anywhere; }
+.ph-plan-snapshot-meta { margin:0; color:#8b7d6a; font-size:12px; line-height:1.55; }
+.ph-plan-snapshot-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:2px; font-size:12.5px; line-height:1.5; }
+.ph-plan-snapshot-ok { color:#2f6a4c; font-weight:600; }
+.ph-plan-snapshot-risk-count { color:#9a5a20; font-weight:600; }
+.ph-plan-snapshot-status { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px; background:#f3eee4; color:#5f5546; font-size:12px; font-weight:600; }
+.ph-plan-snapshot-status.is-ready { color:#2f6a4c; background:#e8f3ec; }
+.ph-plan-snapshot-status.is-waiting { color:#855a2b; background:#f7efe1; }
+.ph-plan-snapshot-refresh { flex:none; height:28px; padding:0 12px; border:1px solid #ddd4c4; border-radius:999px; background:#fff; color:#6b5c45; font-size:12px; cursor:pointer; }
+.ph-plan-snapshot-refresh:hover { border-color:#bfa77c; background:#faf6ee; }
+.ph-plan-snapshot-refresh:focus-visible { outline:2px solid #b89b64; outline-offset:2px; }
+.ph-plan-snapshot-summary { margin:0; color:#5a5245; font-size:13px; line-height:1.65; }
+.ph-plan-snapshot-readiness { padding:4px 9px; border-radius:5px; font-size:12px; font-weight:600; }
+.ph-plan-snapshot-readiness.is-ready { color:#37795a; background:#edf5ef; }
+.ph-plan-snapshot-readiness.is-waiting { color:#976a35; background:#f7f0e3; }
+.ph-plan-conditions { margin:16px 0 14px; padding:10px 0 4px; border-top:1px solid #eae5dc; border-bottom:0; }
+.ph-plan-section-title { cursor:pointer; padding:4px 0; color:#504b42; font-size:13.5px; font-weight:600; }
+.ph-plan-summary-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:0; margin:12px 0 0; padding:0; list-style:none; }
+.ph-plan-summary-card { display:grid; grid-template-columns:100px minmax(0,1fr); gap:14px; align-items:start; padding:9px 0; border-bottom:1px solid #f0ece5; background:transparent; }
+.ph-plan-summary-card:last-child { border-bottom:0; }
+.ph-plan-summary-card .ph-plan-summary-key { color:#978c7d; font-size:12px; line-height:1.65; text-align:left; }
+.ph-plan-summary-card .ph-plan-summary-value { display:block; min-width:0; color:#4c463d; font-size:13px; font-weight:500; line-height:1.65; overflow-wrap:anywhere; }
+.ph-plan-snapshot-gap { margin:0 0 16px; padding:11px 13px; border:1px solid #eadfc9; border-radius:8px; background:#fbf7ef; }
+.ph-plan-snapshot-gap-title { margin:0 0 6px; color:#936e3e; font-size:13px; font-weight:600; }
+.ph-plan-snapshot-candidate-card { margin:0 0 16px; padding:0; border:0; background:transparent; }
+.ph-plan-snapshot-candidate-title { margin:0 0 12px; color:#504b42; font-size:14px; font-weight:650; }
+.ph-plan-working-days { display:grid; gap:10px; }
+.ph-plan-working-day { border:1px solid #e8e2d8; border-radius:10px; background:#fffefa; overflow:hidden; }
+.ph-plan-working-day-title { display:flex; gap:12px; align-items:center; padding:13px 14px; color:#534b3f; font-size:13px; line-height:1.5; cursor:pointer; list-style:none; }
+.ph-plan-working-day-title::-webkit-details-marker { display:none; }
+.ph-plan-working-day-title::after { content:'⌄'; margin-left:auto; color:#9b907e; font-size:17px; transform:rotate(-90deg); }
+.ph-plan-working-day[open] > .ph-plan-working-day-title::after { transform:rotate(0); }
+.ph-plan-working-day[open] > .ph-plan-working-day-title { border-bottom:1px solid #efebe3; }
+.ph-plan-working-day-index { flex:none; width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:#f4efe6; color:#806e52; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
+.ph-plan-working-day-text { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto; }
+.ph-plan-working-day-name { color:#4b4338; font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.ph-plan-working-day-sub { color:#958a7b; font-size:11.5px; line-height:1.45; overflow-wrap:anywhere; }
+.ph-plan-day-risk { flex:none; margin-left:6px; padding:3px 7px; border-radius:999px; background:#fbf1e3; color:#9a5a20; font-size:11px; font-weight:600; white-space:nowrap; }
+.ph-plan-day-findings { margin:0; padding:0 14px 13px 56px; color:#8b6a42; font-size:12px; line-height:1.6; list-style:disc; }
+.ph-plan-day-findings li { margin:3px 0; overflow-wrap:anywhere; }
+.ph-plan-working-day-title .ph-plan-working-day-theme { min-width:0; color:#9b907e; font-size:12px; overflow-wrap:anywhere; }
+.ph-plan-working-timeline { margin:0; padding:14px 14px 14px 21px; list-style:none; }
+.ph-plan-working-line { position:relative; display:grid; grid-template-columns:45px minmax(0,1fr); gap:17px; padding:0 0 17px; margin:0; color:#554f44; font-size:13px; line-height:1.65; }
+.ph-plan-working-line:last-child { padding-bottom:0; }
+.ph-plan-working-line:not(:last-child)::before { content:''; position:absolute; top:12px; bottom:0; left:53px; border-left:1px solid #e5ded1; }
+.ph-plan-working-line::after { content:''; position:absolute; left:50px; top:7px; width:7px; height:7px; border-radius:50%; background:#c2ad83; box-shadow:0 0 0 3px #fffefa; }
+.ph-plan-working-time { color:#9a8972; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ph-plan-working-activity { min-width:0; }
+.ph-plan-working-activity-title { margin:0; color:#554f44; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.ph-plan-working-place { margin:4px 0 0; color:#8f8373; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+
+/* 待完善信息：折叠汇总，按类别分组，不再把内部校验列表直接堆在行程底部。 */
+.ph-plan-snapshot-risk { margin:14px 0 0; padding:10px 12px; border:1px solid #eee4d4; border-radius:10px; background:#fffbf4; }
+.ph-plan-snapshot-risk > summary { display:flex; align-items:center; gap:8px; cursor:pointer; color:#6c5840; font-size:13px; font-weight:600; list-style:none; }
+.ph-plan-snapshot-risk > summary::-webkit-details-marker { display:none; }
+.ph-plan-snapshot-risk > summary::after { content:'⌄'; margin-left:auto; color:#a3937c; font-size:16px; transform:rotate(-90deg); transition:transform .15s ease; }
+.ph-plan-snapshot-risk[open] > summary::after { transform:rotate(0); }
+.ph-plan-snapshot-risk-total { margin-left:auto; padding:2px 8px; border-radius:999px; background:#f6ead9; color:#945a25; font-size:11.5px; font-weight:600; }
+.ph-plan-snapshot-risk > summary::after { order:99; }
+.ph-plan-risk-advisories { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 0; }
+.ph-plan-risk-advisories span { padding:3px 8px; border-radius:6px; background:#f7f1e6; color:#78674f; font-size:11.5px; line-height:1.5; }
+.ph-plan-risk-group { margin:12px 0 0; }
+.ph-plan-risk-group-title { margin:0 0 4px; color:#7c6244; font-size:12px; font-weight:650; }
+.ph-plan-risk-list { margin:0; padding-left:18px; color:#8b7357; font-size:12px; line-height:1.65; }
+.ph-plan-risk-list li { margin:3px 0; overflow-wrap:anywhere; }
+.ph-plan-snapshot-actions { margin:16px 0 4px; }
+.ph-plan-snapshot-generate { width:100%; min-height:42px; justify-content:center; font-size:13.5px; font-weight:600; }
+.ph-plan-snapshot-action-error { margin:8px 0 0; color:#a62d2d; font-size:12px; line-height:1.55; }
+
+/* 快照底部的手动刷新：原先那颗长在草稿条里，改挂快照后与
+ 上方卡片拉开一点，按钮本身复用既有的 .ph-plan-button.is-secondary。 */
+.ph-plan-snapshot-foot { margin: 12px 0 2px; }
+
+/* 无草稿空态：把「还没有报告」说清楚，并指路下一步。 */
+.ph-plan-snapshot-blank {
+    padding: 26px 14px 20px;
+    text-align: center;
+}
+.ph-plan-snapshot-blank .is-blank-mark {
+    color: #d8c9a3;
+    font-size: 28px;
+}
+.ph-plan-snapshot-blank-title {
+    margin: 8px 0 6px;
+    color: #4a3a24;
+    font-size: 14px;
+    font-weight: 700;
+}
+.ph-plan-snapshot-blank-text {
+    margin: 0;
+    color: #857860;
+    font-size: 12px;
+    line-height: 1.7;
+}
+
+.ph-plan-snapshot-pending {
+    margin: 8px 0 0;
+    padding-left: 18px;
+    color: #a05a1f;
+    font-size: 12px;
+}
+.ph-plan-snapshot-pending li { margin: 2px 0; }
+
+.ph-plan-snapshot-more {
+    margin: 6px 0 0;
+    color: #907f60;
+    font-size: 11px;
+}
+
+/* ═══════════════════════════════════════════════════════════
+ * 一问一答卡片
+ *
+ * 对话流内一次只渲染一张卡：收藏多选 → 受控枚举 → 自由填写，用户作答
+ * 后服务端返回新草稿状态，再渲染下一张。卡片不是消息记录的一部分，
+ * 不写 innerHTML，全部 createElement/textContent。
+ * ═══════════════════════════════════════════════════════════ */
+.ph-plan-question {
+    /* 占满对话列： 时卡片宿主是全宽面板，600px 上限是为了防它被拉成
+ 一整行； 起宿主已是 860px 居中列，这个上限只剩「比下方输入框都
+ 窄一截」的副作用，两者的左右边缘对不齐。 */
+    width: 100%;
+    margin: 0;
+    padding: 12px 14px 13px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-left: 3px solid var(--shaanxi-red, #BC2E24);
+    border-radius: 10px;
+    color: #433d33;
+    background: #fffdf8;
+    box-shadow: 0 4px 12px rgba(64, 48, 24, 0.07);
+}
+
+.ph-plan-question-head {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    margin-bottom: 7px;
+    color: #9b7a38;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .06em;
+}
+
+.ph-plan-question-prompt {
+    margin: 0 0 9px;
+    color: #33291f;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.6;
+}
+
+.ph-plan-question-body { margin: 0 0 9px; }
+
+.ph-plan-question-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.ph-plan-question-actions .ph-plan-button {
+    padding: 6px 13px;
+    font-size: 13px;
+}
+
+/* 可选卡的「跳过」：弱化到文本级，不与非必填项争视线。 */
+.ph-plan-question-skip {
+    margin-left: auto;
+    padding: 4px 2px;
+    border: 0;
+    background: none;
+    color: #907f60;
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.ph-plan-question-skip:hover { color: #765a2e; }
+.ph-plan-question-skip:disabled { opacity: 0.5; cursor: default; }
+
+.ph-plan-question-hint {
+    margin: 0 0 8px;
+    color: #907f60;
+    font-size: 12px;
+}
+
+.ph-plan-question-step {
+    margin-left: auto;
+    color: #b09b62;
+    font-size: 11px;
+}
+
+/* 单卡内的收藏选项行：chip 自动换行（原先 3×3 图片网格 + 内部滚动，
+ 9 项收藏在 240px 高的盒子里要滚着看，像表单不像问话）。 */
+.ph-plan-question .ph-plan-favorites {
+    gap: 8px;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+}
+
+/* 队列耗尽：草稿条件齐备，给出行前确认入口。 */
+.ph-plan-cards-done {
+    margin: 0;
+    color: #826d42;
+    font-size: 12px;
+}
+
+/* ── 移动端 ─────────────────────────────────────────────── */
+@media (max-width: 640px) {
+    .ph-plan-chip { width: 100%; justify-content: flex-start; }
+    .ph-plan-chip-name { max-width: 100%; }
+    .ph-plan-custom-input { flex: 1 1 100%; max-width: none; }
+    /* 窄屏按钮撑满一行（ 前挂 .ph-plan-actions，该容器随草稿条
+ 一并删除后改挂固定操作条）。 */
+    .ph-plan-action-bar .ph-plan-button { flex: 1 1 auto; }
+}
+
+/* 快照报告状态与操作：与左侧报告卡共用服务端报告状态判定。 */
+.ph-plan-snapshot-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ph-plan-snapshot-actions .ph-plan-snapshot-generate { flex:1 1 150px; width:auto; }
+.ph-plan-snapshot-report-state { flex:1 1 100%; margin:0 0 2px; color:#6f6250; font-size:12.5px; line-height:1.55; }

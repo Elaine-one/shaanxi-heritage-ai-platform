@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>个人中心 - 陕西非物质文化遗产展示平台</title>
+    <link rel="shortcut icon" href="../static/common/favicon.ico">
+    <link rel="stylesheet" href="../css/base/common.css?v=20261230-ui">
+    <link rel="stylesheet" href="../css/pages/user/profile.css?v=20261230-ui">
+    <!-- Font Awesome图标库 -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"></noscript>
+    <link rel="stylesheet" href="../css/components/modal.css">
+    <link rel="stylesheet" href="../css/components/notification.css">
+    <!-- 先加载API相关脚本 -->
+    <script src="../js/core/api.js" defer></script>
+<script src="../js/api/heritage-api.js" defer></script>
+<script src="../js/api/forum-api.js" defer></script>
+<!-- 用户认证脚本 -->
+<script src="../js/core/auth.js" defer></script>
+<script src="../js/core/auth-redirect.js" defer></script>
+<script src="../js/components/modal-manager.js" defer></script>
+<script src="../js/components/notification-manager.js" defer></script>
+<script src="../js/components/login-modal.js" defer></script>
+<!-- 用户资料API -->
+<script src="../js/api/user-profile-api.js" defer></script>
+<!-- Markdown处理库 - 不使用defer，确保先加载 -->
+<script src="../lib/vendor/marked.min.js"></script>
+<!-- Markdown 白名单净化（marked 渲染必经 sanitize） -->
+<script src="../js/core/sanitizer.js"></script>
+    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261222">
+    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261222">
+    <script src="../js/components/agent-interaction.js?v=20261222" defer></script>
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261230-joined">
+    <script src="/js/components/unified-select.js?v=20261230-joined" defer></script>
+</head>
+<body>
+    <header>
+        <div class="logo-container">
+            <h1>陕西非物质文化遗产展示平台</h1>
+        </div>
+        <div class="header-right">
+            <div class="search-icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+            <div class="message-icon"><i class="fa-solid fa-comment-dots"></i></div>
+            <div class="refresh-icon"><i class="fa-solid fa-arrows-rotate"></i></div>
+            <div class="date" id="current-date">加载中...</div>
+            <a class="user-icon" href="/pages/login.html" aria-label="登录/注册"></a>
+        </div>
+    </header>
+    
+    <nav>
+        <ul class="main-nav">
+            <li><a href="../index.html">首页</a></li>
+            <li><a href="/pages/policy.html">相关政策</a></li>
+            <li><a href="/pages/news.html">非遗资讯</a></li>
+            <li><a href="/pages/non-heritage-list.html">非遗名录</a></li>
+            <li><a href="forum.html">非遗论坛</a></li>
+            <li><a href="heritage-map.html">非遗地图</a></li>
+            <li><a href="user-creation.html">用户创作</a></li>
+            <li><a href="#">传承人风采</a></li>
+        </ul>
+    </nav>
+    
+    <main class="profile-container">
+        <div class="profile-sidebar">
+            <div class="user-info">
+                <div class="user-avatar" id="user-avatar">U</div>
+                <h2 id="username">用户名</h2>
+                <p id="user-email">邮箱地址</p>
+                <div class="user-stats">
+                    <div class="stat-item">
+                        <span class="stat-value" id="favorites-count">0</span>
+                        <span class="stat-label">收藏</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-value" id="visits-count">0</span>
+                        <span class="stat-label">访问</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-value" id="comments-count">0</span>
+                        <span class="stat-label">评论</span>
+                    </div>
+                </div>
+            </div>
+            
+            <ul class="profile-menu">
+                <li class="active" data-section="favorites"><a href="#favorites">我的收藏</a></li>
+                <li data-section="following"><a href="#following">我的关注</a></li>
+                <li data-section="followers"><a href="#followers">我的粉丝</a></li>
+                <li data-section="history"><a href="#history">浏览历史</a></li>
+                <li data-section="planning"><a href="#planning">智能规划</a></li>
+                <li data-section="settings"><a href="#settings">账号设置</a></li>
+                <li id="logout-btn">退出登录</li>
+            </ul>
+        </div>
+        
+        <div class="profile-content">
+            <!-- 收藏区域 -->
+            <div class="content-section active" id="favorites-section">
+                <div class="section-title">
+                    <h3>我的收藏</h3>
+                    <div class="section-actions">
+                        <select data-unified-select id="favorites-sort" aria-label="收藏排序" class="sort-select">
+                            <option value="date-desc">最新收藏</option>
+                            <option value="date-asc">最早收藏</option>
+                            <option value="name-asc">名称升序</option>
+                            <option value="name-desc">名称降序</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="favorites-container" id="favorites-container">
+                    <!-- 收藏的非遗项目将通过JavaScript动态加载 -->
+                    <div class="loading">加载中...</div>
+                </div>
+            </div>
+            
+            <!-- 关注列表区域 -->
+            <div class="content-section" id="following-section">
+                <div class="section-title">
+                    <h3>我的关注</h3>
+                    <div class="section-actions">
+                        <span class="following-count">关注了 <span id="following-total">0</span> 人</span>
+                    </div>
+                </div>
+                
+                <div class="following-container" id="following-container">
+                    <!-- 关注列表将通过JavaScript动态加载 -->
+                    <div class="loading">加载中...</div>
+                </div>
+            </div>
+            
+            <!-- 粉丝列表区域 -->
+            <div class="content-section" id="followers-section">
+                <div class="section-title">
+                    <h3>我的粉丝</h3>
+                    <div class="section-actions">
+                        <span class="followers-count">粉丝 <span id="followers-total">0</span> 人</span>
+                    </div>
+                </div>
+                
+                <div class="followers-container" id="followers-container">
+                    <!-- 粉丝列表将通过JavaScript动态加载 -->
+                    <div class="loading">加载中...</div>
+                </div>
+            </div>
+            
+            <!-- 浏览历史区域 -->
+            <div class="content-section" id="history-section">
+                <div class="section-title">
+                    <h3>浏览历史</h3>
+                    <button class="btn clear-history-btn" id="clear-history-btn" type="button" hidden>清除历史记录</button>
+                </div>
+                
+                <div class="history-scroll-wrapper">
+                    <div class="history-container" id="history-container">
+                        <div class="loading">加载中...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 个人中心内的简略对话；完整历史与高级能力通过右上角箭头进入工作台。 -->
+            <div class="content-section" id="planning-section">
+                <div class="section-title">
+                    <h3>智能规划</h3>
+                    <a class="planning-open-full" id="planning-open-full" href="agent-workbench.html" target="_blank" rel="noopener" title="打开完整工作台（开始新会话）" aria-label="打开完整工作台（开始新会话）"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+                </div>
+                <div class="planning-compact" id="planning-compact">
+                    <!-- 历史对话：默认收起为一条窄图标栏，展开为常驻分栏
+                         （挤压消息区，完整版同理）。列表数据与完整工作台同源
+                         （canonical /api/v1/threads），不含草稿与问答卡。 -->
+                    <aside class="planning-compact-history" id="planning-compact-history" data-expanded="0"
+                           aria-label="历史对话">
+                        <!-- 收起态窄条：展开开关 + 新建对话快捷入口。原先这条
+                             只有一个「时钟」图标，语义是「历史记录」而不是
+                             「展开/收起」，收起后也进不了新建对话。
+                             展开态这两个按钮整体隐藏（见 compact-planning.css），
+                             由标题行右侧的收起按钮与常驻「新建对话」承担，
+                             避免同一动作在屏上出现两次。 -->
+                        <button class="planning-compact-rail-toggle" id="planning-compact-history-toggle"
+                                type="button" aria-expanded="false" aria-controls="planning-compact-history-body"
+                                title="展开历史对话" aria-label="展开历史对话">
+                            <i class="fa-solid fa-angles-right" aria-hidden="true"></i>
+                        </button>
+                        <button class="planning-compact-rail-new" id="planning-compact-rail-new"
+                                type="button" title="新建对话" aria-label="新建对话">
+                            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                        </button>
+                        <div class="planning-compact-history-body" id="planning-compact-history-body">
+                            <button class="planning-compact-new" id="planning-compact-new" type="button">
+                                <i class="fa-solid fa-plus" aria-hidden="true"></i> 新建对话
+                            </button>
+                            <div class="planning-compact-history-head">
+                                <span>历史对话</span>
+                                <span class="planning-compact-history-head-actions">
+                                    <button class="planning-compact-refresh" id="planning-compact-refresh"
+                                            type="button" title="刷新历史对话" aria-label="刷新历史对话">
+                                        <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                                    </button>
+                                    <button class="planning-compact-collapse" id="planning-compact-history-collapse"
+                                            type="button" title="收起历史对话" aria-label="收起历史对话">
+                                        <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
+                                    </button>
+                                </span>
+                            </div>
+                            <div class="planning-compact-thread-list" id="planning-compact-thread-list" aria-live="polite"></div>
+                        </div>
+                    </aside>
+                    <div class="planning-compact-main">
+                        <div class="planning-compact-messages" id="planning-compact-messages" aria-live="polite">
+                            <div class="planning-compact-empty">
+                                <h4>非遗智能规划</h4>
+                                <p>这里适合快速提问：非遗项目的来历与特色、地域文化，以及值得一看的展演与去处。对话会自动保存，之后可从左侧历史里找回。</p>
+                                <p class="planning-compact-empty-tip">要安排完整行程、把路线与预算整理成一份能带出门的旅行攻略，点右上角 ↗ 进入完整工作台。</p>
+                            </div>
+                        </div>
+                        <!-- 交互提问卡固定层：贴输入框上方，不随消息流滚走。 -->
+                        <div class="planning-compact-annex" id="planning-compact-annex" aria-live="polite"></div>
+                        <form class="planning-compact-form" id="planning-compact-form">
+                            <div class="planning-compact-composer">
+                                <textarea id="planning-compact-input" maxlength="4000" rows="1" placeholder="例如：介绍一下陕西皮影戏的历史与艺术特色…" aria-label="输入规划问题"></textarea>
+                                <!-- 发送与「停止生成」合并为同一颗圆形按钮（与完整工作台一致）：
+                                     运行中图标切换为实心方块并改走取消，不再单独占位放文字钮。 -->
+                                <button class="planning-compact-send" id="planning-compact-send" type="submit" title="发送" aria-label="发送">
+                                    <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <div class="planning-compact-actions">
+                                <span id="planning-compact-status">对话自动保存</span>
+                                <span id="planning-compact-count">0 / 4000</span>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <!-- 简略入口只保留对话。规划面板、草稿明细与
+                     「我的规划」已收敛至完整工作台（右上角箭头进入，链接
+                     携带当前 Thread）。 -->
+
+            </div>
+            
+            <!-- 账号设置区域 -->
+            <div class="content-section" id="settings-section">
+                <div class="section-title">
+                    <h3>账号设置</h3>
+                </div>
+                
+                <div class="settings-form">
+                    <div class="form-group">
+                        <label for="display-name">显示名称</label>
+                        <input type="text" id="display-name" class="form-control" placeholder="您的显示名称">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="user-bio">个人简介</label>
+                        <textarea id="user-bio" class="form-control" rows="3" placeholder="介绍一下您自己..."></textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label>头像设置</label>
+                        <div class="avatar-settings">
+                            <div class="current-avatar" id="settings-avatar">U</div>
+                            <div class="avatar-options">
+                                <button class="btn" id="upload-avatar-btn">上传头像</button>
+                                <button class="btn" id="default-avatar-btn">使用默认头像</button>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="form-actions">
+                        <button class="btn primary-btn" id="save-settings-btn">保存设置</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+    
+    <!-- 消息提示容器 -->
+    <div class="messages-container"></div>
+    
+    <footer>
+        <div class="footer-content">
+            <div class="footer-section">
+                <h3>关于我们</h3>
+                <p>陕西非物质文化遗产展示平台致力于展示、保护和传承陕西丰富的非物质文化遗产。</p>
+            </div>
+            
+            <div class="footer-section">
+                <h3>联系方式</h3>
+                <p>地址：陕西省西安市</p>
+                <p>电话：029-XXXXXXXX</p>
+                <p>邮箱：contact@example.com</p>
+            </div>
+            
+            <div class="footer-section">
+                <h3>友情链接</h3>
+                <ul>
+                    <li><a href="https://whhlyt.shaanxi.gov.cn/" target="_blank">陕西省文化旅游厅</a></li>
+                    <li><a href="https://www.ihchina.cn/" target="_blank">中国非物质文化遗产网</a></li>
+                </ul>
+            </div>
+        </div>
+        
+        <div class="footer-bottom">
+            <p>&copy; 2025 陕西非物质文化遗产展示平台 版权所有</p>
+        </div>
+    </footer>
+    <!-- 农历日期转换库 -->
+    <script src="../lib/vendor/LunarSolarConverter.js" defer></script>
+<!-- 日期时间工具模块 -->
+<script src="../js/utils/date-utils.js" defer></script>
+<!-- 工具函数模块 -->
+<script src="../js/utils/utils.js" defer></script>
+    <script src="../js/utils/notify.js" defer></script>
+<!-- 背景图片处理工具 -->
+<script src="../js/components/bg-image-handler.js" defer></script>
+<!-- API工具模块 -->
+<script src="../js/pages/user/profile.js?v=20261230-favorites" defer></script>
+<!-- 个人中心只提供简略对话，行程编辑与报告查看由工作台承载。 -->
+<link rel="stylesheet" href="../css/pages/user/compact-planning.css?v=20261224">
+<script src="../js/components/report-download.js?v=20261205" defer></script>
+<script src="../lib/assistant-markdown.js?v=20261205" defer></script>
+<script src="../js/shared/notice-copy.js?v=20261219" defer></script>
+<script src="../js/shared/conversation-format.js?v=20270102" defer></script>
+<script src="../js/shared/thinking-row.js?v=20261224" defer></script>
+<script src="../js/shared/transcript-merge.js?v=20261230" defer></script>
+<script src="../js/shared/report-session.js?v=20261222" defer></script>
+<script src="../js/shared/sse-stream.js?v=20261027" defer></script>
+<script src="../js/components/agent-process.js?v=20261222" defer></script>
+<script src="../js/pages/user/compact-planning.js?v=20261230a" defer></script>
+    <script src="../js/components/knowledge-assistant.js?v=20261225" defer></script>
+</body>
+</html>

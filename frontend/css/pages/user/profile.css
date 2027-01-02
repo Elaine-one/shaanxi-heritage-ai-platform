@@ -1,0 +1,929 @@
+/* 个人中心页面样式 */
+.profile-container {
+    display: flex;
+    flex-direction: row; /* Default to row (desktop-first for layout) */
+    flex-wrap: nowrap;   
+    padding: 30px;
+    background-color: var(--light-bg);
+    /* 高度唯一来源：定高而非 min-height。侧栏与内容框都锚在这一条上，
+       六个 tab 才能恒等高；也只有定高，下面各层的 flex:1 + min-height:0
+       + overflow-y:auto 才会真的生效——只有 min-height 时内容永远能顶破。
+       超出部分在白框内滚动，不再把整页撑长。 */
+    height: max(600px, calc(100vh - 200px));
+    justify-content: flex-start; /* 左对齐 */
+    /* 交叉轴拉伸（非 flex-start）：侧栏与内容框是同一行的两块白底，
+       只有让两者都撑满行高才能等高；此前的 flex-start 会让它们各按
+       自身内容取高，正是「白框高度不一致」的直接来源。 */
+    align-items: stretch;
+    margin: 45px auto 55px; /* 避免与底部红色区域紧贴 */
+    max-width: 100%;
+    position: relative;
+    width: 100%;
+    background-image: none;
+}
+
+/* 响应式布局 */
+@media (max-width: 768px) {
+    .profile-container {
+        flex-direction: column;
+        padding: 15px;
+        /* width:100% + 左右 10px 外边距会在窄屏撑出页面级横向滚动；改由
+           可用宽度自适应（盒模型含内边距），页面只纵向滚动。 */
+        width: auto;
+        margin: 10px 10px 30px;
+        /* 竖排后两栏不再同行：恢复内容驱动高度，交回整页滚动。 */
+        height: auto;
+        min-height: auto;
+    }
+    
+    .profile-sidebar {
+        width: 100%;
+        flex-basis: auto; /* 确保在移动端时，width:100%可以生效 */
+        margin-right: 0;
+        margin-left: 0; /* 移动端不需要左边距 */
+        margin-bottom: 20px;
+        position: relative;
+        top: 0;
+        border-left: none;
+        border-top: 3px solid var(--shaanxi-red);
+    }
+    
+    .profile-content {
+        width: 100%;
+        min-height: 400px;
+        margin-bottom: 30px;
+    }
+}
+
+/* 侧边栏样式 */
+.profile-sidebar {
+    flex: 0 0 300px; /* 不伸展、不收缩、基础宽度300px */
+    background-color: white;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    padding: 25px;
+    margin-right: 40px;
+    /* 随内容框一起被拉伸到行高（height: auto 是拉伸生效的前提；
+       fit-content 会把高度钉死在内容高度上，与内容框脱钩）。
+       视口矮到装不下侧栏自身内容（约 969px 视口高以下）时，多出的部分
+       在侧栏内滚动——这是「白框恒等高且不撑长整页」的代价，若不接受，
+       只能反过来让整页滚。 */
+    align-self: stretch;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(140, 110, 60, .3) transparent;
+    border-left: 3px solid var(--shaanxi-red);
+    margin-left: 10px; /* 向左移动一些 */
+}
+
+/* 竖排后侧栏的高度不再是主轴尺寸：按内容取高，不内滚。
+   必须放在上面这条基准规则之后——文件开头的 @media 在它之前，同权重
+   会被基准的 flex: 0 0 300px 压掉（竖排时 flex-basis 即高度），原先只
+   靠 height: fit-content 与 min-height: auto 兜住，而上面为桌面端矮屏
+   内滚加的 min-height: 0 恰好去掉了这个兜底。左右外边距同理：基准的
+   margin-left: 10px 会把 100% 宽度的侧栏顶出视口。 */
+@media (max-width: 768px) {
+    .profile-sidebar {
+        flex: 0 0 auto;
+        height: auto;
+        min-height: auto;
+        margin-left: 0;
+        margin-right: 0;
+    }
+}
+
+.user-info {
+    text-align: center;
+    padding-bottom: 20px;
+    border-bottom: 1px solid #eee;
+    margin-bottom: 20px;
+}
+
+.user-avatar {
+    width: 80px;
+    height: 80px;
+    background-color: var(--shaanxi-red);
+    color: white;
+    border-radius: 50%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 32px;
+    margin: 0 auto 15px;
+    transition: all 0.3s ease;
+    cursor: pointer;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    background-size: cover;
+    background-position: center;
+}
+
+.user-avatar:hover {
+    transform: scale(1.05);
+    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
+}
+
+.user-info h2 {
+    font-size: 18px;
+    color: var(--dark-text);
+    margin-bottom: 5px;
+}
+
+.user-info p {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 15px;
+}
+
+/* 用户统计信息 */
+.user-stats {
+    display: flex;
+    justify-content: space-around;
+    margin-top: 15px;
+    padding-top: 15px;
+    border-top: 1px dashed #eee;
+}
+
+.stat-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.stat-value {
+    font-size: 18px;
+    font-weight: bold;
+    color: var(--shaanxi-red);
+}
+
+.stat-label {
+    font-size: 12px;
+    color: #666;
+    margin-top: 5px;
+}
+
+.profile-menu {
+    list-style: none;
+    padding: 0;
+    margin-top: 20px;
+}
+
+.profile-menu li {
+    margin-bottom: 10px;
+    border-radius: 4px;
+    transition: all 0.3s;
+}
+
+.profile-menu li a {
+    display: block;
+    padding: 12px 15px;
+    color: var(--dark-text);
+    text-decoration: none;
+    border-radius: 4px;
+    transition: all 0.3s;
+    font-weight: 500;
+}
+
+.profile-menu li.active {
+    background-color: #f0f0f0;
+}
+
+.profile-menu li.active a,
+.profile-menu li a:hover {
+    color: var(--shaanxi-red);
+}
+
+.profile-menu li a:active {
+    background-color: rgba(193, 48, 48, .07);
+}
+
+/* 侧栏自身滚动条：细、低对比、悬停才加深。
+   此前直接用系统默认款（Windows 经典条约 16px 宽、带上下箭头），
+   在 280px 宽的侧栏里压掉近 6% 宽度且非常抢眼。
+   标准属性在前（Chromium 121+ / Firefox），::-webkit- 规则兜底旧内核。
+   注意：两条 scrollbar-* 必须写在上面 .profile-sidebar 基准规则里，
+   不能再起一条同选择器规则——契约测试取的是最后一条 .profile-sidebar
+   规则体（test_profile_content_boxes_share_one_height_rule）。 */
+.profile-sidebar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+.profile-sidebar::-webkit-scrollbar-track {
+    background: transparent;
+}
+.profile-sidebar::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-color: rgba(140, 110, 60, .3);
+    background-clip: content-box;
+}
+.profile-sidebar::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(140, 110, 60, .5);
+}
+
+.profile-menu li.active a::before {
+    content: '\f054';
+    font-family: 'Font Awesome 6 Free';
+    font-weight: 900;
+    font-size: 10px;
+    margin-right: 8px;
+    color: var(--shaanxi-red);
+}
+
+#logout-btn {
+    cursor: pointer;
+    padding: 12px 15px;
+    color: #d32f2f;
+    border-radius: 4px;
+    transition: all 0.3s;
+    font-weight: 500;
+    margin-top: 20px;
+    border-top: 1px dashed #eee;
+    padding-top: 15px;
+}
+
+#logout-btn:hover {
+    background-color: #ffebee;
+}
+
+#logout-btn::before {
+    content: '⟲';
+    margin-right: 8px;
+    font-size: 12px;
+}
+
+/* 内容区域样式 */
+
+.history-scroll-wrapper {
+    /* 上限交给外层统一定高（见 .favorites-container 那一组）：此处再留
+       max-height 会形成「框内滚 + 内层滚」双层滚动条。 */
+    overflow-y: auto; /* 垂直方向可滚动 */
+    overflow-x: hidden; /* 水平方向不可滚动，防止页面出现水平滚动条 */
+    padding-right: 15px;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.05);
+    scrollbar-width: thin; /* Firefox滚动条样式 */
+    scrollbar-color: #ddd #f5f5f5; /* Firefox滚动条颜色 */
+    position: relative;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.profile-content {
+    flex: 1 1 auto; /* 允许伸展、允许收缩、基础宽度自动 */
+    min-width: 0; /* 确保内容区可以正确缩小，与flex:1 1 auto配合 */
+    background-color: white;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    padding: 25px;
+    position: relative;
+    transition: all 0.3s ease;
+    overflow: visible; /* 允许内容溢出显示 */
+    width: 100%; /* 确保内容区域占满可用空间 */
+    /* 不再自带高度口径：地板与定高都归 .profile-container 一条，
+       align-items: stretch 会把本块与侧栏拉到同一行高。
+
+       历史教训（两处已删的写法都源于本块自算高度）：
+       1) 固定 600px + :has(#planning-section.active){calc(100vh - 190px)}：
+          min-height 同属性覆盖会连 600px 地板一起顶掉，矮屏（720p 下
+          535px）时智能规划反而比其他 tab 矮，高屏（2560×1271 下 1086px）
+          又高出 75px；
+       2) min-height 取而代之的定高：min-height 挡不住内容，长对话仍会把
+          整页撑长——故改用父级定高 + 各 tab 内容区自滚。 */
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.content-section {
+    display: none;
+    height: 100%;
+}
+
+.content-section.active {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    /* 父级已定高：min-height:0 让本块可以被压进定高之内（不写则 flex
+       自动最小尺寸仍会顶着白框长高）。
+       滚动主要由下面每个 tab 的列表容器承担（标题得以固定）；此处的
+       overflow-y:auto 是兜底，保证任何未列入的子树也不可能溢出白框。 */
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* 六个 tab 的内容区共用同一套「填满 + 自滚」口径：.section-title 是
+   flex: 0 0 auto 固定不动，列表/表单在标题下方占满余高并自行滚动。
+   overflow-y: auto（而非 scroll）保证内容不多时不出滚动条——即
+   「默认不滚动，多了才滚动」。
+
+   #planning-section 的 .planning-compact 不在此列：它同样 flex: 1 +
+   min-height: 0，但滚动由内部 .planning-compact-messages 承担，好让
+   输入框固定贴底，故自身保持 overflow: hidden。 */
+.favorites-container,
+.following-container,
+.followers-container,
+.history-scroll-wrapper,
+.settings-form {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.section-title {
+    margin-bottom: 20px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #eee;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.section-title h3 {
+    color: var(--shaanxi-red);
+    font-size: 20px;
+}
+
+.section-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.sort-select {
+    padding: 8px 16px;
+    border-radius: 4px;
+    border: 1px solid #ddd;
+    background-color: #f9f9f9;
+    font-size: 14px;
+    color: #555;
+    cursor: pointer;
+    box-sizing: border-box;
+    min-width: 120px;
+    height: 36px;
+    display: inline-block;
+    vertical-align: middle;
+}
+
+.section-actions .btn,
+.section-actions .sort-select {
+    height: 36px;
+    vertical-align: middle;
+}
+
+/* 表单样式 */
+.settings-form {
+    width: 100%;
+    margin: 5px 0;
+    padding: 25px;
+    background-color: rgba(249, 245, 234, 0.5);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+
+.form-group {
+    /* 表单项组：控制垂直间距 */
+    margin-bottom: 20px; /* 20px间距保证表单项呼吸感 */
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 500;
+    color: #333;
+}
+
+.form-control {
+    /* 输入框统一样式 */
+    width: 100%;      /* 填满容器宽度 */
+    padding: 10px;    /* 舒适的内边距 */
+    border: 1px solid #ddd; /* 浅灰色边框 */
+    border-radius: 4px;
+    font-size: 14px;  /* 与整体字体比例协调 */
+}
+
+textarea.form-control {
+    resize: vertical;
+    min-height: 70px;
+}
+
+.avatar-settings {
+    /* 头像设置区域：弹性布局适应不同设备 */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 15px;  /* 与上方内容保持间距 */
+    flex-wrap: wrap;   /* 换行显示备选头像 */
+}
+
+.current-avatar {
+    width: 80px;
+    height: 80px;
+    background-color: var(--shaanxi-red);
+    color: white;
+    border-radius: 50%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 32px;
+    margin: 0 auto 20px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    background-size: cover;
+    background-position: center;
+}
+
+.avatar-options {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.3s;
+}
+
+.primary-btn {
+    /* 主按钮：使用品牌红色增强视觉焦点 */
+    background-color: var(--shaanxi-red);
+    color: white;
+}
+
+.primary-btn:hover {
+    background-color: #c62828;
+}
+
+.form-actions {
+    margin-top: 30px;
+    text-align: center;
+}
+
+/* 历史记录样式 */
+.history-container {
+    margin-top: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* 自定义滚动条样式 - 适用于Chrome, Safari等浏览器 */
+.history-scroll-wrapper::-webkit-scrollbar {
+    width: 8px;
+}
+
+.history-scroll-wrapper::-webkit-scrollbar-track {
+    background: #f5f5f5;
+    border-radius: 4px;
+}
+
+.history-scroll-wrapper::-webkit-scrollbar-thumb {
+    background: #ddd;
+    border-radius: 4px;
+}
+
+.history-scroll-wrapper::-webkit-scrollbar-thumb:hover {
+    background: #ccc;
+}
+
+.history-item {
+    display: flex;
+    padding: 15px;
+    border-bottom: 1px solid #eee;
+    transition: all 0.3s ease;
+    margin-bottom: 5px;
+    border-radius: 6px;
+}
+
+.history-item:not([aria-disabled="true"]):hover {
+    background-color: #f9f9f9;
+    transform: translateY(-2px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.history-image {
+    width: 100px;
+    height: 75px;
+    background-size: cover;
+    background-position: center;
+    border-radius: 6px;
+    margin-right: 15px;
+    flex-shrink: 0;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    transition: all 0.3s ease;
+}
+
+.history-info {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.history-info h4 {
+    margin: 0 0 8px;
+    font-size: 16px;
+    color: var(--dark-text);
+    font-weight: 500;
+    /* 文本溢出处理 */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.history-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: #666;
+}
+
+.history-date {
+    color: #999;
+    font-weight: 500;
+    background-color: #f5f5f5;
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+}
+
+/* 收藏项目样式 */
+.favorites-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    /* 固定高度的网格按内容确定行高，卡片超出容器后滚动，避免压缩单行。 */
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 20px;
+    margin-top: 20px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.favorite-item {
+    display: flex;
+    background-color: white;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    margin-bottom: 15px;
+    overflow: hidden;
+    transition: all 0.3s ease;
+    position: relative;
+}
+
+.favorite-item:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    transform: translateY(-2px);
+}
+
+/* 禁用按钮样式 */
+.btn.disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    pointer-events: none;
+    background-color: #cccccc !important;
+    box-shadow: none !important;
+    border: 1px solid #bbbbbb;
+    color: #666666 !important;
+}
+
+/* 统一按钮样式 */
+.section-actions button, .section-actions select {
+    padding: 8px 16px;
+    font-size: 14px;
+    box-sizing: border-box;
+    height: 36px;
+}
+
+/* 响应式调整 */
+@media (max-width: 768px) {
+    .section-actions {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    
+    .section-actions button, .section-actions select {
+        flex: 1;
+        min-width: 120px;
+    }
+    
+    .favorites-container {
+        grid-template-columns: 1fr;
+        gap: 15px;
+    }
+    
+    .favorite-actions {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    
+    .favorite-actions button {
+        flex: 1;
+        min-width: 120px;
+    }
+}
+
+
+
+.favorite-image {
+    height: 150px;
+    background-size: cover;
+    background-position: center;
+    background-color: #eee;
+    position: relative;
+    z-index: 1;
+}
+
+.favorite-info {
+    padding: 15px;
+}
+
+.favorite-info h4 {
+    margin-bottom: 8px;
+    color: var(--dark-text);
+}
+
+.favorite-info p {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 10px;
+}
+
+.favorite-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.favorite-actions button {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s;
+}
+
+.view-btn {
+    background-color: var(--shaanxi-red);
+    color: white;
+}
+
+.view-btn:hover {
+    background-color: #a82828;
+}
+
+.remove-btn {
+    background-color: #f0f0f0;
+    color: #666;
+}
+
+.remove-btn:hover {
+    background-color: #e0e0e0;
+}
+
+/* 清除历史记录按钮：固定在 .section-title 右侧，不再独占一行
+   （原先 .history-header 整行 + 上下 margin 造成约 80px 顶部空白）。 */
+.clear-history-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    background-color: #f0f0f0;
+    color: #666;
+    border: none;
+    border-radius: 4px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s;
+}
+
+.clear-history-btn:hover {
+    background-color: #e0e0e0;
+    color: #d32f2f;
+}
+
+.history-list {
+    margin-top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 5px; /* 避免内容紧贴容器边缘 */
+}
+
+.loading {
+    text-align: center;
+    padding: 30px;
+    color: #666;
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 16px;
+}
+
+.no-favorites,
+.no-history {
+    text-align: center;
+    padding: 40px 20px;
+    background-color: #f9f9f9;
+    border-radius: 8px;
+    margin: 20px 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+}
+
+/* 关注和粉丝列表样式 */
+.following-container,
+.followers-container {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px 0;
+}
+
+.user-item {
+    display: flex;
+    align-items: center;
+    padding: 16px;
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    transition: all 0.3s ease;
+    border: 1px solid #f0f0f0;
+}
+
+.user-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    border-color: var(--shaanxi-red);
+}
+
+.user-item .user-avatar {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    overflow: hidden;
+    margin-right: 16px;
+    flex-shrink: 0;
+}
+
+.user-item .user-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.user-item .user-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.user-item .user-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: #333;
+    margin-bottom: 4px;
+}
+
+.user-item .user-bio {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.user-item .user-stats {
+    display: flex;
+    gap: 16px;
+    font-size: 12px;
+    color: #999;
+    margin-bottom: 4px;
+}
+
+.user-item .user-stats span {
+    display: flex;
+    align-items: center;
+}
+
+.user-item .follow-time {
+    font-size: 12px;
+    color: #999;
+}
+
+.user-item .user-actions {
+    margin-left: 16px;
+}
+
+.user-item .follow-btn,
+.user-item .unfollow-btn {
+    padding: 8px 16px;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 500;
+    border: none;
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+
+.user-item .follow-btn {
+    background: var(--shaanxi-red);
+    color: white;
+}
+
+.user-item .follow-btn:hover {
+    background: #c41e3a;
+    transform: scale(1.05);
+}
+
+.user-item .unfollow-btn {
+    background: #f5f5f5;
+    color: #666;
+    border: 1px solid #ddd;
+}
+
+.user-item .unfollow-btn:hover {
+    background: #ff4757;
+    color: white;
+    border-color: #ff4757;
+}
+
+.following-count,
+.followers-count {
+    font-size: 14px;
+    color: #666;
+    font-weight: 500;
+}
+
+.empty-state,
+.error-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: #999;
+    font-size: 16px;
+    background: #f9f9f9;
+    border-radius: 12px;
+    margin: 20px 0;
+}
+
+.error-state {
+    color: #ff4757;
+    background: #fff5f5;
+    border: 1px solid #ffebee;
+}
+
+/* 内联样式替换类 */
+.cancel-btn-hidden {
+    display: none;
+}
+
+.progress-bar-initial {
+    width: 0%;
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+    .user-item {
+        flex-direction: column;
+        text-align: center;
+        padding: 20px;
+    }
+    
+    .user-item .user-avatar {
+        margin-right: 0;
+        margin-bottom: 12px;
+    }
+    
+    .user-item .user-info {
+        margin-bottom: 16px;
+    }
+    
+    .user-item .user-stats {
+        justify-content: center;
+    }
+    
+    .user-item .user-actions {
+        margin-left: 0;
+    }
+}

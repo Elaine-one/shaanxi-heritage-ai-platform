@@ -1,0 +1,23 @@
+# 仅允许实际站点资源进入镜像，排除测试、样稿、本机凭据和依赖目录。
+**
+!docker/nginx/default.conf
+!docker/nginx/locations.conf
+!frontend/index.html
+!frontend/pages/**
+!frontend/css/**
+!frontend/js/**
+!frontend/lib/**
+!docker/nginx/html/50x.html
+!backend/admin_static/**
+**/.env*
+**/*.key
+**/*.pem
+# 业务资料和运行资源只可按需挂载，不能随镜像分发。
+data/**
+private-data/**
+backend/media/**
+Agent/data/**
+.agent-local/**
+**/node_modules/**
+**/tests/**
+**/previews/**

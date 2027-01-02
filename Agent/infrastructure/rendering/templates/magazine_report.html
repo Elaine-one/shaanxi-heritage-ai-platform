@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · 旅行杂志风</title>
+<style>
+:root{--ink:#1b1a17;--paper:#f4efe4;--paper2:#ebe0cd;--accent:#b23a2a;--moss:#59634a;--sand:#d8c9ad;--muted:#6e6558;--line:#c9b99c;--display:"Songti SC","Source Han Serif SC","Noto Serif CJK SC","STSong","SimSun",serif;--sans:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;opacity:.35;background-image:radial-gradient(rgba(27,26,23,.12) .6px,transparent .6px);background-size:5px 5px}
+a{color:inherit}
+.shell{max-width:1180px;margin:0 auto;padding:0 30px}
+.cover{min-height:100vh;background:var(--ink);color:var(--paper);display:flex;flex-direction:column;justify-content:space-between;padding:26px 0 34px;position:relative;overflow:hidden}
+.cover:after{content:"";position:absolute;right:-14vw;top:-20vh;width:62vw;height:62vw;border:1px solid rgba(216,201,173,.25);border-radius:50%;box-shadow:0 0 0 8vw rgba(216,201,173,.05),0 0 0 16vw rgba(216,201,173,.03);pointer-events:none}
+.cover-top{display:flex;justify-content:space-between;gap:20px;border-bottom:1px solid rgba(244,239,228,.35);padding-bottom:16px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--sand)}
+.cover-main{padding:8vh 0 2vh;position:relative;z-index:1}
+.cover-kicker{margin:0 0 18px;color:var(--accent);font-size:12px;letter-spacing:.26em;text-transform:uppercase}
+.cover h1{font-family:var(--display);font-size:clamp(72px,14vw,190px);font-weight:400;line-height:.86;letter-spacing:-.07em;margin:0;color:var(--paper)}
+.cover h1 em{font-style:normal;color:var(--accent)}
+.cover-deck{font-family:var(--display);font-size:clamp(20px,2.8vw,34px);line-height:1.5;margin:24px 0 0;color:var(--sand)}
+.cover-issue{margin:26px 0 0;max-width:520px;font-size:14px;line-height:1.9;color:rgba(244,239,228,.72)}
+.cover-art{margin:34px 0 0}
+.cover-art svg{display:block;width:100%;height:auto;max-height:230px}
+.cover-bottom{border-top:1px solid rgba(244,239,228,.35);padding-top:18px;display:flex;justify-content:space-between;gap:24px;align-items:flex-end;position:relative;z-index:1}
+.cover-meta{display:grid;grid-template-columns:repeat(4,minmax(90px,1fr));gap:18px;flex:1}
+.cover-meta span{display:block;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--sand);margin-bottom:5px}
+.cover-meta strong{font-size:13px;font-weight:500;color:var(--paper)}
+.cover-status{text-align:right;font-size:11px;line-height:1.8;color:var(--sand);white-space:nowrap}
+.cover-status b{display:block;color:var(--accent);font-size:12px;letter-spacing:.12em}
+.feature{padding:96px 0 76px}
+.section-label{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);margin:0 0 26px}
+.feature-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:70px;align-items:start}
+.standfirst{font-family:var(--display);font-size:clamp(29px,3.7vw,48px);line-height:1.35;letter-spacing:-.02em;margin:0 0 38px}
+.body-copy p{font-size:15px;line-height:2;margin:0 0 18px;color:#332f28}
+.body-copy p:last-child{margin-bottom:0}
+.rail{border-top:2px solid var(--ink);padding-top:16px}
+.rail h3{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin:24px 0 10px}
+.rail h3:first-child{margin-top:0}
+.rail p{font-size:12px;line-height:1.9;color:var(--muted);margin:0}
+.contents{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:56px;padding:18px 0}
+.contents div{font-size:11px;line-height:1.6;color:var(--muted)}
+.contents strong{display:block;color:var(--ink);font-size:13px;font-weight:500;margin-bottom:4px}
+.route-page{background:var(--paper2);padding:80px 0 70px}
+.route-page .shell{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:62px;align-items:center}
+.route-page h2{font-family:var(--display);font-size:clamp(38px,4.8vw,60px);line-height:1.12;letter-spacing:-.04em;margin:0 0 20px;white-space:nowrap}
+.route-page p{font-size:14px;line-height:1.95;color:#403a30;margin:0 0 18px}
+.route-status{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border-top:1px solid var(--line);padding-top:14px;margin-top:26px}
+.route-map{background:var(--paper);border:1px solid var(--line);padding:26px 24px 16px;box-shadow:10px 10px 0 rgba(27,26,23,.05)}
+.route-map figcaption{font-size:11px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.route-rows{margin-top:30px;border-top:1px solid var(--line)}
+.route-row{display:grid;grid-template-columns:125px minmax(0,.75fr) minmax(0,1.25fr);gap:16px;padding:12px 0;border-bottom:1px solid var(--line);font-size:12px;line-height:1.7}
+.route-row-date{color:var(--accent);font-family:var(--display);letter-spacing:.04em}
+.route-row strong{font-weight:600}
+.route-row span:last-child{color:var(--muted)}
+.day-section{padding:88px 0 30px;border-top:1px solid var(--line)}
+.day-head{display:grid;grid-template-columns:150px minmax(0,1fr);gap:34px;align-items:start;margin-bottom:42px}
+.day-number{font-family:var(--display);font-size:clamp(92px,13vw,180px);line-height:.76;color:var(--accent);letter-spacing:-.08em}
+.day-title .eyebrow{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+.day-title h2{font-family:var(--display);font-size:clamp(34px,4.7vw,58px);line-height:1.16;letter-spacing:-.04em;margin:0 0 12px}
+.day-route{font-size:12px;line-height:1.8;color:var(--muted);border-left:2px solid var(--accent);padding-left:12px}
+.day-grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:54px;align-items:start}
+.day-schedule h3,.day-note h3,.alternatives h3{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);margin:0 0 16px}
+.day-schedule ol{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
+.day-item{display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}
+.item-time{font-size:11px;color:var(--muted);padding-top:3px}
+.item-kind{display:inline-block;font-size:9px;letter-spacing:.08em;border:1px solid var(--line);padding:2px 5px;margin-bottom:5px;color:var(--accent)}
+.item-body h4{font-size:14px;line-height:1.6;font-weight:500;margin:0 0 4px}
+.item-place{display:block;font-size:11px;color:var(--muted);line-height:1.5}
+.item-note{display:block;font-size:11px;color:var(--muted);line-height:1.6;margin-top:4px}
+.day-note{border-top:1px solid var(--line);padding-top:14px}
+.day-note p{font-size:15px;line-height:2;margin:0 0 16px;color:#332f28}
+.day-note p:last-child{margin-bottom:0}
+.alternatives{margin-top:42px;background:rgba(216,201,173,.28);border-left:4px solid var(--accent);padding:22px 24px}
+.alternatives p{font-size:12px;line-height:1.8;color:var(--muted);margin:0 0 10px}
+.alternatives ul{margin:0;padding-left:18px}
+.alternatives li{font-size:12px;line-height:1.8;color:#403a30;margin-bottom:6px}
+.practical{background:var(--ink);color:var(--paper);padding:88px 0}
+.practical .section-label{color:var(--accent)}
+.practical h2{font-family:var(--display);font-size:clamp(38px,5vw,64px);line-height:1.1;margin:0 0 16px;font-weight:400}
+.practical .lede{font-size:14px;line-height:1.9;color:rgba(244,239,228,.7);max-width:680px;margin:0 0 42px}
+.service-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.service-card{background:var(--paper);color:var(--ink);padding:28px 28px 26px;border-top:4px solid var(--accent)}
+.service-card h3{font-family:var(--display);font-size:30px;font-weight:400;margin:0 0 12px}
+.service-card>p{font-size:13px;line-height:1.9;color:#403a30;margin:0 0 16px}
+.service-card ul{margin:0;padding-left:18px}
+.service-card li{font-size:12px;line-height:1.85;margin-bottom:10px;color:#403a30}
+/* 非遗资料卡与文本动线（与专业手册同构内容，杂志风配色） */
+.service-card .block-head{margin:0 0 12px}
+.service-card .block-head h3{margin:0 0 6px;font-family:var(--display);font-size:30px;font-weight:400}
+.service-card .block-lede{margin:0;color:var(--muted);font-size:12px;line-height:1.8}
+.movement-list{margin-top:16px}
+.movement-list .atlas-legend{display:grid;grid-template-columns:1fr;gap:12px;margin-top:0}
+.movement-list .atlas-day h4{display:flex;align-items:center;gap:7px;margin:0 0 5px;
+font-size:11px;letter-spacing:.1em;color:var(--ink);font-weight:600}
+.movement-list .atlas-day-dot{width:8px;height:8px;border-radius:50%;
+background:var(--atlas-color,var(--accent));flex:0 0 8px}
+.movement-list .atlas-day-date{margin-left:auto;color:var(--muted);font-size:10px;
+letter-spacing:.04em;font-weight:400;white-space:nowrap}
+.movement-list .atlas-day ol{list-style:none;margin:0;padding:0}
+.movement-list .atlas-day li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;
+padding:4px 0;border-bottom:1px dashed var(--line);font-size:12px;line-height:1.7;color:#403a30}
+.movement-list .atlas-day li:last-child{border-bottom:0}
+.movement-list .atlas-name{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.movement-list .atlas-leg{display:block;color:var(--muted);font-size:10.5px;line-height:1.5}
+.movement-list .atlas-hint{color:var(--muted);font-size:10.5px;white-space:normal;overflow-wrap:anywhere}
+.budget{padding:92px 0 86px}
+.budget-grid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:64px;align-items:start}
+.budget-total{display:flex;align-items:flex-end;gap:10px;color:var(--accent);letter-spacing:-.06em;line-height:.9}
+.budget-total .amount{font-family:var(--display);font-size:clamp(78px,9vw,132px);line-height:.82}
+.budget-total .suffix{font-family:var(--display);font-size:clamp(20px,2.2vw,30px);line-height:1.2;padding-bottom:8px;letter-spacing:0}
+.budget-note{font-size:12px;line-height:1.8;color:var(--muted);margin-top:16px;border-top:1px solid var(--line);padding-top:12px;max-width:260px}
+.budget-detail p{font-size:14px;line-height:1.9;margin:0 0 14px}
+.budget-detail ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
+.budget-detail li{display:grid;grid-template-columns:95px minmax(0,1fr);gap:18px;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.8}
+.budget-detail strong{font-family:var(--display);font-size:16px;font-weight:400;color:var(--accent)}
+.prepare{background:var(--paper2);padding:88px 0}
+.prepare h2{font-family:var(--display);font-size:clamp(38px,5vw,64px);line-height:1.1;margin:0 0 38px;font-weight:400}
+.prepare-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.note-card{background:var(--paper);padding:26px 28px;border-top:4px solid var(--ink)}
+.note-card:nth-child(2){border-top-color:var(--accent)}
+.note-card h3{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);margin:0 0 16px}
+.note-body p{font-size:13px;line-height:1.85;margin:0 0 10px}
+.note-body ul{margin:0;padding-left:18px}
+.note-body li{font-size:13px;line-height:1.85;margin-bottom:9px;color:#403a30}
+.note-body strong{font-weight:600}
+.footer{background:var(--ink);color:var(--sand);padding:34px 0 44px;font-size:11px;line-height:1.8}
+.footer .shell{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
+.footer strong{display:block;color:var(--paper);font-family:var(--display);font-size:19px;font-weight:400;letter-spacing:.08em;margin-bottom:6px}
+.supp{padding:70px 0 50px}
+.supp .supplementary{margin:0}
+.supp-records h3,.supp-conflicts h3{font-family:var(--display);font-size:26px;font-weight:400;margin:0 0 8px}
+.supp-lead{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.8}
+.supp-conflicts{margin:0 0 20px;padding:14px 16px;border-left:3px solid var(--accent);background:rgba(178,58,42,.06)}
+.supp-conflicts ul,.supp-records ul{list-style:none;margin:0;padding:0}
+.supp-conflicts li{padding:6px 0;border-top:1px dashed var(--line);font-size:12.5px;line-height:1.75}
+.supp-conflicts li:first-child{border-top:0}
+.supp-tag{display:inline-block;margin-right:6px;color:var(--accent);font-size:10px;letter-spacing:.12em}
+.supp-records ul{border-top:1px solid var(--line)}
+.supp-records li{display:grid;grid-template-columns:80px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.supp-records li strong{color:var(--accent)}
+.supp-records li time{color:var(--muted);font-size:11px;white-space:nowrap}
+@media(max-width:900px){
+  .shell{padding:0 20px}
+  .cover h1{font-size:clamp(64px,18vw,120px)}
+  .cover-bottom{flex-direction:column;align-items:flex-start}
+  .cover-meta{grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .cover-status{text-align:left}
+  .feature{padding:64px 0 54px}
+  .feature-grid,.route-page .shell,.day-grid,.service-grid,.budget-grid,.prepare-grid{grid-template-columns:1fr;gap:34px}
+  .contents{grid-template-columns:repeat(2,1fr)}
+  .route-row{grid-template-columns:1fr;gap:3px}
+  .route-page h2{white-space:normal}
+  .day-head{grid-template-columns:80px minmax(0,1fr);gap:14px}
+  .day-number{font-size:86px}
+  .day-section{padding:58px 0 20px}
+  .budget-total .amount{font-size:72px}
+  .supp-records li{grid-template-columns:1fr;gap:2px}
+}
+@media print{
+  @page{size:A4;margin:14mm}
+  body{background:#fff;font-size:10pt}
+  body:before{display:none}
+  .cover{min-height:265mm;padding:0 0 8mm;break-after:page}
+  .cover h1{font-size:124pt}
+  .cover-main{padding:16mm 0 4mm}
+  .cover-art svg{max-height:54mm}
+  .feature{padding:0}
+  .section-label{margin-bottom:5mm}
+  .feature-grid,.route-page .shell,.day-grid,.service-grid,.budget-grid,.prepare-grid{gap:9mm}
+  .contents{margin-top:8mm;padding:3mm 0;grid-template-columns:repeat(5,1fr)}
+  .route-page,.practical,.budget,.prepare{break-before:page}
+  .day-section{break-before:auto;break-inside:auto;padding:7mm 0 3mm}
+  .day-head{margin-bottom:5mm}
+  .day-number{font-size:82pt}
+  .day-title h2{font-size:27pt}
+  .day-note p{font-size:9.4pt;line-height:1.7}
+  .day-schedule li{padding:1.8mm 0}
+  .practical{color:var(--ink);background:var(--paper2)}
+  .supp{padding:8mm 0 0;break-inside:auto}
+  .practical .lede{color:var(--muted)}
+  .service-card{border:1px solid var(--line);border-top:3px solid var(--accent)}
+  .movement-list{margin-top:3mm}
+  .movement-list .atlas-day{break-inside:avoid;page-break-inside:avoid}
+  .movement-list .atlas-day h4{font-size:8.5pt}
+  .movement-list .atlas-day-dot{width:2.2mm;height:2.2mm;flex:0 0 2.2mm}
+  .movement-list .atlas-day-date{font-size:7.5pt}
+  .movement-list .atlas-day li{font-size:8.5pt}
+  .movement-list .atlas-leg,.movement-list .atlas-hint{font-size:7.5pt}
+  .prepare h2{margin-bottom:5mm}
+  .prepare .note-card{padding:5mm}
+  .prepare .note-body p,.prepare .note-body li{font-size:8.6pt;line-height:1.55}
+  .prepare .note-body li{margin-bottom:1.2mm}
+  .footer{break-inside:avoid;padding:5mm 0 0}
+}
+.practical-evidence{margin:0 0 30px;line-height:1.85;overflow-wrap:anywhere}
+.practical-evidence blockquote{margin:8px 0 18px;padding-left:12px;border-left:2px solid rgba(244,239,228,.3);font-size:12px;color:rgba(244,239,228,.7);line-height:1.7}
+.practical-evidence blockquote p{font-size:inherit;color:inherit;margin:0}
+@media print{.practical-evidence blockquote{color:var(--muted);border-color:var(--line)}}
+</style>
+</head>
+<body>
+<header class="cover" id="top">
+  <div class="shell">
+    <div class="cover-top">
+      <span>TRAVEL FIELD NOTES</span>
+      <span>TRAVEL MAGAZINE</span>
+    </div>
+    <div class="cover-main">
+      <p class="cover-kicker">TRAVEL ROADBOOK</p>
+      <h1><span>{{cover_day_count}}</span><em>天</em></h1>
+      <p class="cover-deck">{{cover_route}}</p>
+      <p class="cover-issue">{{subtitle}}</p>
+    </div>
+    <div class="cover-art">{{cover_art}}</div>
+    <div class="cover-bottom">
+      <div class="cover-meta">{{cover_meta}}</div>
+      <div class="cover-status"><b>{{status}}</b>内容据当前行程整理<br>预约、票价与天气以官方为准</div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="feature" id="overview">
+    <div class="shell">
+      <p class="section-label">01 / EDITOR'S NOTE</p>
+      <div class="feature-grid">
+        <div>
+          <div class="standfirst">{{overview_first}}</div>
+          <div class="body-copy">{{overview_rest}}</div>
+        </div>
+        <aside class="rail">
+          <h3>本期路线</h3>
+          <p>{{route_summary}}</p>
+          <h3>逐日章节</h3>
+          <p>{{day_titles}}</p>
+          <h3>阅读方式</h3>
+          <p>先看路线，再按天翻。时间是节奏提示，不是逐分钟打卡表。</p>
+        </aside>
+      </div>
+      <div class="contents">
+        <div><strong>01 / 路线</strong>路线骨架与状态</div>
+        <div><strong>02 / 逐日</strong>{{day_count}} 天</div>
+        <div><strong>03 / 服务台</strong>怎么走，住哪里</div>
+        <div><strong>04 / 预算</strong>{{budget_total}} 怎么分配</div>
+        <div><strong>05 / 手记</strong>出发前要确认什么</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="route-page" id="route">
+    <div class="shell">
+      <div>
+        <p class="section-label">02 / THE ROUTE</p>
+        <h2>路线骨架</h2>
+        <p>{{route_summary}}</p>
+        <p class="route-status">路线为编辑示意，不替代导航；出发前用地图应用确认实时路况。</p>
+      </div>
+      <figure class="route-map">
+        {{route_map}}
+        <figcaption>动线按当前行程整理；具体位置与实际路线出发前用地图确认。</figcaption>
+      </figure>
+    </div>
+    <div class="shell route-list"><div class="route-rows">{{route_rows}}</div></div>
+  </section>
+
+  {{days}}
+
+  <section class="practical" id="practical">
+    <div class="shell">
+      <p class="section-label">03 / SERVICE DESK</p>
+      <h2>怎么走，住哪里</h2>
+      <p class="lede">路线状态、住宿建议和实际交通方式分开展示；建议不是已确认预订。</p>
+      {{practical}}
+    </div>
+  </section>
+
+  <section class="budget" id="budget">
+    <div class="shell">
+      <p class="section-label">04 / MONEY</p>
+      <div class="budget-grid">
+        <div>
+          <h2 style="font-family:var(--display);font-size:clamp(38px,5vw,64px);line-height:1.1;margin:0 0 20px;font-weight:400">预算框架</h2>
+          <div class="budget-total"><span class="amount">{{budget_amount}}</span><span class="suffix">{{budget_suffix}}</span></div>
+          <p class="budget-note">{{budget_note}}</p>
+        </div>
+        <div class="budget-detail">{{budget}}</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="prepare" id="prepare">
+    <div class="shell">
+      <p class="section-label">05 / BEFORE YOU GO</p>
+      <h2>出发前手记</h2>
+      <div class="prepare-grid">{{prepare}}</div>
+    </div>
+  </section>
+  <section class="supp" aria-label="补查记录">
+    <div class="shell">{{supplementary}}</div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="shell">
+    <div><strong>旅行杂志风</strong>{{footer_note}}</div>
+    <div>路线图为示意，不替代导航。演出场次、票价与开放时间以官方渠道为准。</div>
+  </div>
+</footer>
+</body>
+</html>

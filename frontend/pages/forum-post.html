@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>帖子详情 - 陕西非物质文化遗产展示平台</title>
+    <meta name="description" content="陕西非物质文化遗产展示平台论坛帖子详情页">
+    <link rel="stylesheet" href="../css/base/common.css">
+    <link rel="stylesheet" href="../css/pages/forum/forum-post.css?v=20261224">
+    <link rel="stylesheet" href="../css/pages/forum/forum-post-header.css?v=20261203">
+    <link rel="stylesheet" href="../css/components/modal.css">
+    <!-- Quill富文本编辑器样式 -->
+    <link href="../lib/vendor/quill/quill.snow.min.css" rel="stylesheet">
+    <!-- Font Awesome图标 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+
+    
+    <!-- 通知样式必须最后加载，确保不被其他CSS覆盖 -->
+    <link rel="stylesheet" href="../css/components/notification.css?v=20261224">
+    
+    <link rel="stylesheet" href="/css/components/unified-select.css?v=20261230-joined">
+    <script src="/js/components/unified-select.js?v=20261230-joined" defer></script>
+</head>
+<body class="forum-detail-page">
+    <!-- 头部导航 -->
+    <header>
+        <div class="logo-container">
+            <h1>陕西非物质文化遗产展示平台</h1>
+        </div>
+        <div class="header-right">
+            <div class="search-icon" aria-label="搜索" role="button" tabindex="0"><i class="fa-solid fa-magnifying-glass"></i></div>
+            <div class="message-icon" aria-label="消息" role="button" tabindex="0"><i class="fa-solid fa-comment-dots"></i></div>
+            <div class="refresh-icon" aria-label="刷新" role="button" tabindex="0"><i class="fa-solid fa-arrows-rotate"></i></div>
+            <div class="date" id="current-date">加载中...</div>
+            <a class="user-icon" href="/pages/login.html" aria-label="登录/注册"></a>
+        </div>
+    </header>
+    
+    <nav>
+        <ul class="main-nav">
+            <li><a href="../index.html">首页</a></li>
+            <li><a href="policy.html">相关政策</a></li>
+            <li><a href="news.html">非遗资讯</a></li>
+            <li><a href="non-heritage-list.html">非遗名录</a></li>
+            <li><a href="forum.html" class="active">非遗论坛</a></li>
+            <li><a href="heritage-map.html">非遗地图</a></li>
+            <li><a href="user-creation.html">用户创作</a></li>
+            <li><a href="#">传承人风采</a></li>
+        </ul>
+    </nav>
+
+    <!-- 主要内容区域 -->
+    <main class="main-content">
+        <div class="container">
+            <!-- 面包屑导航和返回按钮 -->
+            <div class="post-navigation">
+                <nav class="breadcrumb" aria-label="当前位置">
+                    <a href="../index.html">首页</a>
+                    <span class="separator">/</span>
+                    <a href="forum.html">非遗论坛</a>
+                    <span class="separator">/</span>
+                    <span class="current" aria-current="page">帖子详情</span>
+                </nav>
+                <a class="back-to-forum-btn" href="forum.html">
+                    <i class="fas fa-arrow-left" aria-hidden="true"></i>
+                    返回论坛
+                </a>
+            </div>
+
+            <!-- 帖子详情页面 -->
+            <div class="post-detail-page">
+                <!-- 左右布局容器 -->
+                <div class="post-layout">
+                    <!-- 左侧内容区 (70%) -->
+                    <div class="post-left">
+                        <!-- 帖子主体内容区 -->
+                        <article class="post-main" id="postMain">
+                            <!-- 加载骨架屏 -->
+                            <div class="loading-skeleton" id="postSkeleton">
+                                <div class="skeleton-header">
+                                    <div class="skeleton-avatar"></div>
+                                    <div class="skeleton-info">
+                                        <div class="skeleton-line skeleton-title"></div>
+                                        <div class="skeleton-line skeleton-meta"></div>
+                                    </div>
+                                </div>
+                                <div class="skeleton-content">
+                                    <div class="skeleton-line"></div>
+                                    <div class="skeleton-line"></div>
+                                    <div class="skeleton-line skeleton-short"></div>
+                                </div>
+                            </div>
+
+                            <!-- 帖子内容（动态加载） -->
+                            <div class="post-content-wrapper" id="postContentWrapper" style="display: none;">
+                                <div class="post-heading">
+                                    <h1 class="post-title" id="postTitle">帖子标题</h1>
+                                    <div class="post-tags" id="postTags"></div>
+                                    <div class="post-header">
+                                        <div class="author-info">
+                                            <div class="author-avatar" id="authorAvatar">
+                                                <!-- 头像将通过JS动态加载 -->
+                                            </div>
+                                            <div class="author-details">
+                                                <h2 class="author-name" id="authorName">用户名</h2>
+                                                <div class="author-meta">
+                                                    <span class="author-level" id="authorLevel">Lv.1</span>
+                                                    <span class="post-time" id="postTime">2024-01-01 12:00</span>
+                                                </div>
+                                            </div>
+                                            <button class="follow-btn" id="followBtn">
+                                                <i class="fas fa-plus"></i>
+                                                关注ta
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- 帖子标题和内容 -->
+                                <div class="post-body">
+                                    <div class="post-content" id="postContent">
+                                        <!-- 帖子内容将通过JS动态加载 -->
+                                    </div>
+                                </div>
+
+                                <!-- 帖子底部交互栏 -->
+                                <div class="post-interaction-bar">
+                                    <div class="interaction-left">
+                                        <button class="interaction-item comment-toggle" id="commentToggleBtn">
+                                            <i class="fas fa-comment"></i>
+                                            <span id="commentToggleCount">0</span> 条评论
+                                        </button>
+                                        <span class="interaction-item view-count">
+                                            <i class="fas fa-eye"></i>
+                                            <span id="viewCount">0</span> 次浏览
+                                        </span>
+                                    </div>
+                                    <div class="interaction-right">
+                                        <button class="interaction-item like-btn" id="likeBtn">
+                                            <i class="fas fa-heart"></i>
+                                            <span id="likeCount">0</span>
+                                        </button>
+                                        <button class="interaction-item share-btn" id="shareBtn">
+                                            <i class="fas fa-share"></i>
+                                            分享
+                                        </button>
+                                        <button class="interaction-item more-btn" id="moreBtn">
+                                            <i class="fas fa-ellipsis-h"></i>
+                                        </button>
+                                    </div>
+                                    <!-- 更多操作下拉菜单 -->
+                                    <div class="more-actions-menu" id="moreActionsMenu" style="display: none;">
+                                        <button class="menu-item" id="favoriteBtn">
+                                            <i class="fas fa-bookmark"></i>
+                                            <span>收藏</span>
+                                        </button>
+                                        <button class="menu-item" id="reportBtn">
+                                            <i class="fas fa-flag"></i>
+                                            <span>举报</span>
+                                        </button>
+                                        <div class="menu-divider" id="adminMenuDivider" style="display: none;"></div>
+                                        <button class="menu-item admin-menu-item" id="editPostBtn" style="display: none;">
+                                            <i class="fas fa-edit"></i>
+                                            <span>编辑帖子</span>
+                                        </button>
+                                        <button class="menu-item admin-menu-item" id="deletePostBtn" style="display: none;">
+                                            <i class="fas fa-trash"></i>
+                                            <span>删除帖子</span>
+                                        </button>
+                                        <button class="menu-item admin-menu-item" id="pinPostBtn" style="display: none;">
+                                            <i class="fas fa-thumbtack"></i>
+                                            <span>置顶</span>
+                                        </button>
+                                        <button class="menu-item admin-menu-item" id="featurePostBtn" style="display: none;">
+                                            <i class="fas fa-star"></i>
+                                            <span>设为精华</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                
+                            </div>
+                        </article>
+
+                        <!-- 评论区 -->
+                        <section class="comments-section">
+                            <!-- 评论排序控制 -->
+                            <div class="comments-header">
+                                <h3 class="comments-title">
+                                    评论 <span class="comment-count" id="commentCount">0</span>
+                                </h3>
+                                <div class="comment-sort">
+                                    <button class="sort-btn active" data-sort="time_asc">时间正序</button>
+                                    <button class="sort-btn" data-sort="time_desc">时间倒序</button>
+                                    <button class="sort-btn" data-sort="hot">按热度</button>
+                                </div>
+                            </div>
+
+                            <!-- 评论列表 -->
+                            <div class="comments-list" id="commentsList">
+                                <!-- 评论加载骨架屏 -->
+                                <div class="loading-skeleton" id="commentsSkeleton">
+                                    <div class="skeleton-comment">
+                                        <div class="skeleton-avatar"></div>
+                                        <div class="skeleton-comment-content">
+                                            <div class="skeleton-line skeleton-short"></div>
+                                            <div class="skeleton-line"></div>
+                                        </div>
+                                    </div>
+                                    <div class="skeleton-comment">
+                                        <div class="skeleton-avatar"></div>
+                                        <div class="skeleton-comment-content">
+                                            <div class="skeleton-line skeleton-short"></div>
+                                            <div class="skeleton-line"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <!-- 评论内容将通过JS动态加载 -->
+                            </div>
+
+                            <!-- 加载更多评论 -->
+                            <div class="load-more-comments" id="loadMoreComments" style="display: none;">
+                                <button class="load-more-btn" id="loadMoreCommentsBtn">
+                                    <i class="fas fa-chevron-down"></i>
+                                    加载更多评论
+                                </button>
+                            </div>
+                        </section>
+
+                        <!-- 发表评论框 -->
+                        <div class="comment-form-container" id="commentFormContainer">
+                            <div class="comment-form">
+                                <div class="comment-user">
+                                    <div class="comment-avatar" id="commentUserAvatar">
+                                        <i class="fas fa-user"></i>
+                                    </div>
+                                    <span class="comment-username" id="commentUsername">请登录后发表评论</span>
+                                </div>
+                                
+                                <div class="comment-editor-wrapper">
+                                    <!-- 富文本编辑器 -->
+                                    <div id="commentEditor" class="comment-editor">
+                                        <!-- Quill编辑器将在这里初始化 -->
+                                    </div>
+                                    
+                                    <!-- 评论工具栏 -->
+                                    <div class="comment-toolbar">
+                                        <div class="toolbar-left">
+                                            <button class="toolbar-btn emoji-btn" id="emojiBtn">
+                                                <i class="fas fa-smile"></i>
+                                                表情
+                                            </button>
+                                            <button class="toolbar-btn image-btn" id="imageBtn">
+                                                <i class="fas fa-image"></i>
+                                                图片
+                                            </button>
+                                            <button class="toolbar-btn mention-btn" id="mentionBtn">
+                                                <i class="fas fa-at"></i>
+                                                @用户
+                                            </button>
+                                        </div>
+                                        <div class="toolbar-right">
+                                            <span class="char-count">
+                                                <span id="commentCharCount">0</span>/1000
+                                            </span>
+                                            <button class="submit-btn" id="submitCommentBtn" disabled>
+                                                发表评论
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 右侧边栏 (30%) -->
+                    <div class="post-right">
+                        <!-- 作者信息卡片 -->
+                        <aside class="author-card">
+                            <div class="card-header">
+                                <h3>关于作者</h3>
+                            </div>
+                            <div class="card-body">
+                                <div class="author-profile">
+                                    <div class="author-profile-avatar" id="authorProfileAvatar">
+                                        <!-- 头像将通过JS动态加载 -->
+                                    </div>
+                                    <h4 class="author-profile-name" id="authorProfileName">用户名</h4>
+                                    <div class="author-profile-level" id="authorProfileLevel">Lv.1</div>
+                                    <p class="author-profile-bio" id="authorProfileBio">暂无简介</p>
+                                </div>
+                                
+                                <!-- 作者统计信息 -->
+                                <div class="author-stats">
+                                    <div class="stat-item">
+                                        <span class="stat-label">帖子数</span>
+                                        <span class="stat-value" id="authorPostCount">0</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">粉丝数</span>
+                                        <span class="stat-value" id="authorFollowerCount">0</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">关注数</span>
+                                        <span class="stat-value" id="authorFollowingCount">0</span>
+                                    </div>
+                                </div>
+                                
+                                <a class="author-profile-link" id="authorProfileLink" href="profile.html">查看作者主页 <span aria-hidden="true">↗</span></a>
+                                
+                                <!-- 作者更多帖子 -->
+                                <div class="author-more-posts">
+                                    <h5>作者更多帖子</h5>
+                                    <div class="more-posts-list" id="morePostsList">
+                                        <!-- 更多帖子将通过JS动态加载 -->
+                                    </div>
+                                </div>
+                            </div>
+                        </aside>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 返回顶部按钮 -->
+    <button class="back-to-top" id="backToTop">
+        <i class="fas fa-chevron-up"></i>
+    </button>
+
+    <!-- 分享模态框 -->
+    <div class="modal" id="shareModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>分享帖子</h3>
+                <button class="close-btn" id="closeShareModal">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="share-options">
+                    <button class="share-option" id="copyLinkBtn">
+                        <i class="fas fa-link"></i>
+                        复制链接
+                    </button>
+                    <button class="share-option" id="generateQRBtn">
+                        <i class="fas fa-qrcode"></i>
+                        生成二维码
+                    </button>
+                </div>
+                <div class="share-link">
+                    <input type="text" id="shareLink" readonly>
+                    <button class="copy-btn" id="copyBtn">复制</button>
+                </div>
+                <div class="qr-code" id="qrCode" style="display: none;">
+                    <!-- 二维码将在这里生成 -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 举报模态框 -->
+    <div class="modal" id="reportModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>举报帖子</h3>
+                <button class="close-btn" id="closeReportModal">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <form id="reportForm">
+                    <div class="form-group">
+                        <label>举报原因：</label>
+                        <div class="report-reasons">
+                            <label class="reason-option">
+                                <input type="radio" name="reason" value="spam">
+                                <span>垃圾信息</span>
+                            </label>
+                            <label class="reason-option">
+                                <input type="radio" name="reason" value="inappropriate">
+                                <span>不当内容</span>
+                            </label>
+                            <label class="reason-option">
+                                <input type="radio" name="reason" value="harassment">
+                                <span>骚扰他人</span>
+                            </label>
+                            <label class="reason-option">
+                                <input type="radio" name="reason" value="copyright">
+                                <span>版权侵犯</span>
+                            </label>
+                            <label class="reason-option">
+                                <input type="radio" name="reason" value="other">
+                                <span>其他</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="reportDescription">详细说明：</label>
+                        <textarea id="reportDescription" name="description" rows="4" placeholder="请详细描述举报原因..."></textarea>
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="cancel-btn" id="cancelReport">取消</button>
+                        <button type="submit" class="submit-btn">提交举报</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript引入 -->
+    <!-- 农历日期转换库 -->
+    <script src="../lib/vendor/LunarSolarConverter.js" defer></script>
+    <!-- 日期时间工具模块 -->
+    <script src="../js/utils/date-utils.js" defer></script>
+    <!-- 通用脚本 -->
+    <script src="../js/utils/utils.js" defer></script>
+    <script src="../js/utils/notify.js" defer></script>
+    <script src="../js/core/api.js" defer></script>
+    <script src="../js/core/sanitizer.js" defer></script>
+    <!-- 头像缓存控制 -->
+    <script src="../js/utils/avatar-cache.js" defer></script>
+    <script src="../js/core/auth-redirect.js" defer></script>
+    <script src="../js/components/modal-manager.js" defer></script>
+    <script src="../js/components/notification-manager.js?v=20261224" defer></script>
+    <script src="../js/components/login-modal.js" defer></script>
+    <!-- 用户资料API -->
+    <script src="../js/api/user-profile-api.js" defer></script>
+    <!-- 用户认证脚本 -->
+    <script src="../js/core/auth.js" defer></script>
+    <!-- Quill富文本编辑器 -->
+    <script src="../lib/vendor/quill/quill.min.js" defer></script>
+    <!-- 论坛API -->
+    <script src="../js/api/forum-api.js?v=20261203" defer></script>
+    <!-- 帖子详情页脚本 -->
+    <script src="../js/pages/forum/forum-post.js?v=20261230-controls" defer></script>
+    
+    <script>
+        // 初始化论坛帖子管理器
+        document.addEventListener('DOMContentLoaded', function() {
+            window.forumPostManager = new ForumPostManager();
+            // 确保用户头像正确显示
+            if (window.updateUserIcon) {
+                window.updateUserIcon();
+            }
+        });
+    </script>
+    <script src="/js/shared/notice-copy.js?v=20261219" defer></script>
+    <script src="/js/components/knowledge-assistant.js?v=20261225" defer></script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+[project]
+name = "heritage-agent"
+version = "0.1.0"
+description = "Conversational heritage travel-planning agent (FastAPI + LangGraph)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104",
+    "uvicorn[standard]>=0.24",
+    "pydantic>=2.5",
+    "httpx>=0.25",
+    "PyMySQL>=1.1",
+    "aiosqlite>=0.20",
+    "langchain==1.4.3",
+    "langchain-core==1.6.7",
+    "langgraph==1.2.14",
+    "langgraph-checkpoint==4.2.0",
+    "langgraph-checkpoint-sqlite>=3.1.1",
+    "langgraph-prebuilt==1.1.0",
+    "langgraph-sdk>=0.4.10",
+    "mcp>=1.27,<2",
+    "minio>=7.2",
+    "neo4j>=5",
+    "python-dotenv>=1.0",
+    "PyYAML>=6",
+    "jsonschema>=4",
+    "Markdown>=3.4",
+    "loguru>=0.7",
+]
+
+[project.optional-dependencies]
+# Local embedding + vector index for knowledge retrieval (heavy: pulls torch).
+knowledge = [
+    "chromadb>=0.4",
+    "sentence-transformers>=2.2",
+    "torch>=2.15,<2.16",
+]
+
+[dependency-groups]
+# Index contracts exercise Chroma without loading a local embedding model.
+vector-tests = ["chromadb>=0.4"]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.21",
+]
+
+[tool.uv]
+# The service runs from the source tree; ``python -m Agent...`` with the
+# repository root as working directory (also in the container).
+package = false
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+# 本地 BGE 嵌入只使用 CPU 推理（见 knowledge/indexes/bge_embedding.py）；从
+# PyTorch CPU 索引解析 torch，避免 Linux 上 PyPI wheel 传递带入 CUDA 运行库
+# 依赖。
+torch = [{ index = "pytorch-cpu" }]

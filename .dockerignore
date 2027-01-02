@@ -1,0 +1,46 @@
+# 两个服务从仓库根构建。只传递运行源码、锁文件和运行时读取的资源。
+# Dockerfile 由构建器单独读取；站点、媒体、私有数据和日志通过卷提供。
+**
+!Agent/pyproject.toml
+!Agent/uv.lock
+!Agent/*.py
+!Agent/api_v1/**/*.py
+!Agent/bootstrap/**/*.py
+!Agent/context/**/*.py
+!Agent/core/**/*.py
+!Agent/domain/**/*.py
+!Agent/infrastructure/**/*.py
+!Agent/knowledge/**/*.py
+!Agent/observability/**/*.py
+!Agent/orchestration/**/*.py
+!Agent/personalization/**/*.py
+!Agent/prompts/**/*.py
+!Agent/runtime/**/*.py
+!Agent/scripts/**/*.py
+!Agent/threads/**/*.py
+!Agent/tools/**/*.py
+!Agent/skills/**/*.md
+!Agent/infrastructure/rendering/templates/**
+!backend/manage.py
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/heritage_project/**/*.py
+!backend/heritage_api/**/*.py
+!backend/heritage_api/fonts/**
+!backend/static/**
+
+# 不携带测试、虚拟环境和本机密钥，即使文件出现在允许的目录内。
+backend/tests/**
+**/.venv/**
+**/venv/**
+**/node_modules/**
+**/__pycache__/**
+**/.env*
+**/*.key
+**/*.pem
+# 业务资料和运行资源只可按需挂载，不能随镜像分发。
+data/**
+private-data/**
+backend/media/**
+Agent/data/**
+.agent-local/**

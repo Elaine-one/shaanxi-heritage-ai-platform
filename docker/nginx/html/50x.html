@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>服务暂时不可用 - 陕西非物质文化遗产展示平台</title>
+    <!-- 样式全部内联：本页在 5xx 时兜底，此时上游服务已不可用，
+         任何外部 CSS/字体/图标请求都可能同样失败或阻塞首屏。 -->
+    <style>
+        :root {
+            --shaanxi-red: #c13030;
+            --light-bg: #f9f5ea;
+            --dark-text: #333;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background-color: var(--light-bg);
+            color: var(--dark-text);
+            font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif;
+        }
+        .error-card {
+            width: 100%;
+            max-width: 480px;
+            padding: 48px 32px;
+            background: #fff;
+            border-radius: 8px;
+            border-top: 4px solid var(--shaanxi-red);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            text-align: center;
+        }
+        .error-code {
+            font-size: 56px;
+            font-weight: 700;
+            line-height: 1;
+            color: var(--shaanxi-red);
+            letter-spacing: 2px;
+        }
+        h1 {
+            margin: 20px 0 12px;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        p {
+            margin: 0 0 28px;
+            font-size: 14px;
+            line-height: 1.7;
+            color: #666;
+        }
+        a {
+            display: inline-block;
+            padding: 10px 24px;
+            border-radius: 4px;
+            background-color: var(--shaanxi-red);
+            color: #fff;
+            font-size: 14px;
+            text-decoration: none;
+        }
+        a:hover { background-color: #a82828; }
+    </style>
+</head>
+<body>
+    <div class="error-card">
+        <div class="error-code">5XX</div>
+        <h1>服务暂时不可用</h1>
+        <p>服务器暂时无法处理该请求，请稍后重试。<br>如果问题持续存在，请联系平台管理员。</p>
+        <a href="/">返回首页</a>
+    </div>
+</body>
+</html>

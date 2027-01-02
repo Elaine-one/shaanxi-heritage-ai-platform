@@ -1,0 +1,94 @@
+/* Shared toast surface. Hosts can inherit a matching palette through these tokens. */
+:root {
+    --notification-surface: #fffdfa;
+    --notification-text: #514739;
+    --notification-muted: #9b8a75;
+    --notification-border: #e5ddcf;
+    --notification-shadow: 0 5px 22px #3023131a;
+    --notification-success: #427356;
+    --notification-error: #b34434;
+    --notification-warning: #a07832;
+    --notification-info: #617484;
+}
+#notification-container {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 99999;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(340px, calc(100vw - 32px));
+    pointer-events: none;
+}
+#notification-container .notification {
+    --notification-accent: var(--notification-info);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    padding: 12px 14px;
+    background: var(--notification-surface);
+    color: var(--notification-text);
+    border: 1px solid var(--notification-border);
+    border-radius: 9px;
+    box-shadow: var(--notification-shadow);
+    font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+    font-weight: 400;
+    pointer-events: auto;
+    animation: notification-enter .18s ease-out;
+    backdrop-filter: none !important;
+}
+#notification-container .notification.success { --notification-accent: var(--notification-success); }
+#notification-container .notification.error { --notification-accent: var(--notification-error); }
+#notification-container .notification.warning { --notification-accent: var(--notification-warning); }
+#notification-container .notification.info { --notification-accent: var(--notification-info); }
+.notification.clickable { cursor: pointer; }
+#notification-container .notification-icon {
+    display: grid;
+    place-items: center;
+    width: 23px;
+    height: 23px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--notification-accent);
+    border: 1px solid currentColor;
+    font-size: 12px;
+    font-weight: 600;
+}
+#notification-container .notification-text {
+    flex: 1;
+    min-width: 0;
+    color: var(--notification-text);
+    font-size: 13px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+#notification-container .notification-close {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 25px;
+    height: 25px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--notification-muted);
+    font-size: 20px;
+    cursor: pointer;
+}
+#notification-container .notification-close:hover { color: var(--notification-text); background: #88888812; }
+.notification-close:focus-visible, .notification.clickable:focus-visible { outline: 2px solid var(--notification-accent); outline-offset: 3px; }
+.notification-progress { position: absolute; inset: auto 0 0; height: 2px; background: var(--notification-accent); opacity: .35; transform-origin: left; animation: notification-progress linear forwards; }
+@keyframes notification-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes slideOutRight { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(20px); } }
+@keyframes notification-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (max-width: 600px) { #notification-container { top: 12px; right: 12px; width: min(340px, calc(100vw - 24px)); } }
+@media (prefers-reduced-motion: reduce) { #notification-container .notification, .notification-progress { animation: none; } }
+@media print { #notification-container { display: none; } }

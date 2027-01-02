@@ -1,0 +1,173 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packaging:
+    name: Compose and image inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment templates without starting services
+        run: |
+          for file in .env Agent/.env backend/.env; do
+            test ! -e "$file"
+            cp "$file.example" "$file"
+          done
+          if test -n "$(git ls-files -- data/ private-data/ backend/media/)"; then
+            echo "本地业务资料或媒体已被 Git 跟踪"
+            exit 1
+          fi
+          for path in data/probe.json data/nested/probe.zip private-data/probe.json Agent/tests/e2e/test.env \
+              backend/media/new.jpg backend/staticfiles/probe.css docker/nginx/certs/privkey.pem; do
+            git check-ignore -q "$path"
+          done
+          docker compose --project-directory . -f docker/compose.yaml config --quiet
+          docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml config --quiet
+          docker compose --project-directory . -f docker/compose.yaml -f docker/compose.deploy.yaml config --quiet
+          python3 .github/scripts/check_compose.py
+          python3 scripts/check_portable_docs.py
+      - name: Compile maintenance scripts
+        run: python3 -m py_compile scripts/*.py
+      - name: Check local certificate setup on fresh and partial directories
+        run: |
+          certs="$(mktemp -d)"
+          trap 'rm -f "$certs"/{fullchain.pem,privkey.pem,original,saved.pem}; rmdir "$certs"' EXIT
+          bash scripts/generate-local-cert.sh "$certs"
+          openssl x509 -in "$certs/fullchain.pem" -noout -checkend 0
+          cp "$certs/privkey.pem" "$certs/original"
+          bash scripts/generate-local-cert.sh "$certs"
+          mv "$certs/fullchain.pem" "$certs/saved.pem"
+          if bash scripts/generate-local-cert.sh "$certs"; then
+            exit 1
+          fi
+          cmp "$certs/original" "$certs/privkey.pem"
+          test ! -e "$certs/fullchain.pem"
+      - name: Check the effective Docker context without installing dependencies
+        run: |
+          mkdir -p Agent/.venv backend/admin_static private-data data/nested
+          touch Agent/.venv/probe.py backend/admin_static/probe.js private-data/probe.json
+          touch data/probe.json data/nested/probe.zip
+          destination="$RUNNER_TEMP/image-inputs"
+          docker build --network=none --output "type=local,dest=$destination" -f - . <<'EOF'
+          FROM scratch
+          COPY . /
+          EOF
+          python3 .github/scripts/check_image_inputs.py "$destination"
+
+  agent:
+    name: Agent tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install --no-cache-dir uv==0.12.2
+      - name: Install Agent dependencies
+        # 按锁文件安装测试依赖。
+        run: uv sync --project Agent --locked --group dev --group vector-tests
+      - name: Run Agent default gate
+        run: |
+          Agent/.venv/bin/python -B -m pytest \
+            Agent/tests/unit Agent/tests/api Agent/tests/contract \
+            -q --tb=short -o log_cli=false -p no:cacheprovider
+
+      - name: Verify Django session, CSRF and Agent streaming over HTTP
+        env:
+          CANONICAL_STACK_TESTS: "1"
+          DJANGO_SECRET_KEY: ci-test-secret-key
+          BAIDU_MAP_AK: ci-test-baidu-ak
+          ALLOWED_HOSTS: localhost,127.0.0.1
+        run: |
+          # 使用 SQLite 和模拟模型验证跨服务契约，复用 Agent 测试环境。
+          uv sync --project backend --locked --group dev --no-install-package mysqlclient
+          PYTHONPATH="$(Agent/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          export PYTHONPATH
+          cd backend
+          .venv/bin/python manage.py test tests.test_canonical_stack_http \
+            --settings=heritage_project.test_settings
+
+  backend:
+    name: Django tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential default-libmysqlclient-dev pkg-config
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install --no-cache-dir uv==0.12.2
+      - name: Install backend dependencies
+        run: uv sync --project backend --locked --group dev
+      - name: Run Django tests
+        working-directory: backend
+        env:
+          DJANGO_SETTINGS_MODULE: heritage_project.test_settings
+          DJANGO_SECRET_KEY: ci-test-secret-key
+          BAIDU_MAP_AK: ci-test-baidu-ak
+          ALLOWED_HOSTS: localhost,127.0.0.1
+        run: |
+          ./.venv/bin/python manage.py makemigrations --check --dry-run --noinput
+          ./.venv/bin/python manage.py test tests --settings=heritage_project.test_settings
+
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run frontend unit tests
+        run: node --test frontend/tests/unit/*.test.cjs
+
+  admin-frontend:
+    name: Admin frontend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        working-directory: admin-frontend
+        run: npm ci
+      - name: Run unit tests
+        working-directory: admin-frontend
+        run: npm test
+      - name: Build admin bundle
+        working-directory: admin-frontend
+        run: npm run build
+      - name: Check web image inputs without downloading a base image
+        run: |
+          mkdir -p frontend/tests frontend/previews data/nested
+          touch data/probe.json data/nested/probe.zip
+          touch frontend/.env.local frontend/tests/probe.cjs frontend/previews/probe.html
+          context="$(mktemp -d)"
+          cp docker/nginx/Dockerfile.dockerignore "$context/Dockerfile.dockerignore"
+          printf 'FROM scratch\nCOPY . /\n' > "$context/Dockerfile"
+          destination="$RUNNER_TEMP/web-inputs"
+          docker build --network=none --output "type=local,dest=$destination" -f "$context/Dockerfile" .
+          python3 .github/scripts/check_image_inputs.py "$destination" --web

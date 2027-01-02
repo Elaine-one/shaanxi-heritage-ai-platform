@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>非遗对话工作台 - 陕西非物质文化遗产展示平台</title>
+    <link rel="shortcut icon" href="../static/common/favicon.ico">
+    <!-- 独立整页，不引入站点外壳样式表（css/base/common.css 的 main/header
+         元素规则会把工作台重新拉回站点版心与红色顶栏）。 -->
+    <link rel="stylesheet" href="../css/pages/planning-draft.css?v=20261222">
+    <link rel="stylesheet" href="../css/pages/planning-reports.css?v=20261219">
+    <link rel="stylesheet" href="../css/pages/agent-workbench.css?v=20261224">
+    <link rel="stylesheet" href="../css/components/assistant-blocks.css?v=20261222">
+    <!-- 异步加载图标字体，避免 CDN 延迟阻塞工作台交互。 -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"></noscript>
+    <!-- marked 本地化（9.1.6 与 CDN 同版本）：CDN defer 挂起会阻塞后续
+         defer 脚本执行，整个工作台无法初始化。 -->
+    <script src="../lib/vendor/marked.min.js" defer></script>
+    <script src="../js/core/sanitizer.js" defer></script>
+    <script src="../lib/assistant-markdown.js?v=20261205" defer></script>
+    <script src="../js/core/auth.js" defer></script>
+    <script src="../js/shared/notice-copy.js?v=20261219" defer></script>
+    <script src="../js/shared/conversation-format.js?v=20270102" defer></script>
+    <script src="../js/shared/thinking-row.js?v=20261224" defer></script>
+    <script src="../js/shared/ask-review.js?v=20261108" defer></script>
+<script src="../js/shared/report-session.js?v=20261222" defer></script>
+    <script src="../js/shared/transcript-merge.js?v=20261230" defer></script>
+    <script src="../js/components/report-download.js?v=20261205" defer></script>
+    <script src="../js/shared/sse-stream.js?v=20261027" defer></script>
+    <script src="../js/components/agent-process.js?v=20261222" defer></script>
+    <script src="../js/pages/agent-workbench.js?v=20261230" defer></script>
+    <script src="../js/pages/planning-draft.js?v=20261222" defer></script>
+    <script src="../js/pages/planning-reports.js?v=20261222" defer></script>
+    <link rel="stylesheet" href="../css/components/agent-interaction.css?v=20261222">
+    <script src="../js/components/agent-interaction.js?v=20261222" defer></script>
+</head>
+<body class="workbench-body">
+    <a class="skip-link" href="#message-list">跳到对话内容</a>
+    <!-- 工作台是独立整页——不承载站点 header/nav/footer，
+         高度占满视口（不再 calc(100vh - 站点外壳高度)）。
+         面板根节点仍在 <main> 上，planning-draft.js 的 root.querySelector
+         照旧能找到对话流内的卡片与固定层节点。 -->
+    <main class="agent-workbench" data-ph-plan-panel="1">
+        <aside class="workbench-sidebar" aria-label="对话历史与我的规划">
+            <div class="workbench-brand">
+                <span class="brand-seal"><i class="fa-solid fa-compass"></i></span>
+                <div class="brand-text">
+                    <p class="eyebrow">陕西非遗知识与规划</p>
+                    <h2>非遗对话工作台</h2>
+                </div>
+                <!-- 侧栏可收起为 72px 图标条（与个人中心历史栏
+                     同一套交互：方向性图标，收起/展开各一个按钮互斥显示）。 -->
+                <button id="sidebar-toggle" class="sidebar-toggle" type="button"
+                        title="收起侧边栏" aria-label="收起侧边栏" aria-expanded="true"
+                        aria-controls="workbench-sidebar-body">
+                    <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
+                </button>
+            </div>
+            <!-- 收起态窄条：只剩图标入口。 -->
+            <div class="sidebar-rail">
+                <button class="rail-button" id="rail-new" type="button" title="新建对话" aria-label="新建对话">
+                    <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                </button>
+                <button class="rail-button" id="rail-threads" type="button" title="历史对话" aria-label="历史对话">
+                    <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+                </button>
+                <button class="rail-button" id="rail-reports" type="button" title="我的规划" aria-label="我的规划">
+                    <i class="fa-solid fa-map-location-dot" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="workbench-sidebar-body" id="workbench-sidebar-body">
+                <button class="new-thread-button" id="new-thread-button" type="button">
+                    <i class="fa-solid fa-plus"></i>
+                    新建对话
+                </button>
+                <div class="thread-heading">
+                    <span>历史对话</span>
+                    <button id="refresh-threads-button" class="icon-button" type="button" title="刷新历史对话" aria-label="刷新历史对话">
+                        <i class="fa-solid fa-rotate"></i>
+                    </button>
+                </div>
+                <div id="thread-list" class="thread-list" aria-live="polite">
+                    <div class="thread-placeholder">正在连接…</div>
+                </div>
+                <button class="thread-load-more" id="load-more-threads" type="button" hidden>
+                    加载更多历史对话
+                </button>
+                <!-- 我的规划已迁至右侧整幅面板：侧栏过窄，
+                     420px 高的内嵌预览读不了正文；报告改在右侧以整幅
+                     高度打开。展开态与收起态（rail-reports）各留一个入口。 -->
+                <button class="workbench-reports-entry" id="reports-entry" type="button">
+                    <i class="fa-solid fa-map-location-dot" aria-hidden="true"></i>
+                    我的规划与报告
+                </button>
+            </div>
+            <a class="conversation-back" href="profile.html#planning" title="返回个人中心" aria-label="返回个人中心">
+                <span class="conversation-back-icon" aria-hidden="true">←</span>
+                <span class="conversation-back-label">返回个人中心</span>
+            </a>
+        </aside>
+
+        <section class="conversation-panel" aria-label="对话内容">
+            <header class="conversation-header">
+                <h1 id="conversation-title">非遗对话</h1>
+                <!-- 右侧工具组：连接状态 + 右栏开关。两者共用一条右对齐
+                     的行，故包一层容器——否则 space-between 会把新增的
+                     按钮甩到标题与状态之间。 -->
+                <div class="conversation-header-tools">
+                    <span class="connection-state" id="connection-state" data-state="checking">
+                        <i class="fa-solid fa-circle-notch fa-spin"></i> 正在检查服务
+                    </span>
+                    <!-- 右栏开关：草稿与报告都在右栏，原先只有
+                         侧栏底部与 rail 两个入口，会话进行中要跨屏去点。
+                         aria-expanded 由 setReportPanelOpen 同步。 -->
+                    <button class="report-panel-toggle" id="report-panel-toggle" type="button"
+                            title="我的规划与报告" aria-label="我的规划与报告"
+                            aria-expanded="false" aria-controls="workbench-report-panel">
+                        <i class="fa-solid fa-table-columns" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </header>
+
+            <div class="conversation-notice" id="conversation-notice" hidden></div>
+
+            <!-- 规划草稿界面：原先是对话面板顶部的 <details>
+                 「规划草稿条」，与右侧规划快照同源重复——顶部横条夹在标题
+                 与消息流之间，既把对话挤下一截，又因为同屏两份摘要而读不
+                 出主次。草稿与候选明细现只在右栏快照（#report-panel-snapshot）
+                 呈现一处，入口是头部的右栏开关。 -->
+
+            <div class="message-scroll-area">
+            <div class="message-list" id="message-list" tabindex="-1" aria-label="消息记录">
+                <section class="welcome-card" id="welcome-card">
+                    <span class="welcome-seal"><i class="fa-solid fa-landmark"></i></span>
+                    <p class="eyebrow">从一项非遗开始</p>
+                    <h2>想了解什么？</h2>
+                    <p>可以询问项目背景、地域特色、传承脉络，也可以让助手陪你一起排一份非遗行程。</p>
+                    <div class="suggestion-list" aria-label="推荐提问">
+                        <button type="button" class="suggestion" data-prompt="介绍一下陕西皮影戏的历史与艺术特色。">陕西皮影戏有什么特色？</button>
+                        <button type="button" class="suggestion" data-prompt="如果想了解秦腔，可以从哪些角度开始？">怎样开始了解秦腔？</button>
+                    </div>
+                    <!-- 规划入口（空态）——建立草稿后草稿条出现、
+                         队首卡片入流；有消息后常驻入口转到底部操作条。 -->
+                    <button type="button" class="suggestion" data-prompt="我想规划一次陕西非遗旅行，你能陪我一起安排吗？">一起规划非遗旅行</button>
+                </section>
+
+                <div class="transcript" id="transcript" aria-live="polite"></div>
+                <!-- 报告会话卡——放在对话列内（不占输入区）。
+                     有工作稿而无报告时提供「生成攻略」；已保存后承载
+                     查看/更新/下载；状态与右侧面板/列表同源。 -->
+                <div class="c71-report-card" id="c71-report-card" hidden></div>
+                <!-- 待答交互卡内联在消息流末尾：紧接上下文，不再悬在输入区上方。 -->
+                <div class="interaction-card-box" id="interaction-card-box" aria-live="polite"></div>
+            </div>
+            <button type="button" class="scroll-to-bottom" id="scroll-to-bottom-button"
+                    hidden aria-label="回到底部" title="回到底部">
+                <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+            </button>
+            </div>
+
+            <!-- 操作与提问固定在输入框上方，长对话滚动时仍可提交。 -->
+            <div class="composer-annex" id="composer-annex">
+                <span class="ph-plan-status" data-ph-plan="status" aria-live="polite"></span>
+            </div>
+
+            <form id="message-form" class="message-composer" novalidate>
+                <label class="sr-only" for="message-input">输入想问的内容</label>
+                <div class="composer-box">
+                    <textarea id="message-input" rows="1" maxlength="4000" placeholder="例如：我想了解秦腔的起源与代表剧目…"></textarea>
+                    <!-- 发送与「取消生成」合并成同一个按钮，
+                         生成中由 JS 把图标换成 ■ 并改走取消（见
+                         agent-workbench.js 的 setSendMode）。原先另有一个
+                         「取消生成」文字钮，窄屏下会被挤成两行。 -->
+                    <button id="send-button" class="send-button" type="submit" title="发送" aria-label="发送">
+                        <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="composer-footer">
+                    <p class="composer-save-hint"><i class="fa-solid fa-shield-heart"></i> 对话自动保存</p>
+                    <span id="input-count">0 / 4000</span>
+                </div>
+            </form>
+        </section>
+
+        <!-- 规划快照、列表和报告共用右栏。报告允许脚本驱动目录和打印，
+             但不授予同源权限，避免报告脚本访问工作台。 -->
+        <aside class="workbench-report-panel" id="workbench-report-panel" hidden
+               aria-label="我的规划与行程报告">
+            <!-- 拖动把手：报告窄了读正文费劲，宽了又挤对话。
+                 绝对定位于面板左边框上，因此无需 JS 计算列偏移；宽度经
+                 --report-panel-width 落到根节点的 grid-template-columns。
+                 键盘可用（←/→ 调宽窄、Home 复位），双击也复位。 -->
+            <div class="workbench-resizer" id="workbench-resizer"
+                 role="separator" aria-orientation="vertical" tabindex="0"
+                 aria-label="调整报告面板宽度（左右方向键，双击复位）"
+                 aria-valuemin="340" aria-valuemax="1200" aria-valuenow="0"
+                 title="左右拖动调整报告宽度；双击复位"></div>
+            <header class="report-panel-head">
+                <h2 class="report-panel-title" id="report-panel-title">我的规划</h2>
+                <!-- 当前会话规划（快照）与我的规划列表的互跳入口。 -->
+                <button class="report-panel-snapshot-link" id="report-panel-snapshot-link" type="button"
+                        title="查看当前会话的规划快照" hidden>
+                    当前会话规划
+                </button>
+                <button class="report-panel-list-link" id="report-panel-list-link" type="button" hidden>
+                    我的规划列表
+                </button>
+                <button class="report-panel-close" id="report-panel-close" type="button"
+                        title="收起面板" aria-label="收起面板">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </header>
+            <div class="report-panel-body">
+                <!-- 规划快照态：草稿摘要/就绪缺口/候选概要/待确认项，
+                     数据全部来自 planning-draft.js 已加载的草稿状态，由其渲染
+                     （同源数据，双处呈现一致）；可见期间 2s 轮询草稿版本。 -->
+                <div class="report-panel-snapshot" id="report-panel-snapshot" hidden></div>
+                <div class="report-panel-list" id="report-panel-list" data-ph-reports-panel="1">
+                    <ul class="ph-reports-list" data-ph-reports="list"></ul>
+                    <div class="ph-reports-more" data-ph-reports="more" hidden></div>
+                </div>
+                <div class="report-panel-viewer" id="report-panel-viewer" hidden>
+                    <!-- 返回按打开报告时的来源视图走（快照或我的规划列表），
+                         不固定回列表，见 agent-workbench.js 的 closeReportViewer。 -->
+                    <button class="report-panel-back" id="report-panel-back" type="button"
+                            title="返回上一视图">
+                        <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> 返回
+                    </button>
+                    <div class="report-panel-frame-state" id="report-panel-frame-state" hidden>
+                        <p class="report-panel-frame-message" id="report-panel-frame-message" role="status"></p>
+                        <button class="report-panel-retry" id="report-panel-retry" type="button">重新加载</button>
+                    </div>
+                    <iframe class="report-panel-frame" id="report-panel-frame"
+                            title="行程报告" sandbox="allow-scripts"></iframe>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <div class="thread-actions" id="thread-actions" popover aria-label="对话操作" role="group">
+        <button type="button" id="thread-action-rename">重命名</button>
+        <button type="button" id="thread-action-pin">置顶</button>
+    </div>
+    <dialog class="thread-rename-dialog" id="thread-rename-dialog" aria-labelledby="thread-rename-heading">
+        <form id="thread-rename-form">
+            <h2 id="thread-rename-heading">重命名对话</h2>
+            <label for="thread-rename-input">对话标题</label>
+            <input id="thread-rename-input" type="text" required maxlength="120" autofocus autocomplete="off"
+                   aria-describedby="thread-rename-error">
+            <p id="thread-rename-error" class="thread-rename-error" role="alert" hidden></p>
+            <div class="thread-rename-buttons">
+                <button type="button" id="thread-rename-cancel">取消</button>
+                <button type="submit" class="thread-rename-save">保存</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

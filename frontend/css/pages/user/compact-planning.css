@@ -1,0 +1,239 @@
+/* 个人中心「智能规划」简略对话（ 的纯对话入口）。 * * 与完整工作台（agent-workbench.css）的关系：观感同源、能力不同。 * 同源——消息行结构、头像、气泡、输入区与工作台同一套口径，两处一起改； * 不同——本入口不呈现规划草稿条与问答卡（ 已收敛到工作台）， * 左侧历史栏默认收起（工作台默认展开）。 */
+
+.planning-open-full { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: #927b58; font-size: 15px; text-decoration: none; border-radius: 7px; }
+.planning-open-full:hover { color: var(--shaanxi-red); background: #fff1ee; }
+/* 高度不再自算视口：本区块是 .profile-content 的 flex 子项，由 .content-section.active 的 flex: 1 撑满白框高度，内部 .planning-compact-messages 自行滚动。原先的 calc(100vh - 235px) 会让智能规划 tab 顶破白框（2560×1271 下 1086px，比其余 tab 高 75px； 1440×900 下 715px 对 709px）。 行方向改为横向（左历史栏 + 右对话列）后，定高链条不变：本块仍是 flex: 1 + min-height: 0，滚动仍由 .planning-compact-messages 承担， 中间只多一层同样 min-height: 0 的 .planning-compact-main。 */
+#planning-section { flex-direction: column; }
+#planning-section.active { display: flex; }
+#planning-section .section-title { flex: 0 0 auto; }
+.planning-compact { display: flex; width: 100%; max-width: none; min-height: 0; flex: 1; flex-direction: row; margin: 0; border: 1px solid #eee8db; border-radius: 10px; background: #fff; box-shadow: none; overflow: hidden; }
+
+/* ── 左侧历史栏：默认收起为 46px 图标条 ───────────────────── */
+.planning-compact-history { position: relative; display: flex; flex: 0 0 auto; flex-direction: column; width: 46px; border-right: 1px solid #eee8db; background: #fdfbf6; transition: width .2s ease; }
+.planning-compact-history[data-expanded="1"] { width: 232px; }
+
+/* 收起态窄条：展开开关（»）+ 新建对话（+）。 原先是单个「时钟」图标：语义是「历史记录」而非「展开/收起」，收起后 也进不了新建对话。改用方向性图标，并补一个新建入口。 */
+.planning-compact-rail-toggle,
+.planning-compact-rail-new { display: inline-flex; width: 100%; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; background: none; color: #927b58; font-size: 13px; cursor: pointer; transition: color .18s ease, background .18s ease; }
+.planning-compact-rail-toggle { height: 42px; }
+.planning-compact-rail-new { height: 34px; margin-top: 2px; }
+.planning-compact-rail-toggle:hover,
+.planning-compact-rail-new:hover { color: var(--shaanxi-red); background: #fff1ee; }
+.planning-compact-rail-toggle:focus-visible,
+.planning-compact-rail-new:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: -3px; }
+.planning-compact-rail-toggle:active,
+.planning-compact-rail-new:active { background: rgba(193, 48, 48, .14); }
+/* 展开后窄条按钮整体让位：展开态由标题行里的收起钮与常驻「新建对话」 承担，同一动作不在屏上出现两次。 */
+.planning-compact-history[data-expanded="1"] .planning-compact-rail-toggle,
+.planning-compact-history[data-expanded="1"] .planning-compact-rail-new { display: none; }
+.planning-compact-history-body { display: none; }
+.planning-compact-history[data-expanded="1"] .planning-compact-history-body { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: 0 8px 8px; }
+.planning-compact-new { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border: 0; border-radius: 6px; background: var(--shaanxi-red); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .2s ease; }
+.planning-compact-new:hover { background: #a82626; }
+.planning-compact-history-head { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; margin: 12px 2px 6px; color: #8a7a5c; font-size: 12px; font-weight: 700; }
+.planning-compact-history-head-actions { display: inline-flex; gap: 2px; align-items: center; }
+.planning-compact-refresh,
+.planning-compact-collapse { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 5px; background: none; color: #927b58; font-size: 12px; cursor: pointer; transition: color .18s ease, background .18s ease; }
+.planning-compact-refresh:hover,
+.planning-compact-collapse:hover { color: var(--shaanxi-red); background: #fff1ee; }
+.planning-compact-refresh:focus-visible,
+.planning-compact-collapse:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: -3px; }
+.planning-compact-refresh:active,
+.planning-compact-collapse:active { background: rgba(193, 48, 48, .14); }
+.planning-compact-thread-list { min-height: 0; flex: 1; overflow-y: auto; }
+.planning-compact-thread { display: block; width: 100%; margin-bottom: 4px; padding: 8px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #433d33; font: inherit; text-align: left; cursor: pointer; transition: background .18s ease, border-color .18s ease; }
+.planning-compact-thread:hover { border-color: rgba(212, 185, 106, .5); background: #fff; }
+.planning-compact-thread.is-active { border-color: rgba(193, 48, 48, .25); background: rgba(193, 48, 48, .08); }
+.planning-compact-thread:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: 1px; }
+.planning-compact-thread-title { display: block; overflow: hidden; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.planning-compact-thread-status { display: inline-block; margin-top: 3px; margin-right: 6px; padding: 1px 6px; border-radius: 999px; color: #8b6d2f; background: #f7ecd4; font-size: 10px; line-height: 1.5; }
+.planning-compact-thread-status.is-waiting { color: #8c2e2e; background: #fbe8e3; }
+.planning-compact-thread-time { display: inline-block; margin-top: 3px; color: #9a8d73; font-size: 11px; }
+.planning-compact-thread-empty { margin: 4px 2px; color: #9a8d73; font-size: 12px; line-height: 1.6; }
+
+/* ── 右侧对话列 ──────────────────────────────────────────── */
+.planning-compact-main { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.planning-compact-messages { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; padding: 20px clamp(16px, 3vw, 44px); }
+.planning-compact-empty { max-width: 580px; margin: 42px auto auto; color: #756a5a; text-align: left; padding: 0; font-size: 15px; line-height: 1.75; }
+.planning-compact-empty h4 { margin: 0 0 10px; color: #2b2926; font-size: 21px; font-weight: 700; }
+.planning-compact-empty p { margin: 0 0 10px; }
+.planning-compact-empty p:last-child { margin-bottom: 0; }
+/* 引导进入完整工作台：与普通说明拉开层级，但不做成整块按钮。 */
+.planning-compact-empty .planning-compact-empty-tip { color: #8d2925; font-weight: 600; }
+
+/* 消息行：头像 + 正文。气泡贴合内容（宽度由内容决定，只受行的上限约束）， 不再像此前那样每条恒为 min(760px, 86%) 的定宽块——「你好啊」三个字 占满 760px 就是这么来的。 */
+.planning-compact-row { display: flex; gap: 10px; align-items: flex-start; max-width: min(760px, 92%); margin: 8px 0; }
+.planning-compact-row.is-user { align-self: flex-end; flex-direction: row-reverse; }
+.planning-compact-row.is-assistant { align-self: flex-start; }
+.planning-compact-body { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+
+/* 头像：用户侧与站点同源（auth.js 发布 --ph-user-avatar），无图时回退 首字母；助手侧为占位实现，设 --ph-assistant-avatar 即可换成专门头像 （届时同时移除 .is-assistant 内的占位图标）。 */
+.planning-compact-avatar { display: inline-flex; width: 30px; height: 30px; flex: 0 0 30px; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-size: 12px; background-size: cover; background-position: center; background-repeat: no-repeat; }
+.planning-compact-avatar.is-assistant { background-color: #a88647; background-image: var(--ph-assistant-avatar, none); }
+.planning-compact-avatar.is-user { background-color: var(--shaanxi-red); background-image: var(--ph-user-avatar, none); }
+.planning-compact-avatar.is-user::after { content: var(--ph-user-initial, ""); }
+
+/* 助手正文与过程行直接排版在页面背景上，用户消息使用气泡。 */
+.planning-compact-message { max-width: 100%; margin: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
+.planning-compact-message.user { padding: 10px 14px; border-radius: 12px 12px 4px 12px; background: #c9302c; color: #fff; text-align: center; }
+/* 交互提问行——轻面板形态（与完整页同语言）。 */
+.planning-compact-row.is-question .planning-compact-message.assistant {
+    padding: 10px 14px;
+    border: 1px solid rgba(212, 185, 106, 0.55);
+    border-left: 3px solid var(--shaanxi-red);
+    border-radius: 0 12px 12px 12px;
+    background: #fff8ec;
+}
+/* 终态失败/限制通知：系统通知灰卡（与工作台同语言）。 */
+.planning-compact-row.is-notice .planning-compact-avatar { background-color: #9a8d73; }
+.planning-compact-row.is-notice .planning-compact-message.assistant {
+    padding: 9px 13px;
+    border: 1px solid #e3d9c4;
+    border-left: 0;
+    border-radius: 9px;
+    background: #f7f2e7;
+    color: #6b6250;
+    font-size: 13.5px;
+    line-height: 1.7;
+}
+
+/* 渲染标尺（与工作台同源）：h1/h2=大标题、h3=分节章头（红条）、h4=小标题。 */
+.planning-compact-message.assistant { color: #3c3629; line-height: 1.85; font-size: 15px; }
+.planning-compact-message.assistant h1, .planning-compact-message.assistant h2 { margin: 26px 0 10px; font-size: 24px; line-height: 1.35; font-weight: 700; color: #241f18; }
+.planning-compact-message.assistant h1 + p, .planning-compact-message.assistant h2 + p { margin: 0 0 14px; color: #7a6f5c; }
+.planning-compact-message.assistant h3 { margin: 30px 0 12px; padding-left: 12px; border-left: 3px solid var(--shaanxi-red); font-size: 19px; line-height: 1.4; font-weight: 700; color: #2b2620; }
+.planning-compact-message.assistant h4 { margin: 22px 0 8px; font-size: 16.5px; font-weight: 700; color: #2b2620; }
+.planning-compact-message.assistant p { margin: 1em 0; }
+.planning-compact-message.assistant ul,.planning-compact-message.assistant ol { margin: 1em 0; padding-left: 1.5em; }
+.planning-compact-message.assistant li { margin: .5em 0; }
+.planning-compact-message.assistant blockquote { margin: 1em 0; padding: 2px 0 2px 12px; border-left: 3px solid #eadfc8; color: #6f6657; }
+.planning-compact-message.assistant hr { margin: 22px 0; border: 0; border-top: 1px solid #eee3cf; }
+.planning-compact-message.assistant > :first-child { margin-top: 0; }
+.planning-compact-message.assistant > :last-child { margin-bottom: 0; }
+/* 富格式（与工作台 同源）：表格/代码块观感一致。 */
+.planning-compact-message.assistant table { border-collapse: collapse; margin: .6em 0; width: auto; max-width: 100%; font-size: 13px; }
+.planning-compact-message.assistant th,
+.planning-compact-message.assistant td { border: 1px solid #e8dcc4; padding: 5px 8px; text-align: left; vertical-align: top; }
+.planning-compact-message.assistant th { background: #f7efdd; color: #6b5d3f; }
+.planning-compact-message.assistant tr:nth-child(even) td { background: #fdfaf2; }
+.planning-compact-message.assistant pre { overflow-x: auto; padding: 8px 10px; border-radius: 8px; background: #f6efe0; color: #403b33; }
+.planning-compact-message.assistant code { padding: 1px 4px; border-radius: 4px; background: #f6efe0; }
+.planning-compact-message.assistant pre code { padding: 0; background: transparent; }
+/* 受控流式：流式节点与取消按钮（终态后以 Transcript 校准替换）。 */
+.planning-compact-message.assistant.is-streaming { color: #756a5a; font-style: italic; }
+/* 乐观回声：本地先显示的用户消息，未经服务端 Transcript 校准前轻微降透明度；与工作台 .message.is-pending 同语义。 */
+.planning-compact-row.is-pending .planning-compact-message { opacity: .7; }
+
+/* ── 交互提问固定层：贴输入框上方，不随消息流滚走 ─────────── */
+.planning-compact-annex { display: flex; flex: 0 0 auto; flex-direction: column; gap: 8px; max-height: min(46dvh, 420px); overflow-y: auto; padding: 0 clamp(16px, 3vw, 44px); }
+.planning-compact-annex:empty { display: none; }
+.planning-compact-annex:not(:empty) { padding-top: 8px; }
+
+/* ── 输入区：单行起、随输入增高、到上限后内部滚动 ────────── */
+.planning-compact-form { flex: 0 0 auto; padding: 8px clamp(16px, 3vw, 44px) 10px; background: #fff; }
+.planning-compact-composer { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 16px; border: 1px solid #e3d9c6; border-radius: 24px; background: #fffdf9; transition: border-color .2s ease, box-shadow .2s ease; }
+.planning-compact-composer:focus-within { border-color: var(--shaanxi-red); box-shadow: 0 0 0 3px rgba(193, 48, 48, .08); }
+/* max-height 与 compact-planning.js 的 INPUT_MAX_HEIGHT 必须一致： 到顶前由脚本把 height 顶到 scrollHeight，到顶后 overflow-y 出滚动条。 */
+.planning-compact-composer textarea { display: block; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 24px; max-height: 168px; padding: 7px 0; border: 0; outline: 0; resize: none; background: transparent; color: #33291f; font: inherit; font-size: 14px; line-height: 1.5; overflow-y: auto; }
+.planning-compact-send { display: inline-flex; width: 32px; height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: var(--shaanxi-red); color: #fff; font-size: 13px; cursor: pointer; transition: background .2s ease, opacity .2s ease; }
+.planning-compact-send:hover:not(:disabled) { background: #a82626; }
+.planning-compact-send.is-stop { background: #8d2925; }
+.planning-compact-send.is-stop:hover:not(:disabled) { background: #7a2220; }
+.planning-compact-send:disabled { cursor: wait; opacity: .6; }
+.planning-compact-send:focus-visible { outline: 3px solid rgba(193, 48, 48, .3); outline-offset: 2px; }
+/* 首个思考/工具/正文信号到达前的即时等待反馈（与工作台同一语言）。 */
+.planning-compact-waiting { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
+.planning-compact-spinner { flex: 0 0 13px; width: 13px; height: 13px; border: 1.5px solid #ddd3c0; border-top-color: #a58b5a; border-radius: 50%; animation: compact-spin .9s linear infinite; }
+@keyframes compact-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .planning-compact-spinner { animation: none; } }
+.planning-compact-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 0; color: #927b58; font-size: 12px; }
+
+/* ── 交互反馈：可点元素补按下态 ───────────────────────────── */
+.planning-open-full,
+.planning-compact-new,
+.planning-compact-thread,
+.planning-compact-send { transition: background .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, transform .12s ease; }
+.planning-open-full:active,
+.planning-compact-new:active,
+.planning-compact-thread:active,
+.planning-compact-send:active { transform: translateY(1px) scale(.985); }
+
+/* ── 滚动条：细、低对比、悬停才加深 ───────────────────────── 历史列表与消息区此前直接用系统默认滚动条（Windows 经典款约 16px 宽、 带上下箭头），在 232px 宽的历史栏里会吃掉近 1/5 宽度。 */
+.planning-compact-thread-list,
+.planning-compact-messages,
+.planning-compact-composer textarea {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(140, 110, 60, .3) transparent;
+}
+.planning-compact-thread-list::-webkit-scrollbar,
+.planning-compact-messages::-webkit-scrollbar,
+.planning-compact-composer textarea::-webkit-scrollbar { width: 8px; height: 8px; }
+.planning-compact-thread-list::-webkit-scrollbar-track,
+.planning-compact-messages::-webkit-scrollbar-track,
+.planning-compact-composer textarea::-webkit-scrollbar-track { background: transparent; }
+.planning-compact-thread-list::-webkit-scrollbar-thumb,
+.planning-compact-messages::-webkit-scrollbar-thumb,
+.planning-compact-composer textarea::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background-color: rgba(140, 110, 60, .3); background-clip: content-box; }
+.planning-compact-thread-list::-webkit-scrollbar-thumb:hover,
+.planning-compact-messages::-webkit-scrollbar-thumb:hover,
+.planning-compact-composer textarea::-webkit-scrollbar-thumb:hover { background-color: rgba(140, 110, 60, .5); }
+
+@media (max-width: 768px) {
+    /* 竖排个人中心下，规划区仍要有自己的定高滚动容器：否则长对话把整页
+       无限撑高，输入框被推到几千像素外。这里收紧该区外框留白，把宽度
+       留给消息列，只让 .planning-compact-messages 内部滚动。 */
+    .profile-container:has(#planning-section.active) { padding: 8px 8px 16px; margin: 8px 8px 18px; }
+    .profile-content:has(#planning-section.active) { padding: 10px; margin-bottom: 16px; }
+    .planning-compact { flex: 0 0 auto; height: min(72dvh, 620px); min-height: 400px; }
+    .planning-compact-messages { padding: 12px; }
+    .planning-compact-form { padding: 8px 12px 10px; }
+    .planning-compact-annex { padding-left: 12px; padding-right: 12px; }
+}
+
+@media (max-width: 820px) {
+    .planning-compact-messages { padding: 16px; }
+    /* 受控块的窄屏布局随共享样式表（assistant-blocks.css）。 */
+    /* 窄屏展开的历史栏改为浮层：390px 宽下「挤压消息区」会把气泡压到不可读。 */
+    .planning-compact-history[data-expanded="1"] { width: 46px; }
+    .planning-compact-history[data-expanded="1"] .planning-compact-history-body {
+        display: flex; position: absolute; z-index: 3; top: 42px; left: 0;
+        width: 232px; max-height: calc(100% - 42px); border: 1px solid #eee8db;
+        border-radius: 0 10px 10px 0; background: #fdfbf6; box-shadow: 0 8px 20px rgba(0, 0, 0, .12);
+    }
+    .planning-compact-actions > span:first-child { display: none; }
+}
+
+/* 过程折叠行与完整工作台共用视觉规则。 26px 行高、13px 低对比文字、无边框无底色；整行可点；默认折叠； 折叠时以"末段首行摘要"预览（流式中右侧 48px 渐隐 + 呼吸动画）。 */
+.thinking-row { margin: 0; font-size: 13px; }
+.thinking-row > summary {
+    display: flex; align-items: center; gap: 8px; min-height: 26px;
+    color: #9a8d73; cursor: pointer; user-select: none; list-style: none;
+    transition: color .15s ease;
+}
+.thinking-row > summary::-webkit-details-marker { display: none; }
+.thinking-row > summary::marker { content: ""; }
+.thinking-row > summary:hover { color: #5d5240; }
+.thinking-row > summary:focus-visible { outline: 3px solid rgba(193, 48, 48, .25); outline-offset: 2px; border-radius: 6px; }
+.process-icon { flex: 0 0 16px; font-size: 12px; text-align: center; }
+.process-label { flex: 0 0 auto; }
+.process-dot { flex: 0 0 auto; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
+.process-preview { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.process-chevron { flex: 0 0 auto; margin-left: auto; font-size: 9px; opacity: .55; transition: transform .18s ease; }
+.thinking-row[open] .process-chevron { transform: rotate(180deg); }
+/* 展开后摘要/圆点让位：内容已在下方全文呈现，行上不重复。 */
+.thinking-row[open] > summary .process-preview,
+.thinking-row[open] > summary .process-dot { display: none; }
+.thinking-row.is-running > summary .process-preview {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+.thinking-row.is-running > summary { animation: process-shimmer 1.8s ease-in-out infinite; }
+@keyframes process-shimmer { 0%, 100% { color: #a89a7d; } 50% { color: #574c39; } }
+@media (prefers-reduced-motion: reduce) {
+    .thinking-row.is-running > summary { animation: none; }
+}
+.thinking-text { padding: 2px 0 6px 24px; color: #7b704f; font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
+/* 工具活动行：与思考行同高度的进行中提示。 */
+.activity-row { display: flex; align-items: center; gap: 8px; min-height: 26px; color: #9a8d73; font-size: 13px; }
+
+/* 受控块与代码块 chrome 的样式统一在 css/components/assistant-blocks.css 维护，本文件不再复制。 */

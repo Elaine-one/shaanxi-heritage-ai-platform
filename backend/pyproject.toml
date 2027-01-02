@@ -1,0 +1,28 @@
+[project]
+name = "heritage-backend"
+version = "0.1.0"
+description = "Django API gateway for the Shaanxi heritage platform"
+requires-python = ">=3.11"
+dependencies = [
+    "Django>=4.2,<5",
+    "djangorestframework>=3.14",
+    "django-cors-headers>=4.3",
+    "redis>=5",
+    "mysqlclient>=2.2",
+    "bleach>=6",
+    "Pillow>=10",
+    "httpx>=0.25",
+    "python-dotenv>=1.0",
+    # Production WSGI server for the container image (Linux only).
+    "gunicorn>=21; sys_platform != 'win32'",
+]
+
+[dependency-groups]
+# fastapi only backs the agent-proxy contract tests; pytest for ad-hoc runs.
+dev = [
+    "fastapi>=0.104",
+    "pytest>=7.4",
+]
+
+[tool.uv]
+package = false

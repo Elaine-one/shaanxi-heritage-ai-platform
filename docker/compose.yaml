@@ -1,0 +1,204 @@
+# 共享服务定义：从仓库根目录使用 --project-directory . 与环境叠加文件启动。
+# 凭据来自本机环境文件，首次初始化依赖 docker/mysql/init 目录。
+
+name: shaanxi-heritage
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      # 从根目录 .env 读取数据库凭据，缺少必填值时 Compose 终止启动。
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?根 .env 未设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_APP_USER: ${MYSQL_APP_USER:-heritage}
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # 使用应用账号验证数据库连接，及时发现数据卷中的凭据与当前配置不一致。
+      # $$ 将变量展开延迟到容器内，MYSQL_PWD 避免密码出现在命令参数中。
+      test: ["CMD-SHELL",
+             "MYSQL_PWD=\"$$MYSQL_APP_PASSWORD\" mysql -h127.0.0.1 -u\"$${MYSQL_APP_USER:-heritage}\" -e 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}"]
+
+  neo4j:
+    image: neo4j:5
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?根 .env 未设置 NEO4J_PASSWORD}
+    volumes:
+      - neo4j-data:/data
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    logging: *default-logging
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?根 .env 未设置 MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio-data:/data
+
+
+  # 首次挂载的目录和已有卷可能归 root 所有，需在应用启动前授予服务账号写权限。
+  init-permissions:
+    image: alpine:3.20
+    user: "0:0"
+    restart: "no"
+    logging: *default-logging
+    command: ["sh", "/init-permissions.sh"]
+    volumes:
+      - ./docker/init-permissions.sh:/init-permissions.sh:ro
+      - ./Agent/data:/writable/agent-data
+      - ./Agent/logs:/writable/agent-logs
+      - ./backend/media:/writable/backend-media
+      - ./backend/logs:/writable/backend-logs
+      - ./data/snapshot:/writable/catalog
+      - ./data/backups:/writable/backups
+      - backend-staticfiles:/writable/staticfiles
+
+  agent:
+    image: ${AGENT_IMAGE:-shaanxi-heritage-agent:latest}
+    logging: *default-logging
+    restart: unless-stopped
+    env_file:
+      - Agent/.env
+    environment:
+      AGENT_DEV_HOST: 0.0.0.0
+      AGENT_DEV_PORT: "8010"
+      AGENT_DB_HOST: mysql
+      AGENT_DB_PORT: "3306"
+      AGENT_DB_USER: ${MYSQL_APP_USER:-heritage}
+      AGENT_DB_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
+      AGENT_CATALOG_SNAPSHOT: /catalog/published.json
+      AGENT_CHECKPOINT_DB: Agent/data/runtime/checkpoint.db
+      AGENT_DEV_IDENTITY_VERIFY_URL: http://backend:8000/api/agent-auth/verify/
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?根 .env 未设置 NEO4J_PASSWORD}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?根 .env 未设置 MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: heritage-reports
+    volumes:
+      - ./data/snapshot:/catalog:ro
+      - ./Agent/data:/app/Agent/data
+      - ./Agent/logs:/app/Agent/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      neo4j:
+        condition: service_started
+      minio:
+        condition: service_started
+      init-permissions:
+        condition: service_completed_successfully
+    healthcheck:
+      # dev 与 production 均继承 agent 镜像 ENV PATH=/app/Agent/.venv/bin。
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/v1/health/ready', timeout=5).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  backend:
+    image: ${BACKEND_IMAGE:-shaanxi-heritage-backend:latest}
+    logging: *default-logging
+    restart: unless-stopped
+    env_file:
+      - backend/.env
+    environment:
+      # 显式固定 settings，防止 backend/.env 的同名键经 env_file 静默切换模块。
+      DJANGO_SETTINGS_MODULE: heritage_project.settings
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${MYSQL_APP_USER:-heritage}
+      DB_PASSWORD: ${MYSQL_APP_PASSWORD:?根 .env 未设置 MYSQL_APP_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?根 .env 未设置 REDIS_PASSWORD}
+      AGENT_CATALOG_SNAPSHOT: /catalog/published.json
+      CANONICAL_AGENT_SERVICE_URL: http://agent:8010
+      # 本地默认值可直接使用；对外部署时在根 .env 中设置实际域名与来源。
+      ALLOWED_HOSTS: ${HERITAGE_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      CORS_ALLOWED_ORIGINS: ${HERITAGE_CORS_ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
+      FRONTEND_URL: ${HERITAGE_FRONTEND_URL:-https://localhost}
+      CSRF_TRUSTED_ORIGINS: ${HERITAGE_CSRF_TRUSTED_ORIGINS:-http://localhost,http://127.0.0.1,https://localhost,https://127.0.0.1}
+      # 这些值优先于 backend/.env。HTTPS 由反向代理终止，Django 读取转发头判断请求协议。
+      # 登录限流默认启用，仅在本机调试时设置 DISABLE_LOGIN_RATE_LIMIT=True。
+      DEBUG: "False"
+      CORS_ALLOW_ALL_ORIGINS: "False"
+      DISABLE_LOGIN_RATE_LIMIT: "${DISABLE_LOGIN_RATE_LIMIT:-False}"
+      HERITAGE_TRUST_PROXY_SSL: "1"
+      HERITAGE_SECURE_COOKIES: "1"
+    # 应用写入媒体和日志目录，Nginx 只读访问媒体与 collectstatic 填充的静态卷。
+    volumes:
+      - ./data/snapshot:/catalog
+      - ./backend/media:/app/backend/media
+      - ./backend/logs:/app/backend/logs
+      - backend-staticfiles:/app/backend/staticfiles
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+      python manage.py collectstatic --noinput &&
+      gunicorn heritage_project.wsgi:application --bind 0.0.0.0:8000
+      --workers 2 --timeout 120 --access-logfile - --error-logfile -"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      agent:
+        condition: service_started
+      init-permissions:
+        condition: service_completed_successfully
+
+  nginx:
+    image: ${NGINX_IMAGE:-shaanxi-heritage-nginx:latest}
+    logging: *default-logging
+    restart: unless-stopped
+    volumes:
+      # 部署镜像包含站点、管理后台、错误页和代理配置。开发环境改用宿主机前端目录。
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+      - backend-staticfiles:/srv/backend-staticfiles:ro
+      - ./backend/media:/srv/backend-media:ro
+      - nginx-logs:/var/log/nginx
+    depends_on:
+      agent:
+        condition: service_started
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend-staticfiles:
+  mysql-data:
+  neo4j-data:
+  minio-data:
+  nginx-logs:

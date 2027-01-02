@@ -1,0 +1,278 @@
+/* 政策文件按题名、发文机关和日期对照查阅。 */
+html { scrollbar-gutter: stable; }
+html:has(#policyModal[open]) { overflow: hidden; }
+
+.main-content, #policyModal {
+    --ink: #302922;
+    --muted: #70665c;
+    --line: #ebe4da;
+    --red: #a52721;
+    color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.main-content { justify-content: flex-start; padding: 32px 24px 52px; }
+.policy-directory {
+    width: min(100%, clamp(1180px, 88vw, 1600px));
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 4px 20px #46250c0a;
+}
+
+.policy-directory button, #policyModal button {
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    border: 0;
+    background: transparent;
+}
+.policy-directory :focus-visible, #policyModal :focus-visible {
+    outline: 2px solid var(--red);
+    outline-offset: 2px;
+}
+.page-header { display: flex; align-items: baseline; gap: 16px; padding: 24px 32px 18px; }
+#page-title { font: bold 28px/1.35 "Songti SC", SimSun, serif; color: #81241f; }
+#policyCount { font-size: 14px; color: var(--muted); }
+
+.search-filter-section, .filter-options, .search-box, #searchBtn {
+    display: flex;
+    align-items: center;
+}
+.search-filter-section {
+    gap: 14px;
+    padding: 0 32px 24px;
+    border-bottom: 1px solid #e1cfb3;
+}
+.search-box {
+    position: relative;
+    flex: 2;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #dcd3c8;
+    border-radius: 6px;
+    height: 44px;
+}
+.search-box:focus-within { border-color: #aa885b; }
+#searchInput {
+    width: 0;
+    flex: 1;
+    height: 100%;
+    font: inherit;
+    font-size: 15px;
+    padding: 0 12px;
+    color: inherit;
+    border: none;
+    background: transparent;
+    outline: none;
+}
+#searchBtn {
+    gap: 7px;
+    height: 44px;
+    margin-right: -1px;
+    padding: 0 19px;
+    border-radius: 0 6px 6px 0;
+    font-size: 15px;
+    background: var(--shaanxi-red);
+    color: white;
+}
+#searchBtn:hover { background: var(--red); }
+.filter-options { gap: 12px; flex: 3; min-width: 0; }
+.search-filter-section .filter-options > :is(select, .unified-select) { min-width: 0; flex: 1; }
+.search-filter-section .filter-options > select { height: 44px; }
+.search-filter-section .filter-options > :is(#authorityFilter, #authorityFilter + .unified-select) { flex: 1.65; }
+.search-filter-section .filter-options .unified-select-trigger { gap: 6px; height: 44px; }
+#tagFilter:not(:has(option:nth-child(2))),
+#tagFilter:not(:has(option:nth-child(2))) + .unified-select { display: none; }
+#resetFilters { font-size: 14px; color: var(--muted); height: 40px; padding: 0 5px; }
+#resetFilters:hover { color: var(--red); }
+.search-suggestions {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    right: 0;
+    z-index: 5;
+    background: white;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 16px #40230014;
+    max-height: min(320px, 45vh);
+    overflow-y: auto;
+}
+.search-suggestions .suggestion-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+    outline-offset: -2px;
+}
+.suggestion-item:hover { background: #faf6ef; }
+.suggestion-item strong { color: var(--red); }
+
+#policyGrid { list-style: none; }
+.policy-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px 20px;
+    padding: 21px 32px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+}
+.policy-card:hover, .policy-card:focus-within { background: #fdf9f3; }
+.policy-type-badge {
+    grid-row: 1 / 3;
+    font-size: 13px;
+    line-height: 26px;
+    min-width: 72px;
+    text-align: center;
+    border-radius: 4px;
+    color: #705839;
+    background: #f5f0e7;
+}
+.policy-type-badge[data-type="law"] { background: #fbecea; color: #a02a22; }
+.policy-type-badge[data-type="regulation"] { background: #fdf2d9; color: #84540a; }
+.policy-type-badge[data-type="guidance"] { background: #ebf1ee; color: #396355; }
+.policy-card h2 { font-size: 18px; line-height: 1.55; }
+.policy-card .policy-card-title { display: block; text-align: left; overflow-wrap: anywhere; }
+.policy-card:hover h2, .policy-card:focus-within h2 { color: var(--red); }
+.publish-date {
+    grid-area: 1 / 3;
+    line-height: 28px;
+    color: #64584b;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.policy-card-meta, #policyMeta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+.policy-card-meta { grid-column: 2 / -1; overflow: hidden; }
+.policy-card-meta > span { position: relative; text-wrap: pretty; }
+.policy-card-meta > span + span::before {
+    content: "";
+    position: absolute;
+    left: -12px;
+    top: 0.38em;
+    height: 0.86em;
+    width: 1px;
+    background: #dfd6c9;
+}
+.policy-views::after { content: " 次浏览"; }
+.policy-views i { font-size: 12px; }
+.policy-directory .load-more-btn {
+    display: block;
+    margin: 20px auto;
+    padding: 10px 28px;
+    font-size: 15px;
+    border-radius: 6px;
+    border: 1px solid #dfceba;
+    color: var(--red);
+}
+.load-more-btn:hover { background: #faf6ef; }
+.load-more-btn:disabled { cursor: wait; }
+.loading, .empty-state { padding: 64px 16px; color: var(--muted); text-align: center; line-height: 2; }
+
+/* 工具栏固定在阅读区外，滚动长文时始终能返回目录、查看来源。 */
+#policyModal {
+    margin: auto;
+    width: min(900px, 94vw);
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 10px;
+    box-shadow: 0 18px 64px #28130638;
+}
+#policyModal::backdrop { background: rgb(31 20 14 / 52%); }
+.modal-content { display: flex; flex-direction: column; max-height: 90dvh; }
+.reader-tools {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 9px 18px 9px 32px;
+    border-bottom: 1px solid var(--line);
+    background: #fcf8f1;
+    font-size: 14px;
+}
+#modalPolicyType { margin-right: auto; color: #765129; }
+#modalSourceLink, .attachment-link { color: var(--red); text-underline-offset: 4px; }
+#modalSourceLink { flex-shrink: 0; text-decoration: none; }
+#modalSourceLink:hover { text-decoration: underline; }
+#policyModal #closeModal {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    font: 26px/1 sans-serif;
+    color: #625448;
+}
+#policyModal #closeModal:hover { background: #efe6db; }
+.modal-body {
+    padding: 32px clamp(24px, 5vw, 60px) 34px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+}
+#policyModal .modal-body:focus-visible { outline-offset: -2px; }
+#modalTitle {
+    text-align: center;
+    text-wrap: balance;
+    font: bold 24px/1.5 "Songti SC", SimSun, serif;
+}
+#policyMeta { margin: 16px 0 22px; justify-content: center; }
+#policyFiles:not(:empty) { display: grid; gap: 8px; margin-bottom: 18px; font-size: 15px; }
+.attachment-link::before { content: "附件 · "; }
+#modalSummary:not(:empty) {
+    background: #fbf7f0;
+    border-left: 3px solid var(--dark-gold);
+    padding: 12px 18px;
+    margin-bottom: 20px;
+    font-size: 15px;
+    line-height: 1.85;
+    color: #554838;
+}
+#modalSummary:not(:empty)::before { content: "摘要"; color: var(--red); font-weight: bold; margin-right: 12px; }
+#modalContent { font-size: 17px; line-height: 2; white-space: pre-wrap; }
+#modalContent p + p { margin-top: 0.7em; }
+#modalTags:not(:empty), .reader-views { font-size: 14px; color: var(--muted); margin-top: 20px; }
+
+@media (max-width: 1000px) {
+    .search-filter-section { flex-wrap: wrap; }
+    .search-box { flex: 1 0 100%; }
+    .policy-card { gap: 6px 14px; }
+}
+@media (max-width: 700px) {
+    .main-content { padding: 14px 10px 32px; }
+    .page-header { padding: 16px 14px 12px; }
+    #page-title { font-size: 22px; }
+    .search-filter-section { padding: 0 14px 16px; gap: 10px; display: grid; grid-template-columns: 1fr auto; }
+    .search-box { height: 40px; }
+    #searchBtn { height: 40px; padding: 0 12px; }
+    .filter-options { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 8px; }
+    .search-filter-section .filter-options > :is(select, .unified-select) { flex: 1 1 88px; }
+    .search-filter-section .filter-options > :is(#authorityFilter, #authorityFilter + .unified-select) { flex: 1.4 1 112px; }
+    .search-filter-section .filter-options .unified-select-trigger { padding: 6px 8px; height: 38px; min-height: 38px; font-size: 13px; }
+    #resetFilters { grid-area: 1 / 2; }
+    .policy-card { padding: 16px 14px; grid-template-columns: auto 1fr; gap: 8px; }
+    .policy-type-badge { grid-row: 1; min-width: 62px; font-size: 12px; line-height: 23px; }
+    .publish-date { grid-area: 1 / 2; justify-self: end; font-size: 13px; line-height: 23px; }
+    .policy-card h2, .policy-card-meta { grid-column: 1 / -1; }
+    .policy-card h2 { font-size: 16px; }
+    .policy-card-meta, #policyMeta { font-size: 13px; column-gap: 16px; }
+    .policy-card-meta > span + span::before { left: -8px; }
+    #policyModal { width: 100vw; border-radius: 0; }
+    .modal-content { height: 100dvh; max-height: 100dvh; }
+    .reader-tools { padding: 6px 10px 6px 18px; gap: 10px; font-size: 13px; }
+    .modal-body { padding: 20px 18px 36px; }
+    #modalTitle { font-size: 21px; }
+    #policyMeta { justify-content: flex-start; }
+    #modalContent { font-size: 16px; line-height: 1.9; }
+}
